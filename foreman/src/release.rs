@@ -1,0 +1,725 @@
+//! Releases in a plan: which rows go into one, whether that list is still open,
+//! and how far it has come.
+//!
+//! A row says what it is for by its target, and that name is the release. What
+//! is known of a release beside its rows is kept apart, so that a name which
+//! nobody ever settled anything about is a release with an open list.
+//!
+//! Once a list is closed, only the person changes it: by a key in the view, or
+//! by a decision in the ledger that the session names. What they say of a
+//! release, "build and release 1.0", then approves exactly that list.
+
+use std::{
+	cmp::Ordering,
+	collections::{BTreeMap, BTreeSet},
+};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::{
+	plan::{self, Look, Plan, PlanId, RowLook, Standing},
+	text::{Moment, line},
+	trouble::{Result, refused},
+};
+
+/// The longest name of a release.
+const NAME_MOST: usize = 40;
+
+/// Something small that was mended on the way, though it is in no row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mended {
+	/// What it was.
+	pub what: String,
+	/// When that was said.
+	pub at: Moment,
+}
+
+/// A release, as the record has it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Release {
+	/// Its name, `0.13.0`.
+	pub name: String,
+	/// When its list was closed; `None` while it is open.
+	pub closed_at: Option<Moment>,
+	/// The decision by which the person had it closed; `None` where they did it
+	/// in the view.
+	pub closed_by: Option<String>,
+	/// When a session began to build and release it.
+	pub begun_at: Option<Moment>,
+	/// When it was out.
+	pub released_at: Option<Moment>,
+	/// What was mended on the way.
+	pub mended: Vec<Mended>,
+}
+
+impl Release {
+	/// Whether a session may not change what goes into it.
+	#[must_use]
+	pub const fn is_settled(&self) -> bool {
+		self.closed_at.is_some() || self.released_at.is_some()
+	}
+
+	/// Whether it is being built and released.
+	#[must_use]
+	pub const fn is_under_way(&self) -> bool {
+		self.begun_at.is_some() && self.released_at.is_none()
+	}
+}
+
+/// The order of two names: by the numbers in them, so that 0.9 comes before
+/// 0.10.
+#[must_use]
+pub fn by_version(one: &str, other: &str) -> Ordering {
+	let parts = |name: &str| -> Vec<(u64, String)> {
+		name.split(['.', '-', ' '])
+			.map(|part| {
+				let part = part.trim_start_matches(['v', 'V']);
+				let number = part.parse().unwrap_or(u64::MAX);
+				(number, part.to_lowercase())
+			})
+			.collect()
+	};
+	parts(one).cmp(&parts(other)).then_with(|| one.cmp(other))
+}
+
+/// The releases of a plan: those that something is kept of, and those that a
+/// row names.
+///
+/// # Errors
+/// That they could not be read.
+pub(crate) fn of(
+	read: &Connection,
+	project: &str,
+	plan: &Plan,
+) -> Result<Vec<Release>> {
+	let mut asked = read.prepare_cached(
+		"SELECT name, closed_at, closed_by, begun_at, released_at
+		 FROM plan_releases WHERE project = ?1 AND plan = ?2",
+	)?;
+	let moment = |it: Option<i64>| it.map(Moment);
+	let mut all: Vec<Release> = asked
+		.query_map(params![project, plan.id.0], |row| {
+			Ok(Release {
+				name: row.get(0)?,
+				closed_at: moment(row.get(1)?),
+				closed_by: row.get(2)?,
+				begun_at: moment(row.get(3)?),
+				released_at: moment(row.get(4)?),
+				mended: Vec::new(),
+			})
+		})?
+		.collect::<rusqlite::Result<_>>()?;
+	for target in plan.rows.iter().filter_map(|row| row.target.as_ref()) {
+		if !all.iter().any(|it| it.name.eq_ignore_ascii_case(target)) {
+			all.push(Release {
+				name: target.clone(),
+				..Release::default()
+			});
+		}
+	}
+	let mut asked = read.prepare_cached(
+		"SELECT release, what, at FROM plan_mended
+		 WHERE project = ?1 AND plan = ?2 ORDER BY id",
+	)?;
+	let mended = asked.query_map(params![project, plan.id.0], |row| {
+		let (what, at) = (row.get(1)?, Moment(row.get(2)?));
+		Ok((row.get::<_, String>(0)?, Mended { what, at }))
+	})?;
+	for one in mended {
+		let (name, one) = one?;
+		let its = all
+			.iter_mut()
+			.find(|it| it.name.eq_ignore_ascii_case(&name));
+		if let Some(its) = its {
+			its.mended.push(one);
+		}
+	}
+	all.sort_by(|one, other| by_version(&one.name, &other.name));
+	Ok(all)
+}
+
+/// A release with its rows, as they stand.
+#[derive(Debug, Clone)]
+pub struct ReleaseLook<'a> {
+	/// What the record has of it.
+	pub release: &'a Release,
+	/// The rows in it that are not dropped, in the order of work. A part whose
+	/// whole is in it too is not named again.
+	pub rows: Vec<&'a RowLook>,
+	/// Those of it that were dropped.
+	pub dropped: Vec<&'a RowLook>,
+	/// What is not in it, still to be done, and comes before a row that is;
+	/// each with that row.
+	pub needed: Vec<(&'a RowLook, &'a RowLook)>,
+}
+
+impl ReleaseLook<'_> {
+	/// How many of its rows are built, landed or not.
+	#[must_use]
+	pub fn built(&self) -> usize {
+		let is = |it: &&&RowLook| {
+			matches!(it.standing, Standing::Built | Standing::Done)
+		};
+		self.rows.iter().filter(is).count()
+	}
+
+	/// Whether nothing is left to do for it: it is out, or all in it was done
+	/// and nobody ever closed its list, as with those from before there were
+	/// lists.
+	#[must_use]
+	pub fn is_over(&self) -> bool {
+		let is_done = |it: &&RowLook| it.standing == Standing::Done;
+		self.release.released_at.is_some()
+			|| (self.release.closed_at.is_none()
+				&& !(self.rows.is_empty() && self.dropped.is_empty())
+				&& self.rows.iter().all(is_done))
+	}
+
+	/// How its list is, in words for whoever is told `you` or `the person`.
+	#[must_use]
+	pub fn list_words(&self, person: &str, now: Moment) -> String {
+		let it = self.release;
+		if let Some(at) = it.released_at {
+			return format!("released {}", at.label(now));
+		}
+		it.closed_at.map_or_else(
+			|| "list open".to_owned(),
+			|at| {
+				let by = it.closed_by.as_ref();
+				let by = by.map_or_else(String::new, |id| {
+					format!(" with {}", line(id))
+				});
+				format!("list closed by {person}{by}, {}", at.label(now))
+			},
+		)
+	}
+
+	/// How far it has come, in words.
+	#[must_use]
+	pub fn progress_words(&self) -> String {
+		let (built, all) = (self.built(), self.rows.len());
+		if all == 0 {
+			return "nothing in it yet".into();
+		}
+		let mut words = format!("{built} of {all} built");
+		if built < all {
+			words += &format!(" · {} to do", all - built);
+		}
+		if !self.needed.is_empty() {
+			let names: BTreeSet<String> =
+				self.needed.iter().map(|(it, _)| it.row.called()).collect();
+			let names: Vec<String> = names.iter().map(|it| line(it)).collect();
+			words += &format!(" · needs {}, not in it", names.join(", "));
+		}
+		if !self.dropped.is_empty() {
+			words += &format!(" · {} dropped", self.dropped.len());
+		}
+		words
+	}
+}
+
+/// A release of the plan by its name, with its rows.
+#[must_use]
+pub fn look<'a>(look: &'a Look, name: &str) -> Option<ReleaseLook<'a>> {
+	let release = look
+		.plan
+		.releases
+		.iter()
+		.find(|it| it.name.eq_ignore_ascii_case(name.trim()))?;
+	let is_for = |number: u32| {
+		look.plan.row(number).is_some_and(|row| {
+			let target = row.target.as_ref();
+			target.is_some_and(|it| it.eq_ignore_ascii_case(&release.name))
+		})
+	};
+	// A part goes along with its whole.
+	let is_in = |it: &RowLook| {
+		is_for(it.row.number) || it.row.group.is_some_and(is_for)
+	};
+	let is_named = |it: &&RowLook| {
+		is_for(it.row.number) && !it.row.group.is_some_and(is_for)
+	};
+	let (dropped, rows): (Vec<_>, Vec<_>) = look
+		.rows
+		.iter()
+		.filter(is_named)
+		.partition(|it| matches!(it.standing, Standing::Dropped(_)));
+	let mut needed: Vec<(&RowLook, &RowLook)> = Vec::new();
+	let is_over = |it: &RowLook| {
+		matches!(it.standing, Standing::Done | Standing::Dropped(_))
+	};
+	let mut to_see: Vec<(&RowLook, &RowLook)> = look
+		.rows
+		.iter()
+		.filter(|it| is_in(it) && !is_over(it))
+		.map(|it| (it, it))
+		.collect();
+	let mut seen: BTreeSet<u32> = BTreeSet::new();
+	while let Some((one, by)) = to_see.pop() {
+		if !seen.insert(one.row.number) {
+			continue;
+		}
+		// What its whole comes after, it does too.
+		let whole = one.row.group.and_then(|number| look.plan.row(number));
+		let whole = whole.iter().flat_map(|it| &it.after);
+		for number in one.row.after.iter().chain(whole) {
+			let mut all = look.rows.iter();
+			let Some(before) = all.find(|it| it.row.number == *number) else {
+				continue;
+			};
+			if is_over(before) || is_in(before) {
+				continue;
+			}
+			if !needed.iter().any(|(it, _)| it.row.number == *number) {
+				needed.push((before, by));
+			}
+			to_see.push((before, by));
+		}
+	}
+	needed.sort_by_key(|(it, _)| {
+		look.rows
+			.iter()
+			.position(|row| row.row.number == it.row.number)
+	});
+	Some(ReleaseLook {
+		release,
+		rows,
+		dropped,
+		needed,
+	})
+}
+
+/// All releases of a plan that are not over, each with its rows.
+#[must_use]
+pub fn open(of: &Look) -> Vec<ReleaseLook<'_>> {
+	let all = of.plan.releases.iter();
+	all.filter_map(|it| look(of, &it.name))
+		.filter(|it| !it.is_over())
+		.collect()
+}
+
+/// The one that is being released, where there is one.
+#[must_use]
+pub fn under_way(of: &Look) -> Option<ReleaseLook<'_>> {
+	let mut all = of.plan.releases.iter().filter(|it| it.is_under_way());
+	look(of, &all.next()?.name)
+}
+
+/// The rows of every release that a session may not change, by its name.
+#[must_use]
+pub fn settled(plan: &Plan) -> BTreeMap<String, BTreeSet<u32>> {
+	let all = plan.releases.iter().filter(|it| it.is_settled());
+	all.map(|it| {
+		let its = plan.rows.iter().filter(|row| {
+			let target = row.target.as_ref();
+			target.is_some_and(|name| name.eq_ignore_ascii_case(&it.name))
+		});
+		(it.name.clone(), its.map(|row| row.number).collect())
+	})
+	.collect()
+}
+
+/// Refuses that a session changed what goes into a release whose list is
+/// closed, unless the person said yes. `before` is what [`settled`] gave.
+///
+/// # Errors
+/// That it did so.
+pub fn assert_kept(
+	before: &BTreeMap<String, BTreeSet<u32>>,
+	after: &Plan,
+	has_yes: bool,
+) -> Result<()> {
+	if has_yes {
+		return Ok(());
+	}
+	let now = settled(after);
+	for (name, rows) in before {
+		let new = now.get(name).cloned().unwrap_or_default();
+		let changed: Vec<String> = rows
+			.symmetric_difference(&new)
+			.filter_map(|number| after.row(*number))
+			.map(|row| line(&row.called()))
+			.collect();
+		if !changed.is_empty() {
+			return refused(format!(
+				"the list of {} is closed, and {} would change it: put that to \
+				 the person as a decision in the ledger, and give the decision \
+				 here once they said yes. A small fault that is mended on the \
+				 way needs no row: action release, with mended",
+				line(name),
+				changed.join(", ")
+			));
+		}
+	}
+	Ok(())
+}
+
+/// A name as it is kept: that of a release that is there, however it is
+/// written.
+///
+/// # Errors
+/// That it is no name.
+fn named(plan: &Plan, name: &str) -> Result<String> {
+	let name = line(name);
+	let name = name.trim();
+	if name.is_empty() {
+		return refused("give the release, as target");
+	}
+	if name.chars().count() > NAME_MOST {
+		return refused(format!(
+			"the name of a release has at most {NAME_MOST} letters"
+		));
+	}
+	let mut all = plan.releases.iter();
+	let known = all.find(|it| it.name.eq_ignore_ascii_case(name));
+	Ok(known.map_or_else(|| name.to_owned(), |it| it.name.clone()))
+}
+
+/// Keeps something of a release, which is then there also without a row.
+fn keep(
+	write: &Connection,
+	(project, plan): (&str, PlanId),
+	name: &str,
+	now: Moment,
+) -> Result<()> {
+	write.execute(
+		"INSERT OR IGNORE INTO plan_releases (project, plan, name, made_at)
+		 VALUES (?1, ?2, ?3, ?4)",
+		params![project, plan.0, name, now.0],
+	)?;
+	Ok(())
+}
+
+/// Whether a list is to be closed or opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum List {
+	/// Closed: only the person changes it.
+	Closed,
+	/// Open: a session does too.
+	Open,
+}
+
+/// Closes the list of a release, or opens it again. `by` is the decision with
+/// which the person said so; `None` where they did it themselves in the view.
+/// Gives the name as it is kept.
+///
+/// # Errors
+/// That it is out, has no row, or could not be written.
+pub fn set_list(
+	write: &Connection,
+	(project, plan): (&str, &Plan),
+	name: &str,
+	(list, by): (List, Option<&str>),
+	now: Moment,
+) -> Result<String> {
+	let name = named(plan, name)?;
+	let known = plan.releases.iter().find(|it| it.name == name);
+	if known.is_some_and(|it| it.released_at.is_some()) {
+		return refused(format!("{name} is released: its list stays"));
+	}
+	let has_rows = plan.rows.iter().any(|row| {
+		row.dropped.is_none()
+			&& row
+				.target
+				.as_ref()
+				.is_some_and(|it| it.eq_ignore_ascii_case(&name))
+	});
+	if list == List::Closed && !has_rows {
+		return refused(format!("no row is for {name} yet"));
+	}
+	keep(write, (project, plan.id), &name, now)?;
+	let at = (list == List::Closed).then_some(now.0);
+	write.execute(
+		"UPDATE plan_releases SET closed_at = ?4, closed_by = ?5
+		 WHERE project = ?1 AND plan = ?2 AND name = ?3",
+		params![project, plan.id.0, name, at, at.and(by.map(line))],
+	)?;
+	let word = match list {
+		List::Closed => "list closed",
+		List::Open => "list opened",
+	};
+	let what = format!("{word}: {name}");
+	plan::note(
+		write,
+		(project, plan.id),
+		None,
+		(&what, by.unwrap_or("in the view")),
+		now,
+	)?;
+	if by.is_none() {
+		tell(write, (project, plan.id), &name, &what)?;
+	}
+	Ok(name)
+}
+
+/// Puts a row into a release as the person said in the view, or takes it out of
+/// all. Gives the name as it is kept.
+///
+/// # Errors
+/// That there is no such row, the release is out, or it could not be written.
+pub fn put(
+	write: &Connection,
+	(project, plan): (&str, &Plan),
+	number: u32,
+	name: Option<&str>,
+	now: Moment,
+) -> Result<Option<String>> {
+	let Some(row) = plan.row(number) else {
+		return refused("the plan has no such row any more");
+	};
+	let name = name.map(|it| named(plan, it)).transpose()?;
+	let is_out = |name: &str| {
+		let mut all = plan.releases.iter();
+		all.any(|it| {
+			it.name.eq_ignore_ascii_case(name) && it.released_at.is_some()
+		})
+	};
+	let before = row.target.clone();
+	for name in before.iter().chain(&name) {
+		if is_out(name) {
+			return refused(format!("{name} is released: its list stays"));
+		}
+	}
+	if before == name {
+		return Ok(name);
+	}
+	// The list that it leaves may have no other row.
+	for name in before.iter().chain(&name) {
+		keep(write, (project, plan.id), name, now)?;
+	}
+	write.execute(
+		"UPDATE plan_rows SET target = ?4
+		 WHERE project = ?1 AND plan = ?2 AND number = ?3",
+		params![project, plan.id.0, number, name],
+	)?;
+	let what = name.as_ref().map_or_else(
+		|| "taken out of its release".to_owned(),
+		|name| format!("put into {name}"),
+	);
+	let whole = (project, plan.id);
+	plan::note(write, whole, Some(number), (&what, "in the view"), now)?;
+	let called = line(&row.called());
+	for (one, word) in [(&before, "without"), (&name, "with")] {
+		if let Some(one) = one {
+			tell(write, whole, one, &format!("{one} {word} {called}"))?;
+		}
+	}
+	Ok(name)
+}
+
+/// Keeps for the session what the person changed of a release that it is
+/// building; of another it learns once it looks.
+fn tell(
+	write: &Connection,
+	(project, plan): (&str, PlanId),
+	name: &str,
+	what: &str,
+) -> Result<()> {
+	write.execute(
+		"UPDATE plan_releases SET news = COALESCE(news || '; ', '') || ?4
+		 WHERE project = ?1 AND plan = ?2 AND name = ?3 COLLATE NOCASE
+			AND begun_at IS NOT NULL AND released_at IS NULL",
+		params![project, plan.0, name, what],
+	)?;
+	Ok(())
+}
+
+/// Takes what the person changed of a release under way, in words for its
+/// session.
+///
+/// # Errors
+/// That it could not be read or written.
+pub fn take_news(
+	write: &Connection,
+	(project, plan): (&str, PlanId),
+) -> Result<Option<String>> {
+	let found: Option<(String, String)> = write
+		.query_row(
+			"SELECT name, news FROM plan_releases
+			 WHERE project = ?1 AND plan = ?2 AND news IS NOT NULL",
+			params![project, plan.0],
+			|row| Ok((row.get(0)?, row.get(1)?)),
+		)
+		.optional()?;
+	let Some((name, news)) = found else {
+		return Ok(None);
+	};
+	write.execute(
+		"UPDATE plan_releases SET news = NULL
+		 WHERE project = ?1 AND plan = ?2 AND name = ?3",
+		params![project, plan.0, name],
+	)?;
+	Ok(Some(format!(
+		"The person changed the release {} in the view: {}. Look at it again \
+		 with plan, action release",
+		line(&name),
+		line(&news)
+	)))
+}
+
+/// Notes that the session begins to build and release this.
+///
+/// # Errors
+/// That its list is open, it is out, or another is under way.
+pub fn begin(
+	write: &Connection,
+	(project, plan): (&str, &Plan),
+	name: &str,
+	now: Moment,
+) -> Result<String> {
+	let name = named(plan, name)?;
+	let Some(release) = plan.releases.iter().find(|it| it.name == name) else {
+		return refused(format!("the plan has no release {name}"));
+	};
+	if release.released_at.is_some() {
+		return refused(format!("{name} is released already"));
+	}
+	if release.closed_at.is_none() {
+		return refused(format!(
+			"the list of {name} is open. Show it to the person and ask once, by \
+			 a decision in the ledger, whether it is to be built and released \
+			 as it is; then close it with that decision"
+		));
+	}
+	let mut others = plan.releases.iter().filter(|it| it.is_under_way());
+	if let Some(other) = others.find(|it| it.name != name) {
+		return refused(format!(
+			"{} is under way: end that first, with step out",
+			line(&other.name)
+		));
+	}
+	write.execute(
+		"UPDATE plan_releases SET begun_at = COALESCE(begun_at, ?4)
+		 WHERE project = ?1 AND plan = ?2 AND name = ?3",
+		params![project, plan.id.0, name, now.0],
+	)?;
+	let what = format!("release begun: {name}");
+	plan::note(write, (project, plan.id), None, (&what, ""), now)?;
+	Ok(name)
+}
+
+/// Notes something small that was mended on the way.
+///
+/// # Errors
+/// That nothing was said, there is no such release, or it is out.
+pub fn mend(
+	write: &Connection,
+	(project, plan): (&str, &Plan),
+	(name, what): (&str, &str),
+	now: Moment,
+) -> Result<String> {
+	let name = named(plan, name)?;
+	let what = line(what);
+	if what.trim().is_empty() {
+		return refused("say in a line what was mended, as mended");
+	}
+	match plan.releases.iter().find(|it| it.name == name) {
+		None => return refused(format!("the plan has no release {name}")),
+		Some(it) if it.released_at.is_some() => {
+			return refused(format!("{name} is released already"));
+		}
+		Some(_) => {}
+	}
+	keep(write, (project, plan.id), &name, now)?;
+	write.execute(
+		"INSERT INTO plan_mended (project, plan, release, what, at)
+		 VALUES (?1, ?2, ?3, ?4, ?5)",
+		params![project, plan.id.0, name, what, now.0],
+	)?;
+	Ok(name)
+}
+
+/// Notes that a release is out.
+///
+/// # Errors
+/// That something in it is still to be built, or it was never begun.
+pub fn out(
+	write: &Connection,
+	project: &str,
+	of: &Look,
+	name: &str,
+	now: Moment,
+) -> Result<String> {
+	let plan = &of.plan;
+	let name = named(plan, name)?;
+	let Some(look) = look(of, &name) else {
+		return refused(format!("the plan has no release {name}"));
+	};
+	if look.release.released_at.is_some() {
+		return refused(format!("{name} is released already"));
+	}
+	if look.release.begun_at.is_none() {
+		return refused(format!(
+			"{name} was not begun: step begin comes first"
+		));
+	}
+	let left: Vec<String> = look
+		.rows
+		.iter()
+		.filter(|it| !matches!(it.standing, Standing::Built | Standing::Done))
+		.map(|it| line(&it.row.called()))
+		.collect();
+	if !left.is_empty() {
+		return refused(format!(
+			"still to be built in {name}: {}",
+			left.join(", ")
+		));
+	}
+	write.execute(
+		"UPDATE plan_releases SET released_at = ?4, news = NULL
+		 WHERE project = ?1 AND plan = ?2 AND name = ?3",
+		params![project, plan.id.0, name, now.0],
+	)?;
+	let what = format!("released: {name}");
+	plan::note(write, (project, plan.id), None, (&what, ""), now)?;
+	Ok(name)
+}
+
+/// Writes a release as a plan's file has it.
+///
+/// # Errors
+/// That it could not be written.
+pub(crate) fn restore(
+	write: &Connection,
+	(project, plan): (&str, PlanId),
+	it: &Release,
+	now: Moment,
+) -> Result<()> {
+	let at = |moment: Option<Moment>| moment.map(|it| it.0);
+	write.execute(
+		"INSERT INTO plan_releases (project, plan, name, made_at, closed_at,
+			closed_by, begun_at, released_at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+		params![
+			project,
+			plan.0,
+			line(&it.name),
+			now.0,
+			at(it.closed_at),
+			it.closed_by.as_deref().map(line),
+			at(it.begun_at),
+			at(it.released_at)
+		],
+	)?;
+	for one in &it.mended {
+		write.execute(
+			"INSERT INTO plan_mended (project, plan, release, what, at)
+			 VALUES (?1, ?2, ?3, ?4, ?5)",
+			params![project, plan.0, line(&it.name), line(&one.what), one.at.0],
+		)?;
+	}
+	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Letters alone would put 0.10 before 0.9.
+	#[test]
+	fn releases_stand_in_the_order_of_their_numbers() {
+		let mut names = ["0.10.0", "later", "0.9.1", "v0.9.0", "0.9"];
+		names.sort_by(|one, other| by_version(one, other));
+		assert_eq!(names, ["0.9", "v0.9.0", "0.9.1", "0.10.0", "later"]);
+	}
+}

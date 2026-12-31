@@ -50,6 +50,11 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   named as the report of one, or, where `agent` is set, what the agent was
 ///   called that did it; and the code that was there then, or that the agent
 ///   began with, which `agents` has as `began_tree`.
+/// - `plan_releases` has what is settled of a plan's releases, whose rows name
+///   them as what they are for: when the list was closed, and by which decision,
+///   or by none where the person did it in the view; and as `news` what they
+///   changed since of one under way. `plan_mended` are the small faults that
+///   were mended for one and are in no row.
 /// - `landings` has what each landing lacked: null until somebody looked, and
 ///   empty where all was there.
 /// - `told` has what a session was told once of what it took over.
@@ -521,6 +526,26 @@ PRAGMA user_version = 15;
 ",
 	"
 ALTER TABLE sessions ADD COLUMN waits_since INTEGER;
+CREATE TABLE plan_releases (
+  project TEXT NOT NULL,
+  plan INTEGER NOT NULL,
+  name TEXT NOT NULL COLLATE NOCASE,
+  made_at INTEGER NOT NULL,
+  closed_at INTEGER,
+  closed_by TEXT,
+  begun_at INTEGER,
+  released_at INTEGER,
+  news TEXT,
+  PRIMARY KEY (project, plan, name)
+);
+CREATE TABLE plan_mended (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  plan INTEGER NOT NULL,
+  release TEXT NOT NULL,
+  what TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
 PRAGMA user_version = 16;
 ",
 ];

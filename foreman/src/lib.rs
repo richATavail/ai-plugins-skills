@@ -27,7 +27,8 @@
 //! - [`runner`] runs a command for a piece, in the turn that [`mod@line`] gives
 //!   it.
 //! - [`plan`] keeps a plan that is worked through over many waves, and
-//!   [`plan_page`] says it in few words.
+//!   [`plan_page`] says it in few words. [`release`] says which rows go into a
+//!   release, and how far that is.
 //! - [`agent_notes`] keeps what agents leave for whoever goes on after them.
 //! - [`handover`] has a job go on without the agent that asked for it.
 //! - [`stop`] takes a job back.
@@ -77,6 +78,7 @@ pub mod piece;
 pub mod plan;
 pub mod plan_page;
 pub mod project;
+pub mod release;
 pub mod runner;
 pub mod running;
 pub mod session;

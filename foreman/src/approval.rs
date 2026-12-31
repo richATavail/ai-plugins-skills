@@ -121,16 +121,11 @@ fn is_like_a_name(word: &str) -> bool {
 		&& after.bytes().any(|it| it.is_ascii_digit())
 }
 
-/// Keeps a decision's answer as a standing approval.
+/// What the person themselves answered to a decision, with its ID.
 ///
 /// # Errors
-/// That it is not settled, or that the person did not answer it themselves.
-pub fn mark(
-	write: &Connection,
-	(project, session): (&str, &str),
-	decision: &Decision,
-	now: Moment,
-) -> Result<()> {
+/// That it is not settled, was dropped, or that somebody else answered it.
+pub fn answered(decision: &Decision) -> Result<(&str, String)> {
 	let id = line(&decision.id);
 	let Some((answer, source)) = decision.outcome() else {
 		return refused(format!("{id} is not settled: settle it first"));
@@ -149,6 +144,20 @@ pub fn mark(
 	{
 		return refused(format!("{id} was dropped, and approves nothing"));
 	}
+	Ok((answer, id))
+}
+
+/// Keeps a decision's answer as a standing approval.
+///
+/// # Errors
+/// That it is not settled, or that the person did not answer it themselves.
+pub fn mark(
+	write: &Connection,
+	(project, session): (&str, &str),
+	decision: &Decision,
+	now: Moment,
+) -> Result<()> {
+	let (answer, id) = answered(decision)?;
 	let was_ended: Option<bool> = write
 		.query_row(
 			"SELECT ended_at IS NOT NULL FROM approvals

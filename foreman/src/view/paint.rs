@@ -32,6 +32,8 @@ pub(crate) enum Key {
 	Piece(PieceId),
 	/// A row of the plan, by its number.
 	PlanRow(u32),
+	/// A release of the plan, by its name.
+	Release(String),
 	/// A plan of the project.
 	Plan(PlanId),
 	/// A wave.

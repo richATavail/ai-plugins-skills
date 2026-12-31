@@ -177,7 +177,7 @@ picked;** with all chats shown it goes [by its topic](../../../ledger-pane/READM
 
 For work of many waves, the session that coordinates it can keep its plan in foreman in place of a table by hand. `p` opens it:
 
-![The plan: five rows, of which one is done, two are in progress and two come later](../../../docs/tour/plan.svg)
+![The plan: two releases, and five rows, of which one is done, two are in progress and two come later](../../../docs/tour/plan.svg)
 
 Enter opens a row: its pieces, its tickets, what it links to, and what happened to it. The page of a piece names its row right under
 the title, by its ID and its name, or says that it is not in the plan. Enter on that line opens the row.
@@ -204,6 +204,33 @@ of one session's work, group the rows of its plan.
 - **A question of yours that became a bead shows its row.** In the ledger's tab it says `plan P-1 B`. Enter opens the question, and
   Enter again goes to the row.
 - **If the main branch is moved back,** the session is told which rows that concerns.
+
+#### Releases
+
+You pick in the plan what goes into a release. The list is then settled, you see how far it is, and "Build and release version 1.0" is all
+that you have to tell the session.
+
+![A release: two rows are in it, and one that they need is not](../../../docs/tour/release.svg)
+
+- **`t` on a row** asks into which release it goes: one that is there, a new one, or none. The releases stand above the plan, each with how
+  many of its rows are built. Enter opens one.
+- **"Needed, and not in it"** names what has to be done first and is in another release or in none. foreman puts nothing in by itself.
+- **`c` in a release closes its list,** or opens it again. While it is open, the session changes it too. Once it is closed, the session has to
+  ask you, in the ledger, before anything goes in or out.
+- **"Build and release version 1.0" approves the list as it is closed,** that one release and nothing after it. If the list is still open, the
+  session shows it to you and asks once.
+- **A small fault that is mended on the way** needs no question. The release lists it under "Also mended". New features are always asked about.
+- **While it is under way,** the board has a line for it: how much is built, and what the session waits for, such as tests elsewhere. If
+  you change the list then, the session is told.
+- **How your project makes a release** is up to it: write the steps into a document of the project, and name that in `.claude/foreman.toml`, so
+  that a session which never released anything knows them. foreman itself pushes, tags and publishes nothing.
+
+```toml
+[release]
+how = "docs/releasing.md"
+```
+
+A name that a row was already for, such as `1.0`, is a release with an open list. One whose rows were all done without that is not shown any more.
 
 The plan is in foreman's record on this computer. For anyone else, and for safety, it goes into a file:
 
@@ -669,6 +696,9 @@ ignore = ["specs/", "**/*.md"] # files whose change does not make the quick chec
 [handoff]
 read = ["process/rules.md"]     # named on the page, for a session after a compaction
 
+[release]
+how = "docs/releasing.md"       # the file of the project that says how a release is made, see "Releases"
+
 [context]
 tell_at_percent = [40, 50]      # when the session is told how full its context is
 
@@ -821,7 +851,8 @@ First find out, without asking me:
   have parts that run by themselves, how long they take and how much memory; which tests break something on
   purpose or could run away; whether a compiler cache or another build server is used; which files no quick
   check looks at, such as documents; which documents a coordinating session has to know, such as its rules;
-  how work lands: merges, squashes, waves; and whether a plan of the work is kept in some document.
+  how work lands: merges, squashes, waves; whether a plan of the work is kept in some document; and how a release
+  is made, and whether a document says so step by step.
 - See whether the ledger-pane and adversarial-review plugins are installed and how new they are, and whether the
   project uses beads, or tickets of another tracker that the ledger holds.
 - See which editors are installed, and which kinds of files this project has that I would read or change.
@@ -844,7 +875,8 @@ For each say in plain words what it changes for me, what it costs or risks, and 
 Say so where the default is right. Consider at least: the memory and the cores for all jobs, what may go on in
 the background after one, the limits for tests that break something on purpose, the parts of the quick and
 of the full checks, the files whose change does not make the quick checks older, the results that each kind of work needs,
-whether this project has kinds of work or steps of its own (see "Kinds and steps of your own"), the
+whether this project has kinds of work or steps of its own (see "Kinds and steps of your own"), the document that says how
+a release is made (offer to write it with me where there is none), the
 files on the state page, the marks at which the session is told its context's size and that of an agent, the
 sizes at which worker agents compact, how long an agent watches a job before it is let go, the mark for my subscription's limit and whether a session that it cut off goes on by itself afterwards, or a budget, the editors to open files with, and
 the follow-ups after a landing. For another computer also: how much of its disk has to stay free, whether each worktree

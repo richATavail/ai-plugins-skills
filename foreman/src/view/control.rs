@@ -34,6 +34,7 @@ use crate::{
 	named::Place,
 	piece::{PieceId, Subject},
 	plan::PlanId,
+	release::{self, List},
 	stage::Stage,
 	text::{clip, counted, line},
 	worktrees::removal::{Removal, What},
@@ -60,6 +61,8 @@ pub(crate) enum Screen {
 	Plan,
 	/// A row of it, by its number.
 	PlanRow(u32),
+	/// A release of it, by its name.
+	Release(String),
 	/// Every plan of the project.
 	Plans,
 	/// What was retired.
@@ -140,6 +143,23 @@ pub(crate) enum Over {
 		/// called: a digit must not come to mean another.
 		targets: Vec<(String, String)>,
 	},
+	/// Into which release a row of the plan is to go.
+	Into {
+		/// The row.
+		row: u32,
+		/// What it is called.
+		called: String,
+		/// The releases there were when it was asked, as with
+		/// [`Give`](Self::Give).
+		names: Vec<String>,
+	},
+	/// The name of a new release being typed, for this row.
+	Name {
+		/// The row.
+		row: u32,
+		/// What is typed.
+		field: Field,
+	},
 	/// Which of several files is to be opened.
 	Files(Vec<Place>),
 	/// Words to look for being typed.
@@ -187,6 +207,24 @@ pub(crate) enum Act {
 		from: String,
 		/// To whom.
 		to: String,
+	},
+	/// To put a row of a plan into a release, or out of all.
+	Put {
+		/// The plan.
+		plan: PlanId,
+		/// The row.
+		row: u32,
+		/// The release.
+		name: Option<String>,
+	},
+	/// To close the list of a release, or to open it again.
+	SetList {
+		/// The plan.
+		plan: PlanId,
+		/// The release.
+		name: String,
+		/// Which of the two.
+		list: List,
 	},
 	/// To open the ledger at an item, by its name there.
 	Answer(String),
@@ -564,7 +602,7 @@ impl Control {
 		let is_piece = matches!(self.screen, Screen::Piece(_));
 		let mut others = all.clone();
 		let other = others.find(|key| match key {
-			Key::Whole(..) => false,
+			Key::Whole(..) | Key::Release(_) => false,
 			Key::PlanRow(_) | Key::Plan(_) => !is_piece,
 			_ => true,
 		});
@@ -690,7 +728,7 @@ impl Control {
 	/// Whether the person is typing.
 	pub(crate) fn is_writing(&self) -> bool {
 		match &self.over {
-			Some(Over::Write { .. } | Over::Search) => true,
+			Some(Over::Write { .. } | Over::Name { .. } | Over::Search) => true,
 			Some(Over::Change(it)) => matches!(it.input, Input::Typed(_)),
 			_ => false,
 		}
@@ -699,7 +737,9 @@ impl Control {
 	/// The field that is typed in, if one is open.
 	const fn field(&self) -> Option<&Field> {
 		match &self.over {
-			Some(Over::Write { field, .. }) => Some(field),
+			Some(Over::Write { field, .. } | Over::Name { field, .. }) => {
+				Some(field)
+			}
 			Some(Over::Change(it)) => match &it.input {
 				Input::Typed(field) => Some(field),
 				Input::Picked(..) => None,
@@ -711,7 +751,9 @@ impl Control {
 	/// The same, to be changed.
 	const fn field_mut(&mut self) -> Option<&mut Field> {
 		match &mut self.over {
-			Some(Over::Write { field, .. }) => Some(field),
+			Some(Over::Write { field, .. } | Over::Name { field, .. }) => {
+				Some(field)
+			}
 			Some(Over::Change(it)) => match &mut it.input {
 				Input::Typed(field) => Some(field),
 				Input::Picked(..) => None,
@@ -909,6 +951,7 @@ impl Control {
 			}
 			Key::Piece(id) | Key::Flag(id) => self.go(Screen::Piece(id)),
 			Key::PlanRow(number) => self.go(Screen::PlanRow(number)),
+			Key::Release(name) => self.go(Screen::Release(name)),
 			Key::Job(id) => {
 				let jobs = &found.state.jobs;
 				let job = jobs.iter().find(|job| job.id == id)?;
@@ -1139,6 +1182,47 @@ impl Control {
 					self.over = Some(Over::Give { from, targets });
 				}
 			}
+			Over::Into { row, called, names } => {
+				let plan = found.and_then(|it| it.plan.as_ref())?.plan.id;
+				let put = |name| Some(Act::Put { plan, row, name });
+				match key.code {
+					KeyCode::Char('0') => return put(None),
+					KeyCode::Char('n') => {
+						let field = Field::new(String::new());
+						self.over = Some(Over::Name { row, field });
+						return None;
+					}
+					KeyCode::Char(digit) => {
+						let at = digit.to_digit(10);
+						let at = at.and_then(|it| usize::try_from(it).ok());
+						let at = at.and_then(|it| it.checked_sub(1));
+						let name = at.and_then(|at| names.get(at));
+						if name.is_some() {
+							return put(name.cloned());
+						}
+					}
+					KeyCode::Esc => return None,
+					_ => {}
+				}
+				self.over = Some(Over::Into { row, called, names });
+			}
+			Over::Name { row, mut field } => match key.code {
+				KeyCode::Esc => self.say("Left as it is.", false),
+				KeyCode::Enter => {
+					let name = field.text().trim().to_owned();
+					let plan = found.and_then(|it| it.plan.as_ref())?.plan.id;
+					if !name.is_empty() {
+						let name = Some(name);
+						return Some(Act::Put { plan, row, name });
+					}
+					self.over = Some(Over::Name { row, field });
+				}
+				_ => {
+					let copied = field.key(key, self.drawn.typing);
+					self.over = Some(Over::Name { row, field });
+					return copied.map(Act::Clip);
+				}
+			},
 			Over::Files(places) => {
 				let digit = match key.code {
 					KeyCode::Char(digit) => digit.to_digit(10),
@@ -1240,6 +1324,9 @@ impl Control {
 	pub(crate) fn paste(&mut self, text: &str) {
 		match &mut self.over {
 			Some(Over::Write { field, .. }) => field.insert(text),
+			Some(Over::Name { field, .. }) => {
+				field.insert(&crate::text::line(text));
+			}
 			Some(Over::Search) => {
 				self.search.push_str(&crate::text::line(text))
 			}
@@ -1505,6 +1592,7 @@ impl Control {
 						| 'D'
 						| 'o'
 						| 'n'
+						| 't'
 				)
 		) || self.is_surprised()
 		{
@@ -1553,6 +1641,12 @@ impl Control {
 				self.ask(question, Act::Retire(all));
 			}
 			(KeyCode::Char('f'), _) => self.flag(found),
+			(KeyCode::Char('t'), _) => self.ask_release(found),
+			(KeyCode::Char('c'), _)
+				if matches!(self.screen, Screen::Release(_)) =>
+			{
+				return self.turn_list(found);
+			}
 			(KeyCode::Char('c'), _) => {
 				let id = self.about()?;
 				if found.state.flags.iter().any(|flag| flag.piece == id) {
@@ -1616,6 +1710,57 @@ impl Control {
 			_ => {}
 		}
 		None
+	}
+
+	/// Asks into which release the row goes that is selected, or shown.
+	fn ask_release(&mut self, found: &Found) {
+		let row = match (&self.selected, &self.screen) {
+			(Some(Key::PlanRow(number)), _) | (_, Screen::PlanRow(number)) => {
+				Some(*number)
+			}
+			_ => None,
+		};
+		let looks = found.plan.as_ref();
+		let found = row.and_then(|row| {
+			let look = looks?;
+			Some((look, look.plan.row(row)?))
+		});
+		let Some((look, row)) = found else {
+			let words = "Select a row of the plan to put it into a release.";
+			self.say(words, true);
+			return;
+		};
+		let releases = look.plan.releases.iter();
+		let names = releases
+			.filter(|it| {
+				release::look(look, &it.name).is_some_and(|it| !it.is_over())
+			})
+			.map(|it| it.name.clone())
+			.take(9)
+			.collect();
+		let called =
+			format!("{} {}", row.called(), clip(&line(&row.title), 60));
+		let row = row.number;
+		self.over = Some(Over::Into { row, called, names });
+	}
+
+	/// Closes the list of the release that is shown, or opens it again.
+	fn turn_list(&mut self, found: &Found) -> Option<Act> {
+		let Screen::Release(name) = &self.screen else {
+			return None;
+		};
+		let look = found.plan.as_ref()?;
+		let its = release::look(look, name)?;
+		let list = if its.release.closed_at.is_some() {
+			List::Open
+		} else {
+			List::Closed
+		};
+		Some(Act::SetList {
+			plan: look.plan.id,
+			name: name.clone(),
+			list,
+		})
 	}
 
 	/// Shows a tab of the ledger's box, where the board has one.

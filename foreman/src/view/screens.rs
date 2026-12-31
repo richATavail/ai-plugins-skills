@@ -41,6 +41,7 @@ use crate::{
 	plan::{Look, PlanId, RowLook, Standing},
 	plan_page,
 	project::name as project_name,
+	release::{self, ReleaseLook},
 	settings::GB,
 	stage::{Stage, Unseen},
 	state::{PieceLook, Question, State, WaveLook},
@@ -1299,7 +1300,116 @@ fn plan_row(look: &Look, it: &RowLook, wide: usize, now: Moment) -> Row {
 	Row::of(&Key::PlanRow(it.row.number), left, right)
 }
 
-/// The plan: what it is about, and all its rows.
+/// A release in a line: how its list is, and how far it has come.
+fn release_row(it: &ReleaseLook<'_>, wide: usize, now: Moment) -> Row {
+	let (sign, tag) = if it.release.is_under_way() {
+		("▶", Tag::Running)
+	} else if !it.rows.is_empty() && it.built() == it.rows.len() {
+		("●", Tag::Committed)
+	} else {
+		("·", Tag::Muted)
+	};
+	let name = line(&it.release.name);
+	let left = vec![
+		part(format!("{sign} "), &[tag]),
+		part(format!("{name:<wide$}  "), &[Tag::Heading]),
+		bare(it.list_words("you", now)),
+	];
+	let right = vec![muted(it.progress_words())];
+	Row::of(&Key::Release(it.release.name.clone()), left, right)
+}
+
+/// The release that is under way in a line of the board, with what its session
+/// waits for.
+fn release_in_line(found: &Found) -> Option<Row> {
+	let state = &found.state;
+	let look = state.plan.as_ref()?;
+	let it = release::under_way(look)?;
+	let mut words = format!(
+		"  Release {} · {}",
+		line(&it.release.name),
+		it.progress_words()
+	);
+	let mut all = state.now_on.iter();
+	let own = all.find(|it| Some(&it.session) == found.planner.as_ref());
+	let waits = own
+		.filter(|it| !it.is_working())
+		.and_then(|it| it.runs_in_words(state.now));
+	if let Some(waits) = waits {
+		words += &format!(" · waits for: {waits}");
+	}
+	Some(Row::plain(vec![part(words, &[Tag::Running])]))
+}
+
+/// All of one release.
+fn whole_release(name: &str, found: &Found) -> Vec<Band> {
+	let look = found.plan.as_ref();
+	let its = look.and_then(|look| Some((look, release::look(look, name)?)));
+	let Some((look, its)) = its else {
+		let words = "The plan has no such release any more.";
+		return vec![Band::Bare(Row::plain(vec![muted(words)]))];
+	};
+	let now = found.state.now;
+	let wide = look
+		.rows
+		.iter()
+		.map(|it| line(&it.row.called()).chars().count())
+		.max()
+		.unwrap_or(0);
+	let mut rows: Vec<Row> = Vec::new();
+	for one in &its.rows {
+		rows.push(plan_row(look, one, wide, now));
+		let number = Some(one.row.number);
+		let parts = look.rows.iter().filter(|it| it.row.group == number);
+		rows.extend(parts.map(|it| plan_row(look, it, wide, now)));
+	}
+	if rows.is_empty() {
+		let words = "Nothing is in it: t on a row of the plan puts it here.";
+		rows.push(Row::plain(vec![muted(words)]));
+	}
+	let hint =
+		format!("{} · {}", its.list_words("you", now), its.progress_words());
+	let title = format!("{} {}", look.plan.id, line(&its.release.name));
+	let mut boxes = vec![Panel {
+		grows: true,
+		..panel(&title, Tag::Heading, hint, rows)
+	}];
+	if !its.needed.is_empty() {
+		let rows = its
+			.needed
+			.iter()
+			.map(|(one, by)| {
+				let mut row = plan_row(look, one, wide, now);
+				let words =
+					format!("  {} comes after it", line(&by.row.called()));
+				row.left.push(muted(words));
+				row
+			})
+			.collect();
+		let hint = "t puts one into a release";
+		let title = "Needed, and not in it";
+		boxes.push(panel(title, Tag::Waiting, hint, rows));
+	}
+	if !its.dropped.is_empty() {
+		let rows = its.dropped.iter();
+		let rows = rows.map(|it| plan_row(look, it, wide, now)).collect();
+		boxes.push(panel("Dropped from the plan", Tag::Heading, "", rows));
+	}
+	if !its.release.mended.is_empty() {
+		let mended = its.release.mended.iter();
+		let rows = mended
+			.map(|it| {
+				let key = Key::Whole("Also mended", it.what.clone());
+				let at = vec![muted(it.at.label(now))];
+				Row::of(&key, vec![bare(line(&it.what))], at)
+			})
+			.collect();
+		boxes.push(panel("Also mended", Tag::Heading, "", rows));
+	}
+	boxes.into_iter().map(|it| Band::Boxes(vec![it])).collect()
+}
+
+/// The plan: what it is about, its releases, and all its rows.
 fn plan(control: &Control, found: &Found) -> Vec<Band> {
 	let is_it =
 		|look: &&Look| control.plan.is_none_or(|picked| picked == look.plan.id);
@@ -1346,6 +1456,20 @@ fn plan(control: &Control, found: &Found) -> Vec<Band> {
 	}
 	if let Some((decision, _)) = &look.plan.approved {
 		hint += &format!(" · approved {}", line(decision));
+	}
+	let releases = release::open(look);
+	if !releases.is_empty() {
+		let now = found.state.now;
+		let names = releases.iter().map(|it| line(&it.release.name));
+		let wide = names.map(|it| it.chars().count()).max().unwrap_or(0);
+		let rows = releases.iter().map(|it| release_row(it, wide, now));
+		let rows = rows.collect();
+		bands.push(Band::Boxes(vec![panel(
+			"Releases",
+			Tag::Heading,
+			"",
+			rows,
+		)]));
 	}
 	let title = format!("{} {}", look.plan.id, line(&look.plan.name));
 	bands.push(Band::Boxes(vec![Panel {
@@ -1593,6 +1717,7 @@ fn board(found: &Found, room: Room, (tab, pick): (Tab, &Pick)) -> Vec<Band> {
 		bands.extend(limits(state).map(Band::Bare));
 	}
 	bands.extend(costs(state).map(Band::Bare));
+	bands.extend(release_in_line(found).map(Band::Bare));
 	if !is_low {
 		bands.extend(plan_in_line(found).map(Band::Bare));
 	}
@@ -3004,7 +3129,7 @@ fn versions() -> String {
 /// What each screen is good for, every key with what it does, and which version
 /// this is; `newer` is one that was installed since this one was started.
 fn help(newer: Option<&str>) -> Vec<Band> {
-	let keys: [(&str, &str); 29] = [
+	let keys: [(&str, &str); 30] = [
 		("← → ↑ ↓", "move, as j and k do; Tab goes to the next box"),
 		(
 			"Enter",
@@ -3076,6 +3201,11 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 		),
 		(">, <", "the ledger's next tab, or the one before"),
 		("p", "the plan of the work, and back; l there has all plans"),
+		(
+			"t, c",
+			"on a row of the plan t puts it into a release; in a release c \
+			 closes its list, which a session may then not change unasked",
+		),
 		(
 			"T",
 			"picks what the board shows: all chats, one, or a topic of the \
@@ -3202,10 +3332,25 @@ fn keys(screen: &Screen) -> Vec<Named> {
 		],
 		Screen::Plan => {
 			let open = ("Enter open a row", OPEN.1);
-			vec![BACK, open, letter("l all plans", 'l'), ASK, HELP, QUIT]
+			let into = letter("t into a release", 't');
+			let all = letter("l all plans", 'l');
+			vec![BACK, NEXT, open, into, all, ASK, HELP, QUIT]
 		}
+		Screen::Release(_) => vec![
+			BACK,
+			NEXT,
+			OPEN,
+			letter("c close or open its list", 'c'),
+			letter("t into another release", 't'),
+			ASK,
+			HELP,
+			QUIT,
+		],
 		Screen::Plans => vec![BACK, OPEN, HELP, QUIT],
-		Screen::PlanRow(_) => vec![BACK, NEXT, OPEN, FILE, ASK, HELP, QUIT],
+		Screen::PlanRow(_) => {
+			let into = letter("t into a release", 't');
+			vec![BACK, NEXT, OPEN, into, FILE, ASK, HELP, QUIT]
+		}
 		Screen::Cleanup => vec![
 			BACK,
 			("Space pick", plain(KeyCode::Char(' '))),
@@ -3689,6 +3834,45 @@ fn foot(
 			));
 			return lines.into();
 		}
+		Some(Over::Into { called, names, .. }) => {
+			let title = format!("{called} goes into which release?");
+			for line in wrap(&title, wide) {
+				let title = vec![part(line, &[Tag::Heading])];
+				lines.push((Tag::Field, Row::plain(title)));
+			}
+			let look = found.and_then(|it| it.plan.as_ref());
+			for (at, name) in names.iter().enumerate() {
+				let its = look.and_then(|look| release::look(look, name));
+				let is_closed = its.is_some_and(|it| it.release.is_settled());
+				let closed = if is_closed { "  list closed" } else { "" };
+				lines.push(pick(at, &format!("{}{closed}", line(name))));
+			}
+			let few = [
+				("1-9 pick", None),
+				letter("n a new release", 'n'),
+				letter("0 none", '0'),
+				("Esc leave it", plain(KeyCode::Esc)),
+			];
+			let from = usize::from(names.is_empty());
+			lines.extend(named(&few[from..], room));
+			return lines.into();
+		}
+		Some(Over::Name { field, .. }) => {
+			let title = "The name of the new release, such as 1.2.0:";
+			let title = vec![part(title, &[Tag::Heading])];
+			lines.push((Tag::Field, Row::plain(title)));
+			let (cursor, typing) = typed(field, room, &mut lines);
+			let keys = [
+				("Enter make it", plain(KeyCode::Enter)),
+				("Esc leave it", plain(KeyCode::Esc)),
+			];
+			lines.extend(named(&keys, room));
+			return Foot {
+				lines,
+				cursor: Some(cursor),
+				typing,
+			};
+		}
 		Some(Over::Files(places)) => {
 			let title = "Which file?";
 			lines.push((
@@ -3841,6 +4025,7 @@ pub(crate) fn sheet(
 		Screen::Plan => "Plan",
 		Screen::Plans => "Plans",
 		Screen::PlanRow(_) => "row of the plan",
+		Screen::Release(_) => "release",
 		Screen::History => "History",
 		Screen::Cleanup => "Clean up",
 		Screen::Sessions => "Sessions",
@@ -3899,6 +4084,10 @@ pub(crate) fn sheet(
 		(Screen::Plans, Some(found)) => plans(found),
 		(Screen::PlanRow(number), Some(found)) => {
 			whole_row(*number, found, room)
+		}
+		(Screen::Release(name), Some(found)) => {
+			place = format!("Plan › {}", line(name));
+			whole_release(name, found)
 		}
 		(Screen::History, Some(found)) => history(control, found),
 		(Screen::Cleanup, Some(found)) => cleaning(control, found),

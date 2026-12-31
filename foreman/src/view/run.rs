@@ -57,14 +57,15 @@ use crate::{
 	named::{self, Folders, Place},
 	notes,
 	piece::{self, Subject, Which},
-	plan::{Look, PlanId},
+	plan::{self, Look, PlanId},
 	project::{self, name as project_name},
+	release::{self, List},
 	session,
 	settings::{Program, Settings},
 	sharing,
 	store::Store,
 	text::{Moment, counted, line},
-	trouble::{Result, Trouble},
+	trouble::{Result, Trouble, refused},
 	worktrees::removal::{self, Removal, What},
 };
 
@@ -225,6 +226,20 @@ fn put_back() {
 		DisableBracketedPaste,
 		cursor::Show
 	);
+}
+
+/// The plan of this number, to change it: one that was closed stays as it is.
+fn open_plan(
+	write: &rusqlite::Connection,
+	project: &str,
+	id: PlanId,
+) -> Result<plan::Plan> {
+	let is_open = plan::all_open(write)?
+		.iter()
+		.any(|it| it.project == project && it.id == id);
+	let plan = plan::load(write, project, id)?;
+	plan.filter(|_| is_open)
+		.map_or_else(|| refused(format!("{id} is closed")), Ok)
 }
 
 /// Takes the terminal over. A panic of this thread gives it back from now on,
@@ -1077,6 +1092,39 @@ impl Running {
 				approval::end(write, project, &id, now)?;
 				Ok(format!("{id} counts for nothing from now on"))
 			}),
+			Act::Put { plan, row, name } => {
+				self.change(|write, project, now| {
+					let plan = open_plan(write, project, plan)?;
+					let whose = (project, &plan);
+					let name = name.as_deref();
+					let name = release::put(write, whose, row, name, now)?;
+					let row = plan.row(row).map(plan::Row::called);
+					let row = line(&row.unwrap_or_default());
+					Ok(name.map_or_else(
+						|| format!("{row} is in no release now"),
+						|name| format!("{row} goes into {}", line(&name)),
+					))
+				})
+			}
+			Act::SetList { plan, name, list } => {
+				self.change(|write, project, now| {
+					let plan = open_plan(write, project, plan)?;
+					let whose = (project, &plan);
+					let how = (list, None);
+					let name =
+						release::set_list(write, whose, &name, how, now)?;
+					let name = line(&name);
+					Ok(match list {
+						List::Closed => format!(
+							"The list of {name} is closed: a session has to ask \
+							 you before it changes it"
+						),
+						List::Open => {
+							format!("The list of {name} is open again")
+						}
+					})
+				})
+			}
 			Act::CallOff(id) => self.change(|write, project, now| {
 				let is_owed = notes::owed(write, project)?;
 				if is_owed.iter().any(|it| it.id == id) {

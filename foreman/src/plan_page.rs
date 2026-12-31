@@ -16,6 +16,7 @@ use crate::{
 	},
 	piece::{self, Which},
 	plan::{self, Look, Plan, PlanId, RowLook, Standing},
+	release::{self, ReleaseLook},
 	session,
 	settings::Settings,
 	text::{Moment, clip, counted, line},
@@ -820,6 +821,107 @@ pub fn row(
 		add(&at.label(now), format!("{what}{why}"));
 	}
 	Ok(lines.join("\n"))
+}
+
+/// A release for the session that builds it: how its list is, its rows, what it
+/// lacks, how this project makes a release, and what to do next. `how` is the
+/// file that says so, and whether it is there.
+#[must_use]
+pub fn release(
+	look: &Look,
+	it: &ReleaseLook<'_>,
+	(how, is_there): (Option<&str>, bool),
+	now: Moment,
+) -> String {
+	let name = line(&it.release.name);
+	let mut lines = vec![format!(
+		"{name} · {} · {}",
+		it.list_words("the person", now),
+		it.progress_words()
+	)];
+	lines.extend(it.rows.iter().map(|one| row_line(look, one)));
+	for (one, by) in &it.needed {
+		let row = &one.row;
+		let within = row.target.as_ref();
+		let within = within
+			.map_or_else(|| "in no release".into(), |it| format!("in {it}"));
+		lines.push(format!(
+			"needed, and not in it: {} {}, {}, {}; {} comes after it",
+			line(&row.called()),
+			line(&row.title),
+			line(&within),
+			standing_words(look, one),
+			line(&by.row.called())
+		));
+	}
+	for one in &it.dropped {
+		lines.push(format!(
+			"dropped since: {} {}",
+			line(&one.row.called()),
+			line(&one.row.title)
+		));
+	}
+	let mended = it.release.mended.iter();
+	lines.extend(mended.map(|it| format!("also mended: {}", line(&it.what))));
+	if it.release.released_at.is_some() {
+		return lines.join("\n");
+	}
+	lines.push(match how {
+		Some(file) if is_there => {
+			format!("how this project releases: {}. Read it first", line(file))
+		}
+		Some(file) => format!(
+			"how this project releases: the settings name {}, which is not \
+			 there: ask the person",
+			line(file)
+		),
+		None => "how this project releases: no file says it (release.how in \
+		         .claude/foreman.toml names one). Look in the project's \
+		         documents, and ask the person where they leave it open"
+			.into(),
+	});
+	let next = if it.release.closed_at.is_none() {
+		"next: the list is open. If the person told you to build and release \
+		 it, show it to them and ask once, by a decision in the ledger, whether \
+		 it is to go as it is; then step close with that decision, and step \
+		 begin"
+	} else if it.release.begun_at.is_none() {
+		"next: if the person told you to build and release it, that is their \
+		 yes for this list and this one release, and for nothing after it: say \
+		 step begin. Until they do, change nothing"
+	} else if it.built() < it.rows.len() {
+		"next: build what is left, in the order above. What is needed and not \
+		 in it, and every new feature, you ask the person about; a small fault \
+		 that you mend on the way you keep with mended"
+	} else {
+		"next: all of it is built. Release it as the project does, then say \
+		 step out"
+	};
+	lines.push(next.into());
+	lines.join("\n")
+}
+
+/// The releases whose lists are closed and that are not out, a line each, for
+/// the state page.
+#[must_use]
+pub fn releases_in_lines(look: &Look, now: Moment) -> Vec<String> {
+	release::open(look)
+		.iter()
+		.filter(|it| it.release.is_settled())
+		.map(|it| {
+			let begun = if it.release.is_under_way() {
+				"under way, "
+			} else {
+				""
+			};
+			format!(
+				"{} {begun}{} · {}",
+				line(&it.release.name),
+				it.list_words("the person", now),
+				it.progress_words()
+			)
+		})
+		.collect()
 }
 
 /// A cell of a table in Markdown.

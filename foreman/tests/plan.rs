@@ -1585,3 +1585,205 @@ fn a_ticket_in_progress_says_what_is_worked_on() {
 	assert!(page.contains("now      B Names"), "{page}");
 	assert!(page.contains("now B · next A"), "{page}");
 }
+
+/// A ledger with decisions that the person answered, by their IDs, and one that
+/// Claude settled for them, `D-5555`.
+#[cfg(unix)]
+fn answered(it: &Planned, ids: &[&str]) {
+	let now = jiff::Timestamp::now().to_string();
+	let decision = |id: &str, answer: Value| {
+		json!({"id": id, "title": "May it?", "options": [], "raised_at": now,
+			"raised_by_session": "one", "answer": answer,
+			"settled": {"at": now, "outcome": "resolved", "words": "Yes"}})
+	};
+	let mut all: Vec<Value> = ids
+		.iter()
+		.map(|id| {
+			let answer = json!({"words": "Yes, go", "at": now, "by": "ledger"});
+			decision(id, answer)
+		})
+		.collect();
+	all.push(decision("D-5555", Value::Null));
+	let all = json!({"format": 1, "decisions": all, "named_tickets": []});
+	it.puts("ledger-pane", &format!("#!/bin/sh\ncat <<'E'\n{all}\nE\n"));
+}
+
+/// Once its list is closed, a release is what the person said it is: whatever a
+/// session does to its rows, it needs their word for it.
+#[cfg(unix)]
+#[test]
+fn a_closed_list_is_changed_only_with_the_persons_word() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Refunds", "target": "1.0"},
+		{"label": "B", "title": "Search", "target": "1.0", "after": ["C"]},
+		{"label": "C", "title": "Index"},
+		{"label": "D", "title": "Later", "target": "1.1"}]));
+	answered(&it, &["D-7KQ2", "D-8888"]);
+	let release = |more: Value| {
+		let mut input = json!({"action": "release", "target": "1.0"});
+		for (key, value) in more.as_object().expect("an object") {
+			input[key] = value.clone();
+		}
+		it.call("plan", &input)
+	};
+	let shown = release(json!({})).expect("it is shown");
+	assert!(shown.contains("1.0 · list open · 0 of 2 built"), "{shown}");
+	assert!(
+		shown.contains(
+			"needed, and not in it: C Index, in no release, ready; B comes \
+			 after it"
+		),
+		"{shown}"
+	);
+	assert!(!shown.contains("Later"), "{shown}");
+	assert!(shown.contains("no file says it"), "{shown}");
+	// Nobody begins what the person did not see.
+	let no = release(json!({"step": "begin"})).expect_err("it is open");
+	assert!(no.contains("ask once"), "{no}");
+	let no = release(json!({"step": "close"})).expect_err("nobody said so");
+	assert!(no.contains("the decision by which"), "{no}");
+	for id in ["D-0000", "D-5555"] {
+		release(json!({"step": "close", "decision": id}))
+			.expect_err("the person did not say so");
+	}
+	let said = release(json!({"step": "close", "decision": "D-7KQ2"}));
+	let said = said.expect("they did");
+	assert!(
+		said.contains("list closed by the person with D-7KQ2"),
+		"{said}"
+	);
+	// In and out, by a change, by a new row, and by another name.
+	let change = |row: Value| {
+		it.call("plan", &json!({"action": "change", "rows": [row]}))
+	};
+	for row in [
+		json!({"row": "C", "target": "1.0"}),
+		json!({"row": "A", "target": ""}),
+		json!({"row": "A", "target": "1.1"}),
+	] {
+		let no = change(row).expect_err("it is closed");
+		assert!(no.contains("the list of 1.0 is closed"), "{no}");
+	}
+	let new = json!({"title": "New", "target": "1.0"});
+	it.call("plan", &json!({"action": "add", "rows": [new]}))
+		.expect_err("it is closed");
+	assert_eq!(it.row("New"), "");
+	// What stays in it is worked on as ever, and other releases are free.
+	change(json!({"row": "A", "note": "soon", "target": "1.0"})).expect("so");
+	change(json!({"row": "C", "target": "1.1"})).expect("that one is open");
+	let yes = json!({"action": "change", "decision": "D-8888",
+		"rows": [{"row": "C", "target": "1.0"}]});
+	it.call("plan", &yes).expect("the person said yes");
+	let shown = release(json!({})).expect("it is shown");
+	assert!(shown.contains("0 of 3 built"), "{shown}");
+	assert!(!shown.contains("not in it: "), "{shown}");
+}
+
+/// From its beginning until it is out: what is next, what was mended on the
+/// way, and what stands on the state page meanwhile.
+#[cfg(unix)]
+#[test]
+fn a_release_is_built_and_goes_out() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Refunds", "target": "1.0"},
+		{"label": "B", "title": "Search", "target": "1.0"},
+		{"label": "D", "title": "Later", "target": "1.1"}]));
+	answered(&it, &["D-7KQ2"]);
+	let settings = it.ground.root.join(".claude");
+	fs::create_dir_all(&settings).expect("it is made");
+	let file = settings.join("foreman.toml");
+	fs::write(&file, "[release]\nhow = \"docs/release.md\"\n").expect("so");
+	let page = || {
+		let page = it.call("state", &json!({})).expect("it is made");
+		page.lines()
+			.find(|line| line.starts_with("release"))
+			.map(str::to_owned)
+	};
+	let release = |more: Value| {
+		let mut input = json!({"action": "release", "target": "1.0"});
+		for (key, value) in more.as_object().expect("an object") {
+			input[key] = value.clone();
+		}
+		it.call("plan", &input)
+	};
+	assert_eq!(page(), None);
+	release(json!({"step": "close", "decision": "D-7KQ2"})).expect("so");
+	let said = release(json!({"step": "begin"})).expect("it is closed");
+	assert!(said.contains("which is not there"), "{said}");
+	fs::create_dir_all(it.ground.root.join("docs")).expect("it is made");
+	fs::write(it.ground.root.join("docs/release.md"), "Tag it.").expect("so");
+	let said = release(json!({})).expect("it is shown");
+	assert!(said.contains("docs/release.md. Read it first"), "{said}");
+	assert!(said.contains("next: build what is left"), "{said}");
+	let line = page().expect("it is under way");
+	assert!(line.contains("1.0 under way, list closed"), "{line}");
+	assert!(line.contains("0 of 2 built · 2 to do"), "{line}");
+	release(json!({"mended": "The total of an empty cart"})).expect("so");
+	let no = release(json!({"step": "out"})).expect_err("nothing is built");
+	assert!(no.contains("A, B"), "{no}");
+	it.plan(&json!({"action": "built", "several": ["A", "B"]}));
+	let said = release(json!({})).expect("it is shown");
+	assert!(
+		said.contains("also mended: The total of an empty"),
+		"{said}"
+	);
+	assert!(said.contains("next: all of it is built"), "{said}");
+	// It is kept with the plan, whoever takes it along.
+	let before = it.run(&["plan", "--export"]);
+	fs::write(it.ground.root.join("p.json"), &before).expect("it is written");
+	it.plan(&json!({"action": "close"}));
+	it.plan(&json!({"action": "import", "file": "p.json"}));
+	assert_eq!(it.run(&["plan", "--export"]), before);
+	release(json!({"step": "out"})).expect("all is built");
+	assert_eq!(page(), None);
+	let no = it.call(
+		"plan",
+		&json!({"action": "change",
+			"rows": [{"row": "D", "target": "1.0"}]}),
+	);
+	no.expect_err("what is out stays as it was");
+}
+
+/// The session that builds a release hears what the person changed of it, once;
+/// of others it learns when it looks.
+#[cfg(unix)]
+#[test]
+fn what_the_person_changes_of_a_release_is_told() {
+	use foreman::{
+		plan::{self, PlanId},
+		release::{self, List},
+		text::Moment,
+	};
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Refunds", "target": "1.0"},
+		{"label": "B", "title": "Search"},
+		{"label": "D", "title": "Later"}]));
+	let project = it.ground.project();
+	let by_person = |act: &dyn Fn(&rusqlite::Connection, &plan::Plan)| {
+		let mut store = it.ground.store();
+		let write = store.write().expect("it writes");
+		let plan = plan::load(&write, &project, PlanId(1)).expect("it reads");
+		act(&write, &plan.expect("it is there"));
+		write.commit().expect("it is kept");
+	};
+	let puts = |row: u32, name: Option<&'static str>| {
+		by_person(&|write, plan| {
+			let whose = (&*project, plan);
+			release::put(write, whose, row, name, Moment::now()).expect("so");
+		});
+	};
+	by_person(&|write, plan| {
+		let (whose, how) = ((&*project, plan), (List::Closed, None));
+		release::set_list(write, whose, "1.0", how, Moment::now()).expect("so");
+	});
+	puts(3, Some("2.0"));
+	assert!(!it.news().contains("release"), "{}", it.news());
+	it.plan(&json!({"action": "release", "target": "1.0", "step": "begin"}));
+	puts(2, Some("1.0"));
+	puts(1, None);
+	puts(3, None);
+	let news = it.news();
+	assert!(news.contains("1.0 with B; 1.0 without A"), "{news}");
+	assert!(!news.contains('D'), "{news}");
+	assert!(!it.news().contains("release"), "{}", it.news());
+}

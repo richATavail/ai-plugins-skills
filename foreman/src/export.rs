@@ -40,7 +40,7 @@ const MOST_LOG: u64 = 3 << 30;
 
 /// The tables whose rows have a number of their own that is given by the
 /// record, and is therefore perhaps another's where they come to.
-const NUMBERED: [&str; 12] = [
+const NUMBERED: [&str; 13] = [
 	"workers",
 	"follow_ups",
 	"notes",
@@ -50,6 +50,7 @@ const NUMBERED: [&str; 12] = [
 	"happened",
 	"handoffs",
 	"plan_changes",
+	"plan_mended",
 	"landings",
 	"agent_notes",
 	"step_reports",

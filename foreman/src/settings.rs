@@ -77,6 +77,8 @@ pub struct Settings {
 	/// For how many seconds an agent may watch a job before it is let go; 0 for
 	/// to the end.
 	pub watch_seconds: u64,
+	/// The file of the project that says how a release of it is made.
+	pub release_how: Option<String>,
 	/// From which part of its context window on, in percent, an agent is nearly
 	/// full, and the orchestrator told so.
 	pub full_percent: u64,
@@ -148,6 +150,7 @@ impl Default for Settings {
 				.to_vec(),
 			full_parts: Vec::new(),
 			read: Vec::new(),
+			release_how: None,
 			tell_at: vec![40, 50],
 			silent_minutes: 20,
 			waiting_minutes: 45,
@@ -652,6 +655,23 @@ impl Reading<'_> {
 					}
 				}
 			}
+			("release", "how") => {
+				let path = value.as_str().map(str::trim);
+				let Some(path) = path.filter(|it| !it.is_empty()) else {
+					self.wrong(&format!("{name} has to be a file's name"));
+					return;
+				};
+				let is_inside = Path::new(path).components().all(|part| {
+					matches!(part, std::path::Component::Normal(_))
+				});
+				if is_inside {
+					self.into.release_how = Some(path.to_owned());
+				} else {
+					self.wrong(&format!(
+						"{name} may name only a file of the project"
+					));
+				}
+			}
 			("context", "tell_at_percent") if self.may(&name) => {
 				let marks = value.as_array().and_then(|list| {
 					list.iter()
@@ -1039,6 +1059,11 @@ impl Settings {
 			format!("ignore = {}", list(&self.quick_ignore)),
 			"\n[handoff]".into(),
 			format!("read = {}", list(&self.read)),
+			"\n[release]".into(),
+			self.release_how.as_ref().map_or_else(
+				|| "# how: no file".into(),
+				|file| format!("how = {}", Value::from(file.as_str())),
+			),
 			"\n[context]".into(),
 			format!("tell_at_percent = [{}]", marks.join(", ")),
 			"\n[agents]".into(),

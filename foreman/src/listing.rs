@@ -21,13 +21,14 @@ use crate::{
 };
 
 /// Those that nothing is set for to begin with, each with what that means.
-const UNSET: [(&str, &str, Form); 7] = [
+const UNSET: [(&str, &str, Form); 8] = [
 	(
 		"machine.share_gb",
 		"three quarters of the memory",
 		Form::Number,
 	),
 	("machine.cores", "all there are", Form::Number),
+	("release.how", "no file", Form::Text),
 	("cost.dollars_a_day", "no budget", Form::Number),
 	("cost.dollars_a_month", "no budget", Form::Number),
 	(
@@ -66,6 +67,7 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 		| ["subscription", "tell_at_percent" | "wake"]
 		| ["links", "ledger" | "reviews"] => Goes::Along,
 		["after_landing", "do"]
+		| ["release", "how"]
 		| ["full", "parts"]
 		| ["quick", "parts" | "ignore"]
 		| ["agents", "without_notes"]
@@ -119,6 +121,9 @@ fn about(path: &[&str]) -> Option<&'static str> {
 		}
 		["handoff", "read"] => {
 			"Files that a session is told to read when it goes on."
+		}
+		["release", "how"] => {
+			"The file of the project that says how a release of it is made."
 		}
 		["context", "tell_at_percent"] => {
 			"How full its context is when a session is told its size."

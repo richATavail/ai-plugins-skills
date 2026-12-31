@@ -840,8 +840,13 @@ fn the_page_says_what_the_session_is_at() {
 	let left = json!({"told": [
 		{"what": "left", "id": "a1", "is_running": true}]});
 	desk.ask("agents", &left).expect("it is told");
-	let line = "Review it · handed in, something of its still runs, 0 s";
-	assert_eq!(under(&desk.page(), "now"), [ran, line]);
+	let line = "Review it · handed in, something of its still runs, ";
+	let page = desk.page();
+	let lines = under(&page, "now");
+	assert_eq!(lines.len(), 2, "{lines:?}");
+	assert_eq!(lines[0], ran);
+	// How many seconds is up to how busy the computer is.
+	assert!(lines[1].starts_with(line), "{lines:?}");
 
 	// The plugin was loaded again: it still waits, and did not begin anew.
 	let there = json!({"told": [{"what": "began", "id": "a1", "title": "x",

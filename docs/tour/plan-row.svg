@@ -397,11 +397,11 @@
 <text x="96.0" y="205.0" textLength="176.4" fill="#d4d7dd">docs/refunds-brief.md</text>
 <path transform="translate(994.8 192.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 210.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="223.0" textLength="50.4" fill="#d4d7dd">14:28:</text>
+<text x="28.8" y="223.0" textLength="50.4" fill="#d4d7dd">18:17:</text>
 <text x="87.6" y="223.0" textLength="42.0" fill="#d4d7dd">begun</text>
 <path transform="translate(994.8 210.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 228.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="241.0" textLength="50.4" fill="#d4d7dd">14:28:</text>
+<text x="28.8" y="241.0" textLength="50.4" fill="#d4d7dd">18:17:</text>
 <text x="87.6" y="241.0" textLength="50.4" fill="#d4d7dd">added:</text>
 <text x="146.4" y="241.0" textLength="58.8" fill="#d4d7dd">Refunds</text>
 <path transform="translate(994.8 228.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
@@ -532,15 +532,19 @@
 <text x="188.4" y="295.0" textLength="25.2" fill="#d4d7dd" opacity=".6">box</text>
 <text x="238.8" y="295.0" textLength="42.0" fill="#d4d7dd" opacity=".6">Enter</text>
 <text x="289.2" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">open</text>
-<text x="348.0" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">o</text>
-<text x="364.8" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">open</text>
+<text x="348.0" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">t</text>
+<text x="364.8" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">into</text>
 <text x="406.8" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">a</text>
-<text x="423.6" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">file</text>
-<text x="482.4" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">n</text>
-<text x="499.2" y="295.0" textLength="25.2" fill="#d4d7dd" opacity=".6">ask</text>
-<text x="549.6" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">?</text>
-<text x="566.4" y="295.0" textLength="25.2" fill="#d4d7dd" opacity=".6">all</text>
-<text x="600.0" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">keys</text>
-<text x="658.8" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
-<text x="675.6" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">quit</text>
+<text x="423.6" y="295.0" textLength="58.8" fill="#d4d7dd" opacity=".6">release</text>
+<text x="507.6" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">o</text>
+<text x="524.4" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">open</text>
+<text x="566.4" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">a</text>
+<text x="583.2" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">file</text>
+<text x="642.0" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">n</text>
+<text x="658.8" y="295.0" textLength="25.2" fill="#d4d7dd" opacity=".6">ask</text>
+<text x="709.2" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">?</text>
+<text x="726.0" y="295.0" textLength="25.2" fill="#d4d7dd" opacity=".6">all</text>
+<text x="759.6" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">keys</text>
+<text x="818.4" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
+<text x="835.2" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">quit</text>
 </svg>

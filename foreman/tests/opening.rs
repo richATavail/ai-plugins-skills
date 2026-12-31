@@ -150,6 +150,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		};
 		raw.execute_batch(&format!(
 			"ALTER TABLE sessions DROP COLUMN waits_since;
+			 DROP TABLE plan_releases; DROP TABLE plan_mended;
 			 {fifteenth} {fourteenth} {without}
 			 INSERT INTO agents (id, project, session, title, task, began_at,
 				seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);

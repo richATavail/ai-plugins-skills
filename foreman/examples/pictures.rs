@@ -51,7 +51,7 @@ type Picture = (&'static str, u16, &'static [(&'static str, &'static str)]);
 /// All pictures of the tour. That of the history comes last: it acknowledges
 /// what is finished, which then leaves the board. Those of [`OF_TWO`] are taken
 /// only where they are named.
-const PICTURES: [Picture; 19] = [
+const PICTURES: [Picture; 20] = [
 	("board", 30, &[("", "In development")]),
 	(
 		"piece",
@@ -67,7 +67,17 @@ const PICTURES: [Picture; 19] = [
 			("\r", "test result"),
 		],
 	),
-	("plan", 12, &[("", "In development"), ("p", "Old orders")]),
+	("plan", 15, &[("", "In development"), ("p", "Old orders")]),
+	(
+		"release",
+		14,
+		&[
+			("", "In development"),
+			("p", "Old orders"),
+			("\x1b[A\x1b[A\r", "Needed, and not in it"),
+			("c", "The list of 1.0 is closed"),
+		],
+	),
 	(
 		"plan-row",
 		16,

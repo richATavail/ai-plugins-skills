@@ -28,12 +28,16 @@ use crate::{
 	job::JobKind,
 	kind::{DoneBy, OwnStep, Step, any_of},
 	limits, line as turns,
-	link::{Link, ledger, reviews::Review},
+	link::{
+		Link,
+		ledger::{self, Decision},
+		reviews::Review,
+	},
 	notes, outcome,
 	outcome::{StepReport, StepState},
 	page,
 	piece::{self, Given, Landing, PieceId, Subject, Which},
-	plan, plan_page, project, running,
+	plan, plan_page, project, release, running,
 	session::{self, Context},
 	settings::Settings,
 	spent,
@@ -80,6 +84,10 @@ struct PlanCall {
 	target: Option<String>,
 	/// The file of an exported plan.
 	file: Option<String>,
+	/// What to do with a release; to show it where nothing is said.
+	step: Option<String>,
+	/// Something small that was mended for a release on the way.
+	mended: Option<String>,
 }
 
 /// What a session is told that takes over the work of another.
@@ -1300,8 +1308,8 @@ impl Asking {
 		}
 	}
 
-	/// Keeps a decision as a standing approval, as the ledger has it.
-	fn approve(&mut self, id: &str) -> Result<String> {
+	/// A decision as the ledger has it.
+	fn decision(&self, id: &str) -> Result<Decision> {
 		let named = [id.trim().to_owned()];
 		let read = ledger::read(&self.home, &self.project, self.now, &named);
 		let decisions = match &read {
@@ -1321,11 +1329,17 @@ impl Asking {
 		else {
 			return refused(format!("the ledger has no decision {}", line(id)));
 		};
+		Ok(decision.clone())
+	}
+
+	/// Keeps a decision as a standing approval, as the ledger has it.
+	fn approve(&mut self, id: &str) -> Result<String> {
+		let decision = self.decision(id)?;
 		let write = self.store.write()?;
 		approval::mark(
 			&write,
 			(&self.project, &self.session),
-			decision,
+			&decision,
 			self.now,
 		)?;
 		write.commit()?;
@@ -2278,6 +2292,101 @@ impl Asking {
 		Ok((look, troubles))
 	}
 
+	/// What the person answered to a decision by which they had a closed list
+	/// changed, closed or opened: they themselves, and not somebody for them.
+	fn yes_of(&self, id: &str) -> Result<String> {
+		let decision = self.decision(id)?;
+		let (answer, _) = approval::answered(&decision)?;
+		Ok(line(answer))
+	}
+
+	/// What the tool `plan` does with a release.
+	fn release(&mut self, call: &PlanCall) -> Result<String> {
+		let now = self.now;
+		let sessions = [self.session.clone()];
+		let project = self.project.clone();
+		let name = wanted(call.target.clone(), "the release, as target")?;
+		let (look, troubles) = self.plan_look(&sessions)?;
+		if let Some(what) = &call.mended {
+			if call.step.is_some() {
+				return refused("give either a step or mended");
+			}
+			let write = self.store.write()?;
+			let plan = plan::current(&write, &project, &sessions)?;
+			let whose = (&*project, &plan);
+			let name = release::mend(&write, whose, (&name, what), now)?;
+			write.commit()?;
+			return Ok(format!("kept as mended for {}", line(&name)));
+		}
+		let mut said = String::new();
+		match call.step.as_deref() {
+			None | Some("show") => {}
+			Some(step @ ("close" | "open")) => {
+				let id = wanted(
+					call.decision.clone(),
+					"the decision by which the person said so",
+				)?;
+				let answer = self.yes_of(&id)?;
+				let list = if step == "close" {
+					release::List::Closed
+				} else {
+					release::List::Open
+				};
+				let write = self.store.write()?;
+				let plan = plan::current(&write, &project, &sessions)?;
+				let how = (list, Some(id.trim()));
+				let whose = (&*project, &plan);
+				release::set_list(&write, whose, &name, how, now)?;
+				write.commit()?;
+				said = format!("By the person's answer \"{answer}\":\n");
+			}
+			Some("begin") => {
+				let write = self.store.write()?;
+				let plan = plan::current(&write, &project, &sessions)?;
+				release::begin(&write, (&project, &plan), &name, now)?;
+				write.commit()?;
+			}
+			Some("out") => {
+				let write = self.store.write()?;
+				let name = release::out(&write, &project, &look, &name, now)?;
+				write.commit()?;
+				return Ok(format!(
+					"{} is released. Say done of its rows that only waited for \
+					 that",
+					line(&name)
+				));
+			}
+			Some(other) => {
+				return refused(format!(
+					"step is show, close, open, begin or out, not {}",
+					line(other)
+				));
+			}
+		}
+		// Anew: a step may have changed it.
+		let look = if said.is_empty() && call.step.is_none() {
+			look
+		} else {
+			self.plan_look(&sessions)?.0
+		};
+		let Some(its) = release::look(&look, &name) else {
+			return refused(format!(
+				"the plan has no release {}: a row goes into one by its target",
+				line(&name)
+			));
+		};
+		let settings = Settings::of(&self.home, Path::new(&project));
+		let how = settings.release_how.as_deref();
+		let is_there = how
+			.map(|file| Path::new(&project).join(file))
+			.is_some_and(|path| path.is_file());
+		said += &plan_page::release(&look, &its, (how, is_there), now);
+		for trouble in troubles {
+			said += &format!("\n! {trouble}");
+		}
+		Ok(said)
+	}
+
 	/// Creates, changes and shows the plan of the session's work.
 	fn plan(&mut self, call: PlanCall) -> Result<String> {
 		let now = self.now;
@@ -2341,11 +2450,16 @@ impl Asking {
 				)
 			}
 			"add" | "change" => {
-				let write = self.store.write()?;
 				let rows = &call.rows;
 				if rows.is_empty() {
 					return refused("give the rows, as a list");
 				}
+				if let Some(id) = &call.decision {
+					self.yes_of(id)?;
+				}
+				let write = self.store.write()?;
+				let before = plan::current(&write, &project, &sessions)?;
+				let before = release::settled(&before);
 				let done = if call.action == "add" {
 					plan::add(&write, &project, &sessions, rows, now)?
 				} else {
@@ -2353,6 +2467,7 @@ impl Asking {
 					plan::change(&write, &project, &sessions, what, now)?
 				};
 				let plan = plan::current(&write, &project, &sessions)?;
+				release::assert_kept(&before, &plan, call.decision.is_some())?;
 				write.commit()?;
 				let word = if call.action == "add" {
 					"added"
@@ -2459,6 +2574,7 @@ impl Asking {
 				write.commit()?;
 				format!("{} is approved by {}", plan.id, line(&decision))
 			}
+			"release" => self.release(&call)?,
 			"close" => {
 				let write = self.store.write()?;
 				let plan = plan::current(&write, &project, &sessions)?;
@@ -2503,8 +2619,9 @@ impl Asking {
 			}
 			other => {
 				return refused(format!(
-					"action is create, add, change, tickets, done, hold, free, \
-					 drop, approve, import, close or show, not {}",
+					"action is create, add, change, tickets, begin, built, \
+					 done, hold, free, drop, release, approve, import, close \
+					 or show, not {}",
 					line(other)
 				));
 			}
@@ -2584,6 +2701,7 @@ impl Asking {
 		// Which pieces are of a row is not known without the tickets.
 		let is_blind =
 			checks && look.as_ref().is_some_and(plan::Look::is_blind);
+		said.extend(release::take_news(&write, (&project, plan.id))?);
 		if let Some(look) = &look {
 			if checks && !is_blind {
 				let tips = &grounds.main;

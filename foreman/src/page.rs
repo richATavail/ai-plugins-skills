@@ -520,6 +520,13 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	page.add("limits", limits(state));
 	page.add("cost", costs(state));
 	page.add("plan", state.plan.as_ref().map(crate::plan_page::in_line));
+	let releases = state.plan.as_ref();
+	page.add(
+		"release",
+		releases.map_or_else(Vec::new, |look| {
+			crate::plan_page::releases_in_lines(look, state.now)
+		}),
+	);
 	page.add("kinds", kinds_line(state));
 	page.add("jobs", job_lines(state));
 	page.add("elsewhere", elsewhere_line(state));

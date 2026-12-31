@@ -194,9 +194,9 @@ fi
 tool plan '{"action":"create","name":"Harbor release","about":"All that customers need to order without an account and to get their money back.","rows":[
 	{"label":"A","title":"Accounts","done_on":"2026-12-20","links":{"pr":["#198"]}},
 	{"label":"B","title":"Refunds","after":["A"],"tickets":["harbor/app#212"],"links":{"design":["docs/refunds-brief.md"]},"target":"1.0","note":"First: customers wait for it"},
-	{"label":"C","title":"Search","after":["A"],"target":"1.0"},
-	{"label":"D","title":"Reports","after":["B"]},
-	{"label":"E","title":"Old orders","after":["B"],"note":"Put off: nobody asked for it yet"}]}'
+	{"label":"C","title":"Search","after":["A"],"target":"1.1"},
+	{"label":"D","title":"Reports","after":["C"],"target":"1.0"},
+	{"label":"E","title":"Old orders","after":["B"],"target":"1.1","note":"Put off: nobody asked for it yet"}]}'
 tool plan '{"action":"begin","row":"B"}'
 tool piece '{"action":"change","piece":"W-04","rows":["B"]}'
 tool piece '{"action":"change","piece":"W-05","rows":["C"]}'

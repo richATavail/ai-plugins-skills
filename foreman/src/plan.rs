@@ -21,6 +21,7 @@ use crate::{
 	git,
 	link::tickets::Bead,
 	piece::{self, Piece, PieceId, Which},
+	release::{self, Mended, Release},
 	text::{Moment, counted, line},
 	trouble::{Result, refused},
 };
@@ -132,6 +133,8 @@ pub struct Plan {
 	pub began: i64,
 	/// Its rows, in the order of work.
 	pub rows: Vec<Row>,
+	/// Its releases, in the order of their numbers.
+	pub releases: Vec<Release>,
 }
 
 impl Plan {
@@ -563,6 +566,7 @@ pub fn load(
 					dropped_then: Vec::new(),
 					began: row.get(5)?,
 					rows: Vec::new(),
+					releases: Vec::new(),
 				})
 			},
 		)
@@ -631,6 +635,7 @@ pub fn load(
 			row.beside.push(other);
 		}
 	}
+	plan.releases = release::of(read, project, &plan)?;
 	Ok(Some(plan))
 }
 
@@ -1140,7 +1145,7 @@ const KINDS: [&str; 6] =
 const ROWS_MOST: usize = 400;
 
 /// Notes a change of a plan, which nothing deletes.
-fn note(
+pub(crate) fn note(
 	write: &Connection,
 	(project, plan): (&str, PlanId),
 	row: Option<u32>,
@@ -2375,6 +2380,70 @@ struct WrittenPlan {
 	order: Vec<u32>,
 	/// The rows, by their numbers from 1 on.
 	rows: Vec<Written>,
+	/// What is settled of its releases.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	releases: Vec<WrittenRelease>,
+}
+
+/// A release as it is written into a file, its times in milliseconds since
+/// 1970.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct WrittenRelease {
+	/// See [`Release::name`].
+	name: String,
+	/// See [`Release::closed_at`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	closed_at: Option<i64>,
+	/// See [`Release::closed_by`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	closed_by: Option<String>,
+	/// See [`Release::begun_at`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	begun_at: Option<i64>,
+	/// See [`Release::released_at`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	released_at: Option<i64>,
+	/// See [`Release::mended`].
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	mended: Vec<(String, i64)>,
+}
+
+impl From<&Release> for WrittenRelease {
+	fn from(it: &Release) -> Self {
+		Self {
+			name: it.name.clone(),
+			closed_at: it.closed_at.map(|at| at.0),
+			closed_by: it.closed_by.clone(),
+			begun_at: it.begun_at.map(|at| at.0),
+			released_at: it.released_at.map(|at| at.0),
+			mended: it
+				.mended
+				.iter()
+				.map(|one| (one.what.clone(), one.at.0))
+				.collect(),
+		}
+	}
+}
+
+impl From<&WrittenRelease> for Release {
+	fn from(it: &WrittenRelease) -> Self {
+		Self {
+			name: it.name.clone(),
+			closed_at: it.closed_at.map(Moment),
+			closed_by: it.closed_by.clone(),
+			begun_at: it.begun_at.map(Moment),
+			released_at: it.released_at.map(Moment),
+			mended: it
+				.mended
+				.iter()
+				.map(|(what, at)| Mended {
+					what: what.clone(),
+					at: Moment(*at),
+				})
+				.collect(),
+		}
+	}
 }
 
 /// A plan as a text from which [`import`] makes it again.
@@ -2425,6 +2494,17 @@ pub fn export(plan: &Plan) -> String {
 					links,
 				}
 			})
+			.collect(),
+		// One that nothing is settled of is there by its rows.
+		releases: plan
+			.releases
+			.iter()
+			.filter(|it| {
+				it.is_settled()
+					|| it.begun_at.is_some()
+					|| !it.mended.is_empty()
+			})
+			.map(WrittenRelease::from)
 			.collect(),
 	};
 	serde_json::to_string_pretty(&written).unwrap_or_default()
@@ -2498,6 +2578,9 @@ pub fn import(
 			}
 			tie(write, whole, kind, values)?;
 		}
+	}
+	for it in &written.releases {
+		release::restore(write, (project, id), &Release::from(it), now)?;
 	}
 	if let Some((decision, at)) = &written.approved {
 		approve(write, project, id, decision, Moment(*at))?;
@@ -2607,6 +2690,7 @@ mod tests {
 			dropped_then: Vec::new(),
 			began: 0,
 			rows: vec![row(1, &["p.g"]), row(2, &["p.g.2", "p.7"])],
+			releases: Vec::new(),
 		};
 		let known = Known {
 			now: Moment(0),

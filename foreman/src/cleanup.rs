@@ -324,11 +324,13 @@ fn cuts() -> Vec<(Part, &'static str, String)> {
 		(Part::Plans, "plan_ties", plans.to_owned()),
 		(Part::Plans, "plan_told", plans.to_owned()),
 		(Part::Plans, "plan_changes", plans.to_owned()),
+		(Part::Plans, "plan_releases", plans.to_owned()),
+		(Part::Plans, "plan_mended", plans.to_owned()),
 	]
 }
 
 /// Every table of the record, with the rows of a project in it.
-pub(crate) const TABLES: [(&str, &str); 29] = [
+pub(crate) const TABLES: [(&str, &str); 31] = [
 	("told", OF_SESSIONS),
 	("session_runs", OF_SESSIONS),
 	("cost_seen", OF_SESSIONS),
@@ -361,6 +363,8 @@ pub(crate) const TABLES: [(&str, &str); 29] = [
 	("plan_ties", OF_PROJECT),
 	("plan_told", OF_PROJECT),
 	("plan_changes", OF_PROJECT),
+	("plan_releases", OF_PROJECT),
+	("plan_mended", OF_PROJECT),
 ];
 
 /// A size in words, `6.1 MB`.

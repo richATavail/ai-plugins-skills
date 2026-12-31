@@ -80,7 +80,7 @@ What a check printed, its last lines first in view. Use it to see for yourself w
 
 **From anywhere in foreman:** `p`.
 
-![The plan: five rows, of which one is done, two are in progress and two come later](plan.svg)
+![The plan: two releases, and five rows, of which one is done, two are in progress and two come later](plan.svg)
 
 The whole of the work in its order: what is done, what is in progress, and what comes after what. It is there once you ask the session to
 keep its plan in foreman, and it updates by itself when work lands.
@@ -89,7 +89,13 @@ Enter opens a row, with its pieces, tickets, documents and history:
 
 ![A row of the plan: its piece and ticket, its design document, and when it was begun](plan-row.svg)
 
-**Keys:** `l` lists all plans of the project, `n` asks the agent about a row.
+**Keys:** `t` puts a row into a release, `l` lists all plans of the project, `n` asks the agent about a row.
+
+Above the rows stand the releases. Enter opens one: what is in it, how far that is, and what it needs that is not in it:
+
+![A release: two rows are in it, and one that they need is not](release.svg)
+
+**Keys:** `c` closes its list, which a session may then not change without asking you, or opens it again; `t` puts a row elsewhere.
 
 ## A question
 

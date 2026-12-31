@@ -116,10 +116,11 @@ export const TOOLS: readonly Tool[] = [
     description:
       'For work of many waves: keeps its plan, so that no table of it is kept by hand. Rows have a title, an order and what they come after; pieces are tagged with rows, by themselves where a ticket of theirs is in the row. ' +
       'When work reaches the main branch, the rows update by themselves, and you are told what is ready next. show gives what is open, a line each: call it before you pick a wave. ' +
-      'Say begin when you take up a row and built once it has only to land: the person sees by it what you do now. Say done when foreman asks and nothing more is to come. Rulings and long reasons stay in your documents; link them.',
+      'Say begin when you take up a row and built once it has only to land: the person sees by it what you do now. Say done when foreman asks and nothing more is to come. Rulings and long reasons stay in your documents; link them. ' +
+      'A row goes into a release by its target. release shows one, with what it lacks and what to do next: call it when the person says to build and release a version. Once its list is closed, a row goes in or out only with a decision that the person answered.',
     inputSchema: object(
       {
-        action: oneOf(['show', 'create', 'add', 'change', 'tickets', 'begin', 'built', 'done', 'hold', 'free', 'drop', 'approve', 'import', 'close'], 'tickets moves tickets into row, or out of all; begin opens a built row again; free ends hold, done or drop'),
+        action: oneOf(['show', 'create', 'add', 'change', 'tickets', 'begin', 'built', 'done', 'hold', 'free', 'drop', 'release', 'approve', 'import', 'close'], 'tickets moves tickets into row, or out of all; begin opens a built row again; free ends hold, done or drop'),
         row: text('one row, by its ID P-1.7 or its label; with show everything on it'),
         several: texts('begin, built, done: more rows at once'),
         rows: {
@@ -137,7 +138,7 @@ export const TOOLS: readonly Tool[] = [
               waits_for: texts('decisions of the ledger that hold it up; it is ready once they are answered'),
               tickets: texts('its tickets; of an epic all below it count'),
               links: { type: 'object', additionalProperties: texts('what it points to'), description: 'by kind: decision, design, report, review, pr, commit' },
-              target: text('what it is needed for, such as a release'),
+              target: text('what it is needed for: the release that it goes into'),
               note: text('one line, such as why it comes now or was put off'),
               done_on: text('add: the day it was done, 2026-12-02, for work that was finished before this plan; its pull request goes into links'),
               complete: { type: 'boolean', description: 'no more is to come: it is done by itself once all landed and no ticket is open' },
@@ -150,9 +151,11 @@ export const TOOLS: readonly Tool[] = [
         tickets: texts('tickets: which'),
         why: text('the reason: needed for hold and drop, and kept for any change'),
         until: text('hold: until what'),
-        decision: text("create, approve: the ledger's decision with which the person approved it"),
+        decision: text("create, approve: the ledger's decision with which the person approved it. add, change, release: the one with which they had a closed list changed, closed or opened"),
         all: { type: 'boolean', description: 'show: finished rows too' },
-        target: text('show: only rows needed for this'),
+        target: text('show: only rows needed for this. release: which'),
+        step: oneOf(['show', 'close', 'open', 'begin', 'out'], "release: show it, which is the default; close or open its list, with the person's decision; begin once they said to build and release it; out once it is published"),
+        mended: text('release: a small fault that you mended on the way, which is in no row; one line'),
         file: text('import: a file that foreman plan --export wrote'),
       },
       ['action'],

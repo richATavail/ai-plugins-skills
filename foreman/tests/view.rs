@@ -1638,6 +1638,68 @@ fn the_plan_is_a_screen_of_the_view() {
 	shown.quit();
 }
 
+/// The person puts rows into releases by a key, closes a list, and sees how far
+/// each is; the board names the one that is under way.
+#[test]
+fn a_release_is_picked_for_a_row_and_its_list_closed() {
+	let project = Project::at_work();
+	project.tool(
+		"plan",
+		json!({"action": "create", "name": "Shop", "about": "Till by till.",
+			"rows": [
+				{"label": "A", "title": "Refunds"},
+				{"label": "B", "title": "Search", "after": ["A"]},
+				{"label": "C", "title": "Later"}]}),
+	);
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("Plan P-1 Shop");
+	shown.press("p");
+	shown.see("○ A  Refunds");
+	shown.lose("Releases");
+	// The first one is made with its first row.
+	shown.press(DOWN);
+	shown.press_for("t", "B Search goes into which release?");
+	shown.lose("1-9 pick");
+	shown.press("n");
+	shown.see("The name of the new release");
+	shown.press("1.0");
+	shown.press(ENTER);
+	shown.see("B goes into 1.0");
+	shown.see("· 1.0  list open");
+	shown.see("0 of 1 built · 1 to do · needs A, not in it");
+	shown.keep("releases-in-the-plan");
+	// The next picks from those there are.
+	shown.press(DOWN);
+	shown.press("t");
+	shown.see("C Later goes into which release?");
+	shown.see("1  1.0");
+	shown.keep("release-pick");
+	shown.press("1");
+	shown.see("0 of 2 built");
+	shown.click("list open");
+	shown.press(ENTER);
+	shown.see("Needed, and not in it");
+	shown.see("B comes after it");
+	shown.keep("release");
+	shown.press("c");
+	shown.see("The list of 1.0 is closed: a session has to ask you");
+	shown.see("list closed by you");
+	project.tool(
+		"plan",
+		json!({"action": "release", "target": "1.0", "step": "begin"}),
+	);
+	shown.press("\x1b");
+	shown.see("▶ 1.0  list closed by you");
+	// Out of it again: none is a choice too.
+	shown.click("C  Later");
+	shown.press_for("t", "1  1.0  list closed");
+	shown.press("0");
+	shown.see("C is in no release now");
+	shown.press("p");
+	shown.see("Release 1.0 · 0 of 1 built");
+	shown.quit();
+}
+
 /// A piece says which row of the plan it is of, and leads there and back; one
 /// of none says so, and nothing is said where there is no plan.
 #[test]
