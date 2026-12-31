@@ -2145,6 +2145,8 @@ fn an_agents_summary_is_told_what_to_keep() {
 	let words = json!({"agent": "a1", "keep": "The lock-order rule."});
 	let said = project.ask("one", "compacting", &words);
 	assert_eq!(said["is_for_agent"], true);
+	let text = said["text"].as_str().expect("it says");
+	assert!(text.contains("144k of 200k as of "), "{text}");
 	assert!(keeps().contains("above all:\nThe lock-order rule."));
 	// Only for an agent of its own that is there; and nothing is said of one
 	// that nobody knows.

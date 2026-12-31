@@ -1097,8 +1097,13 @@ fn an_agent_is_reminded_of_its_notes_once_as_it_fills_up() {
 		began("new", "W-01", "docs:newcomer"),
 		began("waits", "W-01", "writer"),
 		began("small", "W-01", "writer"),
+		// It was at work before anybody followed it, so nothing was added to
+		// its task.
+		{"what": "began", "id": "found", "title": "W-01", "task": "",
+			"kind": "writer", "is_there": true},
 		sized("a1", 144_000),
 		sized("none", 144_000),
+		sized("found", 144_000),
 		sized("new", 144_000),
 		sized("waits", 144_000),
 		sized("small", 138_000),
@@ -1109,6 +1114,12 @@ fn an_agent_is_reminded_of_its_notes_once_as_it_fills_up() {
 	let bin = desk.home().join(".claude/foreman/bin");
 	fs::create_dir_all(&bin).expect("it is made");
 	fs::write(bin.join("foreman"), "").expect("it is written");
+	// A look of another session gets none of them, and marks none.
+	let other = json!({"session": "other", "is_on": true});
+	desk.ask("turn", &other).expect("it coordinates");
+	let look = desk.ask("tick", &other).expect("it is answered");
+	assert_eq!(look["orchestrates"], true);
+	assert_eq!(look["remind"], json!([]));
 	let first = reminded();
 	assert_eq!(first.len(), 1, "{first:?}");
 	let (id, text) = &first[0];
@@ -1123,7 +1134,10 @@ fn an_agent_is_reminded_of_its_notes_once_as_it_fills_up() {
 	assert_eq!(whom(), ["waits"]);
 	agents(json!([{"what": "compacted", "id": "a1"}]));
 	assert_eq!(whom(), [""; 0]);
-	agents(json!([sized("a1", 141_000)]));
+	// One that is found again after a reload had its words as it began.
+	agents(json!([sized("a1", 141_000),
+		{"what": "began", "id": "a1", "title": "a1", "task": "",
+			"kind": "writer", "is_there": true}]));
 	assert_eq!(whom(), ["a1"]);
 }
 

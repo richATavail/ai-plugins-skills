@@ -72,6 +72,10 @@ let telling: Promise<void> | undefined
 let over = new Map<string, { ids: number[]; text: string; isTold: boolean }>()
 // What agents are still to be told in their own conversations, by agent, and whether that goes in just now.
 let reminders = new Map<string, { text: string; isGoing: boolean }>()
+// The agents to whose tasks foreman added nothing: one of them would take a reminder for foreign.
+let wordless = new Set<string>()
+// The agents that were compacted since the look under way, or the last one, began.
+let compactedSince = new Set<string>()
 let isTicking = false
 let watch = new Watch()
 let meter = new Meter()
@@ -114,6 +118,7 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   toTell = []
   over = new Map()
   reminders = new Map()
+  wordless = new Set()
   watch = new Watch()
   meter = new Meter()
 
@@ -369,6 +374,7 @@ const atWork = async ($: EngineInterface): Promise<string[]> =>
 async function tick($: EngineInterface, isStart = false): Promise<void> {
   if (isTicking) return
   isTicking = true
+  compactedSince = new Set()
   const whose = mine
   try {
     await learnWindow($)
@@ -390,7 +396,10 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
       const key = job.ids.join()
       if (!over.has(key)) over.set(key, { ...job, isTold: false })
     }
-    for (const { id, text } of remind ?? []) reminders.set(id, { text, isGoing: false })
+    for (const { id, text } of remind ?? []) {
+      // What this look found may be of before a compaction. The agent is reminded again once it fills up anew.
+      if (!wordless.has(id) && !compactedSince.has(id)) reminders.set(id, { text, isGoing: false })
+    }
     // Not waited for: nothing says how long it takes.
     void remindAgents($)
     // At once: until then the page would not have them.
@@ -425,7 +434,7 @@ async function askPlan($: EngineInterface, whose: string): Promise<void> {
   if (typeof failed === 'string') note($, 'looking for what landed or began', failed)
 }
 
-/** Has the program know how full each agent is at this moment, for a page that is asked for. It comes without that too. */
+/** Has the program know how full each agent is at this moment, before it says so to the session. It answers without that too. */
 async function tellSizes($: EngineInterface): Promise<void> {
   if (!isOn) return
   try {
@@ -442,6 +451,8 @@ async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise
   try {
     if (tool === 'compact') {
       if (agentId !== undefined) return { deny: 'only the session itself is compacted by this' }
+      // The answer says how full the agent is.
+      if (input['agent'] !== undefined) await tellSizes($)
       const { text, is_for_agent } = (await ask($, 'compacting', input)) as { text: string; is_for_agent?: boolean }
       if (is_for_agent === true) return { result: text }
       toKeep = String(input['keep'])
@@ -515,6 +526,7 @@ async function agentKeeps($: EngineInterface, id: string): Promise<string> {
 
 /** The state page for a session that was compacted; empty where it coordinates nothing. */
 async function pageAfter($: EngineInterface, trigger: string): Promise<string> {
+  await tellSizes($)
   try {
     return ((await ask($, 'compacted', { trigger })) as { text: string } | null)?.text ?? ''
   } catch (error) {
@@ -716,6 +728,7 @@ export const register: Register = on => {
     const started = await next(more === '' ? e : { ...e, prompt: `${e.prompt}\n\n${more}` })
     if (isOn && 'agentId' in started && started.agentId !== undefined) {
       const id = started.agentId
+      if (more === '') wordless.add(id)
       watch.began(id, await $.clock.now())
       const itself = (await $.agent.list()).find(agent => agent.id === id)
       const folder = itself?.cwd
@@ -797,6 +810,7 @@ export const register: Register = on => {
         // Before anything is waited for: a look meanwhile would bring the old size back.
         watch.compacted(id, tokens)
         reminders.delete(id)
+        compactedSince.add(id)
         await tell($, [{ what: 'compacted', id, ...(done.tokensBefore === undefined ? {} : { before: done.tokensBefore }) }])
       }
 

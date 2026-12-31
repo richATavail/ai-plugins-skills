@@ -214,7 +214,9 @@ pub fn compacted(
 /// The agents at work whose contexts have become as full as the settings say,
 /// each once until it is compacted: they count as reminded of their notes by
 /// this. Left out are those that keep none, as they work on no piece or are of
-/// a type without notes, and for now those that wait, whom nothing reaches.
+/// a type without notes; those without a task here, which were found at work
+/// and so were never told that a reminder may come; and for now those that
+/// wait, whom nothing reaches.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -227,7 +229,7 @@ pub fn filled(
 	let mut asked = write.prepare(&format!(
 		"SELECT {AGENT} FROM agents WHERE project = ?1 AND session = ?2
 			AND ended_at IS NULL AND full_told_at IS NULL
-			AND piece IS NOT NULL AND waits_since IS NULL"
+			AND piece IS NOT NULL AND task <> '' AND waits_since IS NULL"
 	))?;
 	let rows = asked.query_map([project, session], agent_of)?;
 	let mut all = rows.collect::<rusqlite::Result<Vec<_>>>()?;

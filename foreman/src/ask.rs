@@ -2983,9 +2983,10 @@ impl Asking {
 		};
 		agent::keep(&write, &agent.id, keep.trim())?;
 		write.commit()?;
+		let time = self.now.label(self.now);
 		let at = agent
 			.size()
-			.map_or_else(String::new, |it| format!(" ({it})"));
+			.map_or_else(String::new, |it| format!(" ({it} as of {time})"));
 		Ok(json!({"is_for_agent": true, "text": format!(
 			"kept for \"{}\"{at}: its summary will hold to this when it \
 			 compacts by itself. Nobody can have it compact now. To have it \

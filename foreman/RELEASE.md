@@ -5,7 +5,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 **New in 0.14.2**
 
 - **Your session is no longer woken because an agent's context fills up.** The agent itself is reminded to keep a note of what it found, at the same 70% (`full_percent`), and goes on. The state page and the view still show how full each agent is. Only when an agent was compacted for the third time is the session told, once. So after the update you may get one message each for agents at work that are past that already. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#what-agents-leave-behind).
-- **How full an agent is, is said as of that moment.** A message could give an older, smaller size than the state page before it. The page now asks for the sizes anew each time, and a message that gives a size, or says how often an agent was compacted, says of when that is.
+- **How full an agent is, is said as of that moment.** A message could give an older, smaller size than the state page before it. The page now asks for the sizes anew each time, also the one that comes after a compaction, and a message that gives a size, or says how often an agent was compacted, says of when that is.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew. Your settings stay as they are.
 
