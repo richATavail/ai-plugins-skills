@@ -588,7 +588,6 @@ PRAGMA user_version = 16;
 	// Whoever does not know this leaves it empty, which counts as not known.
 	"
 ALTER TABLE flow_runs ADD COLUMN began_tree TEXT;
-ALTER TABLE flow_runs ADD COLUMN ended_tree TEXT;
 PRAGMA user_version = 17;
 ",
 ];

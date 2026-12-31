@@ -145,11 +145,6 @@ pub struct Run {
 	pub found: Option<String>,
 	/// The code that it began with; `None` where nobody knows.
 	began_tree: Option<String>,
-	/// The code that was there once it was over; `None` where nobody knows.
-	ended_tree: Option<String>,
-	/// Whether it changed the code itself. Only [`Flow::compare`] finds that
-	/// out.
-	has_changed: bool,
 	/// Whether the code is another now, so that its result says nothing of it.
 	/// Only [`Flow::compare`] finds that out.
 	is_old: bool,
@@ -240,73 +235,41 @@ impl Flow {
 		last.is_some_and(|it| it.is_old && it.outcome == Some(Outcome::Passed))
 	}
 
-	/// The steps that make the code, and do not judge it: those that mend, and
-	/// of the agents before the first check all up to the last that changed the
-	/// code. One of these that names who mends what it finds judges, unless
-	/// nobody made anything before it. None that makes it is done again since
-	/// the code changed.
-	fn makers(&self, settings: &Settings) -> Vec<String> {
-		let doing = |it: &str| settings.doings.get(it);
-		let has_mender =
-			|it: &str| doing(it).is_some_and(|it| it.if_failed.is_some());
-		let is_first = |it: &&String| {
-			doing(it).is_some_and(|it| matches!(it.doer, Doer::Agent(_)))
-				&& !is_review(it)
-		};
-		let first: Vec<&String> =
-			self.steps.iter().take_while(is_first).collect();
-		let mut made = 0;
-		for (at, step) in first.iter().enumerate() {
-			// By its first run: what it changes when it is asked again, it
-			// changes as one that judges.
-			let has_changed = self.of(step).next().is_some_and(|it| {
-				let ended = it.ended_tree.as_deref();
-				ended.is_none() || is_other(settings, &it.began_tree, ended)
-			});
-			if has_changed && (made == 0 || !has_mender(step)) {
-				made = at + 1;
-			}
-		}
-		let mends = self.steps.iter().filter(|step| {
-			let mut all = self.steps.iter().filter_map(|it| doing(it));
-			all.any(|it| it.if_failed.as_ref() == Some(step))
+	/// Whether a step makes the code, and does not judge it: one that mends, or
+	/// the first where an agent does it and nobody is named to mend what it
+	/// finds. None of these is done again since the code changed. This goes by
+	/// the settings alone: what a step changed does not tell what it was for.
+	fn makes_it(&self, step: &str, settings: &Settings) -> bool {
+		let is_first = self.steps.first().is_some_and(|it| it == step);
+		let is_builder = settings.doings.get(step).is_some_and(|it| {
+			matches!(it.doer, Doer::Agent(_)) && it.if_failed.is_none()
 		});
-		first[..made]
-			.iter()
-			.copied()
-			.chain(mends)
-			.cloned()
-			.collect()
+		let mut all =
+			self.steps.iter().filter_map(|it| settings.doings.get(it));
+		all.any(|it| it.if_failed.as_deref() == Some(step))
+			|| is_first && is_builder && !is_review(step)
 	}
 
 	/// Finds out which results are of other code than there is now, whoever
-	/// changed it, and which runs changed it themselves. A result of which nobody
-	/// knows what code it saw is of another. Where git does not say what there is
-	/// now, a later mend tells.
+	/// changed it. A result of which nobody knows what code it saw is of another.
+	/// Where git does not say what there is now, a later mend tells.
 	fn compare(&mut self, settings: &Settings, now: Option<&str>) {
 		let is_old = |it: &Run| {
 			if now.is_some() {
-				return is_other(settings, &it.began_tree, now);
+				return is_other(settings, it.began_tree.as_deref(), now);
 			}
 			let mut later = self.runs.iter().filter(|run| run.id > it.id);
 			later.any(|run| run.mends.is_some())
 		};
-		let makers = self.makers(settings);
 		let old: Vec<i64> = self
 			.steps
 			.iter()
-			.filter(|step| !makers.contains(step))
+			.filter(|step| !self.makes_it(step, settings))
 			.filter_map(|step| self.of(step).next_back())
 			.filter(|it| it.outcome == Some(Outcome::Passed) && is_old(it))
 			.map(|it| it.id)
 			.collect();
 		self.set_old(&old);
-		for run in &mut self.runs {
-			let ended = run.ended_tree.as_deref();
-			run.has_changed = run.began_tree.is_some()
-				&& ended.is_some()
-				&& is_other(settings, &run.began_tree, ended);
-		}
 	}
 
 	/// Marks the runs whose results are of other code.
@@ -316,28 +279,16 @@ impl Flow {
 		}
 	}
 
-	/// Why it is not to go round once more for what changed since a step passed:
-	/// one that judges changes the code whenever it is asked, or it changed too
-	/// often otherwise.
+	/// Why an outdated step is not to be done once more: it was, for each mend
+	/// and for each step, which may all change something once.
 	fn goes_round(&self, step: &str) -> Option<String> {
-		// After each mend there may be something new to change.
-		let mends = self.runs.iter().filter(|it| it.mends.is_some()).count();
-		let changed =
-			|step: &str| self.of(step).filter(|it| it.has_changed).count();
-		let most = 2 + mends;
-		if let Some(by) = self.steps.iter().find(|it| changed(it) >= most) {
-			return Some(format!(
-				"{by} changed the code {} times that it was done, so what \
-				 passed before it has to be done again each time: see whether \
-				 it should",
-				changed(by)
-			));
-		}
+		let mends = self.runs.iter().filter(|it| it.mends.is_some());
+		let most = 1 + mends.count() + self.steps.len();
 		let times = self.of(step).count();
-		(times >= most + self.steps.len()).then(|| {
+		(times >= most).then(|| {
 			format!(
 				"{step} was done {times} times, and the code changed after \
-				 each: see who changes it"
+				 each: see which step changes it"
 			)
 		})
 	}
@@ -535,8 +486,8 @@ pub fn of(
 	};
 	let mut asked = read.prepare_cached(
 		"SELECT id, step, mends, worker, job, began_at, result, found,
-			began_tree, ended_tree FROM flow_runs
-		 WHERE project = ?1 AND piece = ?2 AND counts ORDER BY id",
+			began_tree FROM flow_runs WHERE project = ?1 AND piece = ?2 AND counts
+		 ORDER BY id",
 	)?;
 	let runs = asked.query_map(params![project, piece.0], |row| {
 		Ok(Run {
@@ -551,8 +502,6 @@ pub fn of(
 				.map(|it| Outcome::stored(&it)),
 			found: row.get(7)?,
 			began_tree: row.get(8)?,
-			ended_tree: row.get(9)?,
-			has_changed: false,
 			is_old: false,
 		})
 	})?;
@@ -887,10 +836,10 @@ fn compared(
 /// What the tracker writes is no code.
 fn is_other(
 	settings: &Settings,
-	then: &Option<String>,
+	then: Option<&str>,
 	now: Option<&str>,
 ) -> bool {
-	let (Some(then), Some(now)) = (then.as_deref(), now) else {
+	let (Some(then), Some(now)) = (then, now) else {
 		return true;
 	};
 	let but = [":(top,exclude).beads".to_owned()];
@@ -1582,7 +1531,6 @@ fn advance(
 	let Some(mut it) = load(store.read())? else {
 		return Ok(());
 	};
-	let mut tree = None;
 	if let Some(run) = it.flow.running().cloned() {
 		let write = store.write()?;
 		match it.see(&write, &run)? {
@@ -1631,14 +1579,6 @@ fn advance(
 			}
 		}
 		write.commit()?;
-		// What it changed itself, before anybody else does something.
-		tree = tree_of(&it.piece);
-		let write = store.write()?;
-		write.execute(
-			"UPDATE flow_runs SET ended_tree = ?2 WHERE id = ?1",
-			params![run.id, tree],
-		)?;
-		write.commit()?;
 		let Some(again) = load(store.read())? else {
 			return Ok(());
 		};
@@ -1660,7 +1600,7 @@ fn advance(
 		write.commit()?;
 		return Ok(());
 	}
-	let tree = tree.or_else(|| tree_of(&it.piece));
+	let tree = tree_of(&it.piece);
 	it.flow.compare(&it.settings, tree.as_deref());
 	let (step, mends) = match it.flow.next(&it.settings.doings) {
 		Next::Wait => return Ok(()),
@@ -1874,8 +1814,6 @@ mod tests {
 			outcome,
 			found: None,
 			began_tree: None,
-			ended_tree: None,
-			has_changed: false,
 			is_old: false,
 		}
 	}
@@ -2022,100 +1960,35 @@ mod tests {
 		assert_eq!(next_on(&runs[..2], "a"), begin("quick"));
 	}
 
-	/// Which step makes the code is told by what it did, since a build and a
-	/// reviewer before the first check look alike in the settings.
+	/// Only the first and those that mend make the code: whoever else is before
+	/// the first check may be a reviewer.
 	#[test]
-	fn who_makes_the_code_is_told_by_what_changed() {
+	fn who_makes_the_code_is_told_by_the_settings() {
 		let agent = |mends: Option<&str>| Doing {
 			doer: Doer::Agent("it".into()),
 			if_failed: mends.map(str::to_owned),
 			counts_as: None,
 		};
-		let passed = Some(Outcome::Passed);
-		// Each has the step, who mends for it, and the code before and after.
-		let makers = |all: &[(&str, Option<&str>, &str, &str)]| {
-			let runs = all.iter().zip(1..).map(|(it, id)| Run {
-				ended_tree: Some(it.3.into()),
-				..on(it.2, run(id, it.0, None, passed))
-			});
-			let mut it = flow(runs.collect());
-			it.steps = all.iter().map(|it| it.0.to_owned()).collect();
-			it.steps.push("quick".into());
-			let mut doings = doings();
-			doings.insert(
-				"quick".into(),
-				Doing {
-					if_failed: Some("fix".into()),
-					..doings["quick"].clone()
-				},
-			);
-			let its = all.iter().map(|it| (it.0.to_owned(), agent(it.1)));
-			doings.extend(its);
+		let makers = |all: &[(&str, Option<&str>)]| {
+			let doings = all.iter().map(|it| (it.0.to_owned(), agent(it.1)));
 			let settings = Settings {
-				doings,
+				doings: doings.collect(),
 				..Settings::default()
 			};
-			it.makers(&settings).join(" ")
+			let mut it = flow(Vec::new());
+			it.steps = all.iter().map(|it| it.0.to_owned()).collect();
+			let steps = it.steps.iter();
+			let its = steps.filter(|step| it.makes_it(step, &settings));
+			its.map(String::as_str).collect::<Vec<_>>().join(" ")
 		};
-		let build = ("build", None, "a", "b");
-		assert_eq!(makers(&[build, ("look", None, "b", "b")]), "build");
-		assert_eq!(makers(&[build, ("docs", None, "b", "c")]), "build docs");
-		let plan = ("plan", None, "a", "a");
-		assert_eq!(makers(&[plan, build]), "plan build");
 		let fixes = Some("fix");
-		assert_eq!(makers(&[("build", fixes, "a", "b")]), "build");
-		assert_eq!(makers(&[build, ("look", fixes, "b", "c")]), "build");
-	}
-
-	/// Two that each change something once are no reason to stop; one that does
-	/// so whenever it is asked is, and is named.
-	#[test]
-	fn who_changes_the_code_each_time_is_named() {
-		let passed = Some(Outcome::Passed);
-		let changes = |from: &str, to: &str, it: Run| Run {
-			ended_tree: Some(to.into()),
-			..on(from, it)
-		};
-		let mut runs = vec![
-			changes("a", "a", run(1, "build", None, passed)),
-			changes("a", "b", run(2, "quick", None, passed)),
-			changes("b", "b", run(3, "quick", None, passed)),
-			changes("b", "c", run(4, "review", None, passed)),
-		];
-		let again = Next::Begin("quick".into(), None);
-		assert_eq!(next_on(&runs, "c"), again);
-		runs.push(changes("c", "c", run(5, "quick", None, passed)));
-		runs.push(changes("c", "d", run(6, "review", None, passed)));
-		let Next::Stop(why) = next_on(&runs, "d") else {
-			panic!("it goes on");
-		};
-		assert!(why.starts_with("review changed the code 2 times"), "{why}");
-	}
-
-	/// A step that changes the code each time does not have it go round for
-	/// ever.
-	#[test]
-	fn what_never_settles_stops() {
-		let passed = Some(Outcome::Passed);
-		let mut runs = vec![on("0", run(1, "build", None, passed))];
-		for round in 0..9_i64 {
-			let now = format!("tree {round}");
-			match next_on(&runs, &now) {
-				Next::Begin(step, None) => {
-					runs.push(on(&now, run(round + 2, &step, None, passed)));
-				}
-				Next::Stop(why) => {
-					assert!(
-						why.contains("the code changed after each"),
-						"{why}"
-					);
-					assert!(round < 7, "{round}");
-					return;
-				}
-				other => panic!("{other:?}"),
-			}
-		}
-		panic!("it goes on and on");
+		assert_eq!(makers(&[("build", None), ("look", None)]), "build");
+		assert_eq!(
+			makers(&[("plan", None), ("build", None), ("look", Some("build"))]),
+			"plan build"
+		);
+		assert_eq!(makers(&[("look", fixes), ("last", fixes)]), "");
+		assert_eq!(makers(&[("review", None), ("last", None)]), "");
 	}
 
 	#[test]

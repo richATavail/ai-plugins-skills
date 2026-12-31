@@ -255,10 +255,10 @@ fn what_a_reviewer_changed_is_looked_at() {
 	until(&site, "ready to merge");
 }
 
-/// A reviewer that has no step to mend what it finds is one all the same, and a
-/// build that has one is not done twice.
+/// A reviewer that has no step to mend what it finds is one all the same, also
+/// before the first check.
 #[test]
-fn a_reviewer_is_told_from_a_builder_by_what_it_did() {
+fn a_reviewer_before_the_first_check_is_asked_again() {
 	let site = Site::new();
 	site.set(
 		"on = true
@@ -266,7 +266,6 @@ fn a_reviewer_is_told_from_a_builder_by_what_it_did() {
 steps = [\"build\", \"look\", \"last\"]
 [steps.build]
 run = \"worker-120k\"
-if_failed = \"fix\"
 [steps.look]
 run = \"my-reviewer\"
 [steps.last]
