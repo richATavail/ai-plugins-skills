@@ -136,6 +136,19 @@ fn one_that_waits_is_for_the_person() {
 	assert!(news.contains("the person stopped it"), "{news}");
 }
 
+/// Only who does a step was told to end with such a word: from any other it is
+/// no sign that it needs nobody.
+#[test]
+fn one_of_no_step_waits_whatever_its_last_line() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.says("a0", "Mend it, or leave it as it is?\n\nfailed");
+	site.does("a0", "blocked");
+	let news = site.news("one");
+	assert!(news.contains("waits for the person"), "{news}");
+	assert!(site.start().is_err(), "it is at work");
+}
+
 /// One goes on when the chat that started it is over, and another chat that
 /// takes the work hears of it.
 #[test]

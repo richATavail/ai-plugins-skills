@@ -48,6 +48,7 @@ fn ask(site: &Site, what: &str, more: &Value) -> Result<Value, String> {
 	let mut asked = Command::new(env!("CARGO_BIN_EXE_foreman"))
 		.args(["plugin", what])
 		.env("HOME", site.home())
+		.env_remove("FOREMAN_JOB")
 		.env_remove("CLAUDECODE")
 		// As where Claude Code gives it to what its plugins start.
 		.env("CLAUDE_CODE_SESSION_ID", session)
@@ -687,6 +688,7 @@ fn a_step_that_never_began_is_begun_anew() {
 		.args(["run", "--as", "quick", "--piece", "W-01", "--", "true"])
 		.current_dir(&site.tree)
 		.env("HOME", site.home())
+		.env_remove("FOREMAN_JOB")
 		.env_remove("CLAUDECODE")
 		.env_remove("CLAUDE_CODE_SESSION_ID")
 		.output()
@@ -800,4 +802,118 @@ fn a_long_task_with_long_findings_is_handed_over() {
 	piece(&site, &input).expect("it goes");
 	ends(&site, "a0", &format!("{long}\npassed"));
 	until(&site, "build mends what quick found");
+}
+
+/// Has a worker end with these words where Claude Code takes them for a
+/// question to the person.
+fn ends_as_blocked(site: &Site, id: &str, text: &str) {
+	site.says(id, text);
+	site.does(id, "blocked");
+}
+
+/// Claude Code marks one as blocked whose last words ask something. Its last
+/// line says all the same that the step is over, and the session gets the
+/// report, which stands on the piece as any other.
+#[test]
+fn a_step_that_failed_with_a_question_is_over() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	let report = "The brief is wrong.\n\nTo be decided: a or b?\n\nfailed";
+	ends_as_blocked(&site, "a0", report);
+	let told = until(&site, "stopped: build failed");
+	assert!(told.contains("To be decided: a or b?"), "{told}");
+	assert!(!told.contains("waits for the person"), "{told}");
+	assert_eq!(news(&site), "");
+	let page = site.tool("one", "state", &json!({"piece": "W-01"}));
+	let page = page.expect("a page");
+	assert!(page.contains("The brief is wrong."), "{page}");
+	assert!(!page.contains("waits for the person"), "{page}");
+}
+
+/// The same line has the next step begin, or the one that mends.
+#[test]
+fn a_blocked_worker_with_its_last_line_has_the_piece_go_on() {
+	let site = looked_at();
+	ends_as_blocked(&site, "a1", "Shall it retry for good?\n\n**failed**");
+	assert_eq!(until(&site, "build mends what look found"), "");
+	assert!(site.file("args.a2").contains("Shall it retry for good?"));
+	ends_as_blocked(&site, "a2", "Is once enough?\npassed");
+	assert_eq!(until(&site, "▶ look"), "");
+}
+
+/// One whose process Claude Code has ended meanwhile was not stopped: it had
+/// said how its step went.
+#[test]
+fn a_blocked_worker_without_a_process_has_ended_as_it_said() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	ends_as_blocked(&site, "a0", "Which one?\nfailed");
+	fs::remove_file(site.claude().join("there.a0")).expect("it is gone");
+	until(&site, "stopped: build failed");
+}
+
+/// What it left running may still change the code, so its step is not over; and
+/// nobody has to answer it.
+#[test]
+fn a_blocked_worker_that_left_something_running_is_at_work() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	site.keeps("a0", &json!({"inFlight": {"tasks": 1}}));
+	ends_as_blocked(&site, "a0", "Which one?\nfailed");
+	assert_eq!(news(&site) + &news(&site), "");
+	let page = site.tool("one", "state", &json!({})).expect("a page");
+	assert!(page.contains("▶ build"), "{page}");
+	site.keeps("a0", &json!({"inFlight": {"tasks": 0}}));
+	until(&site, "stopped: build failed");
+}
+
+/// One that really needs an answer waits for the person: where its last words
+/// have no such line, and where that line is older than what it waits with.
+#[test]
+fn a_step_that_waits_for_the_person_is_not_over() {
+	let text = |text: &str| {
+		json!({"type": "assistant", "message": {"stop_reason": "end_turn",
+			"content": [{"type": "text", "text": text}]}})
+	};
+	let wants = |tool: &str| {
+		json!({"type": "assistant", "message": {"stop_reason": "tool_use",
+			"content": [{"type": "tool_use", "name": tool}]}})
+	};
+	let told = json!({"type": "user", "message": {"content": "And the log?"}});
+	let beside = json!({"type": "assistant", "isSidechain": true,
+		"message": {"stop_reason": "end_turn",
+			"content": [{"type": "text", "text": "passed"}]}});
+	let before_tool = json!({"type": "assistant",
+		"message": {"stop_reason": "tool_use",
+			"content": [{"type": "text", "text": "They passed:\npassed"}]}});
+	for (what, lines) in [
+		("no such line", vec![text("Shall I go on?")]),
+		("a permission", vec![told.clone(), wants("Bash")]),
+		(
+			"words, then a permission",
+			vec![told.clone(), text("I look."), wants("Bash")],
+		),
+		("told more, and nothing said", vec![told.clone()]),
+		("words before a tool", vec![told.clone(), before_tool]),
+		("an agent of its own", vec![told, wants("Agent"), beside]),
+		(
+			"choices",
+			vec![text("How does it end?\n- passed\n- failed")],
+		),
+	] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site).expect("it goes");
+		site.says("a0", "It is built.\npassed");
+		site.adds("a0", &lines);
+		site.does("a0", "blocked");
+		let told = news(&site);
+		assert!(told.contains("waits for the person"), "{what}: {told}");
+		assert_eq!(news(&site), "", "{what}");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert!(page.contains("▶ build"), "{what}: {page}");
+	}
 }

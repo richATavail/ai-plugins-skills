@@ -166,6 +166,27 @@ impl Site {
 			.expect("it is written");
 	}
 
+	/// Has a session go on with these lines in its conversation, each what the
+	/// real one writes for a message or a part of one.
+	pub fn adds(&self, id: &str, lines: &[Value]) {
+		let file = self
+			.home()
+			.join(format!(".claude/projects/it/{id}-0000.jsonl"));
+		let mut text = fs::read_to_string(&file).unwrap_or_default();
+		for line in lines {
+			text += &format!("\n{line}");
+		}
+		fs::write(file, text).expect("it is written");
+	}
+
+	/// Has Claude Code keep this of a session beside its list.
+	pub fn keeps(&self, id: &str, state: &Value) {
+		let folder = self.home().join(".claude/jobs").join(id);
+		fs::create_dir_all(&folder).expect("it is made");
+		fs::write(folder.join("state.json"), state.to_string())
+			.expect("it is written");
+	}
+
 	/// Asks as a session.
 	pub fn ask(
 		&self,
@@ -270,6 +291,7 @@ impl Site {
 		let mut asked = Command::new(env!("CARGO_BIN_EXE_foreman"))
 			.args(["plugin", what])
 			.env("HOME", self.home())
+			.env_remove("FOREMAN_JOB")
 			.env_remove("CLAUDECODE")
 			.env_remove("CLAUDE_CODE_SESSION_ID")
 			.stdin(Stdio::piped())

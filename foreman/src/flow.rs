@@ -215,6 +215,13 @@ impl Flow {
 		self.runs.iter().rev().find(|it| it.outcome.is_none())
 	}
 
+	/// Whether it has its piece in hand with a step at work, whose end says what
+	/// whoever coordinates has to know.
+	#[must_use]
+	pub fn is_at_work(&self) -> bool {
+		self.state == State::Goes && self.running().is_some()
+	}
+
 	/// The runs of a step for its own sake, the oldest first.
 	fn of<'a>(
 		&'a self,
@@ -956,6 +963,34 @@ fn verdict(report: &str) -> Outcome {
 		"failed" => Outcome::Failed,
 		_ => Outcome::Unknown,
 	}
+}
+
+/// Whether a worker ended its report with the word that says how its step went,
+/// where Claude Code has it that it waits for an answer. Stricter than
+/// [`verdict`], for here such a word may stand in the question itself: as one
+/// of its choices, `- failed`, quoted, or asked for, `failed?`.
+pub(crate) fn has_said_how(report: &str) -> bool {
+	let last = report.trim_end().lines().next_back().unwrap_or_default();
+	let marks = ['*', '_', '`'];
+	let word = last
+		.trim()
+		.trim_start_matches(marks)
+		.trim_end_matches(|it| marks.contains(&it) || matches!(it, '.' | '!'));
+	["passed", "failed"].contains(&&*word.to_lowercase())
+}
+
+/// Whether a worker does a step of a workflow that is not over. One that goes
+/// on by hand after its step does none.
+///
+/// # Errors
+/// That it could not be read.
+pub(crate) fn is_at_step(read: &Connection, worker: i64) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM flow_runs
+			WHERE worker = ?1 AND ended_at IS NULL)",
+		[worker],
+		|row| row.get(0),
+	)?)
 }
 
 /// How a step went that is a review.
@@ -2038,6 +2073,31 @@ mod tests {
 		for text in ["", "It passed", "passed\nBut look at this.", "not passed"]
 		{
 			assert_eq!(verdict(text), Outcome::Unknown, "{text}");
+		}
+	}
+
+	/// A question may hold the word, and is not to be taken for an end.
+	#[test]
+	fn a_word_within_a_question_ends_nothing() {
+		for text in [
+			"a or b?\n\nfailed",
+			"**Passed.**\n",
+			"x\n`failed`",
+			"passed",
+		] {
+			assert!(has_said_how(text), "{text}");
+		}
+		for text in [
+			"",
+			"It passed",
+			"passed\nShall I go on?",
+			"Which?\n- passed\n- failed",
+			"Did it say\n> failed",
+			"Is that\nfailed?",
+			"It ends with\n\"passed\"",
+			"```\npassed\n```",
+		] {
+			assert!(!has_said_how(text), "{text}");
 		}
 	}
 

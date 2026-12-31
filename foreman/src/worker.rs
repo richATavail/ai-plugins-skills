@@ -195,6 +195,33 @@ fn last_text(transcript: &str) -> Option<String> {
 	})
 }
 
+/// What a session said at the end of its turn, by the end of its transcript;
+/// `None` where it was told something since, or stands before a tool that it
+/// wants to use, as while it waits for a permission: what it said before that
+/// is older.
+fn end_of_turn(transcript: &str) -> Option<String> {
+	for text in transcript.lines().rev().filter(|it| !it.is_empty()) {
+		// Half a line may be anything.
+		let entry: Value = serde_json::from_str(text).ok()?;
+		// What Claude Code notes for itself, and what an agent of it says.
+		let is_beside = entry["isSidechain"] == true
+			|| !(entry["type"] == "assistant" || entry["type"] == "user");
+		if is_beside {
+			continue;
+		}
+		let message = &entry["message"];
+		if entry["type"] == "user" || message["stop_reason"] == "tool_use" {
+			return None;
+		}
+		let last = message["content"].as_array()?.last()?;
+		if last["type"] == "thinking" {
+			continue;
+		}
+		return last["text"].as_str().map(str::to_owned);
+	}
+	None
+}
+
 /// Where Claude Code keeps what a session said and did.
 fn transcript_of(home: &Path, session: &str) -> Option<PathBuf> {
 	// It becomes part of a path.
@@ -879,6 +906,63 @@ fn own_news(
 	))
 }
 
+/// Which worker ran a job, as far as that is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ran {
+	/// This one: the job was ordered in its session.
+	By(Box<Worker>),
+	/// One of these, or none: they were on the piece then, and nothing says in
+	/// which session it was ordered, or which session is theirs.
+	Perhaps(Vec<Worker>),
+}
+
+/// Which worker ran a job, by the session that ordered it, and by its piece and
+/// when it was let go.
+///
+/// # Errors
+/// That it could not be read.
+pub(crate) fn that_ran(
+	read: &Connection,
+	project: &str,
+	(session, piece): (Option<&str>, Option<PieceId>),
+	at: Moment,
+) -> Result<Ran> {
+	let by = read
+		.prepare_cached(&format!(
+			"SELECT {WORKER} FROM workers WHERE project = ?1 AND claude = ?2
+			 ORDER BY id DESC LIMIT 1"
+		))?
+		.query_row(params![project, session], worker_of)
+		.optional()?;
+	if let Some(by) = by {
+		return Ok(Ran::By(Box::new(by)));
+	}
+	let mut all = there_at(read, project, at)?;
+	all.retain(|it| {
+		it.piece.is_some()
+			&& it.piece == piece
+			&& (session.is_none() || it.claude.is_none())
+	});
+	Ok(Ran::Perhaps(all))
+}
+
+/// The workers of a project that were at work at a moment, as far as is known.
+///
+/// # Errors
+/// That they could not be read.
+pub(crate) fn there_at(
+	read: &Connection,
+	project: &str,
+	at: Moment,
+) -> Result<Vec<Worker>> {
+	let mut asked = read.prepare_cached(&format!(
+		"SELECT {WORKER} FROM workers WHERE project = ?1 AND began_at <= ?2
+			AND (ended_at IS NULL OR ended_at >= ?2 OR {AT_WORK}) ORDER BY id"
+	))?;
+	let rows = asked.query_map(params![project, at.0], worker_of)?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// The one worker that is watched on a piece, where there is only one.
 ///
 /// # Errors
@@ -936,6 +1020,25 @@ mod tests {
 		let last = last_said(&text.join("\n"));
 		assert_eq!(last.as_deref(), Some("Now the view."));
 		assert_eq!(last_said("x"), None);
+	}
+
+	/// Words count as the end of a turn only where nothing came after them.
+	#[test]
+	fn a_turn_has_ended_only_with_its_last_words() {
+		let end = r#"{"type":"assistant","message":{"stop_reason":"end_turn",
+			"content":[{"type":"text","text":"a\npassed"}]}}"#
+			.replace('\n', "");
+		let noted = r#"{"type":"system","subtype":"turn_duration"}"#;
+		let of = |lines: &[&str]| end_of_turn(&lines.join("\n"));
+		assert_eq!(of(&[&end, noted, ""]).as_deref(), Some("a\npassed"));
+		let more = r#"{"type":"user","message":{"content":"More."}}"#;
+		let tool = r#"{"type":"assistant","message":{"stop_reason":"tool_use",
+			"content":[{"type":"tool_use","name":"Bash"}]}}"#
+			.replace('\n', "");
+		for after in [more, &tool, r#"{"type":"assis"#] {
+			assert_eq!(of(&[&end, after, noted]), None, "{after}");
+		}
+		assert_eq!(of(&[]), None);
 	}
 
 	#[test]

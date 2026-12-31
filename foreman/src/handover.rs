@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::{
 	agent,
 	agent_notes::{self, Writer},
-	git,
+	flow, git,
 	job::{self, JobKind, RanOn},
 	link::reviews,
 	piece::{self, PieceId, Subject},
@@ -28,6 +28,7 @@ use crate::{
 	text::{Moment, counted, lasting, line},
 	trouble::{Result, refused},
 	watcher,
+	worker::{self, Ran, Worker, own},
 };
 
 /// For how many seconds an agent may wait before all it knows has to be loaded
@@ -253,19 +254,17 @@ pub fn hand(
 	Ok(0)
 }
 
-/// Notes that the session whose work a job is for has its result, or an agent of
-/// it, where nobody left notes: it need not be told of that any more.
+/// Notes that the session whose work a job is for has its result, or an agent or
+/// a worker of that work, where nobody left notes: the session need not be told
+/// of that any more.
 ///
 /// # Errors
 /// That it could not be written.
 pub fn is_heard(store: &mut Store, job: &job::Job, now: Moment) -> Result<()> {
-	// The person, or an agent of another session, keeps it from nobody.
+	// The person, or an agent of other work, keeps it from nobody.
 	let session = env::var("CLAUDE_CODE_SESSION_ID").ok();
 	let is_theirs = match session.filter(|it| !it.is_empty()) {
-		Some(session) => {
-			let owner = crate::stop::owner(store.read(), job);
-			owner.is_some_and(|(_, own)| own == session)
-		}
+		Some(session) => crate::stop::is_of_work(store.read(), job, &session)?,
 		None => watcher::is_agent(),
 	};
 	if !is_theirs {
@@ -325,6 +324,31 @@ struct Handed {
 	created_at: Moment,
 	/// Whether the session was told of an agent in the same folder.
 	is_warned: bool,
+	/// The session that ordered the job, where it said so.
+	session: Option<String>,
+}
+
+impl Handed {
+	/// Which worker ran its job, as far as that is known.
+	fn ran(&self, read: &Connection, project: &str) -> Result<Ran> {
+		let of = (self.session.as_deref(), self.subject.parts().0);
+		worker::that_ran(read, project, of, self.created_at)
+	}
+
+	/// The worker that ran its job, where it can only be the one.
+	fn worker(
+		&self,
+		read: &Connection,
+		project: &str,
+	) -> Result<Option<Worker>> {
+		Ok(match self.ran(read, project)? {
+			Ran::By(it) => Some(*it),
+			// It was named so where nobody else was on the piece.
+			Ran::Perhaps(all) => all.into_iter().find(|it| {
+				self.agent.is_none() && self.name.as_ref() == Some(&it.name)
+			}),
+		})
+	}
 }
 
 /// Those of a session's work that it was not told of yet.
@@ -335,7 +359,8 @@ fn untold(
 ) -> Result<Vec<Handed>> {
 	let mut asked = read.prepare_cached(
 		"SELECT id, piece, wave, job, notes, only_failed, code, created_at,
-			warned_at IS NOT NULL, agent, name
+			warned_at IS NOT NULL, agent, name,
+			(SELECT session FROM jobs WHERE jobs.id = job)
 		 FROM handoffs WHERE project = ?1 AND told_at IS NULL
 			AND job IS NOT NULL ORDER BY id",
 	)?;
@@ -356,6 +381,7 @@ fn untold(
 			is_warned: row.get(8)?,
 			agent: row.get(9)?,
 			name: row.get(10)?,
+			session: row.get(11)?,
 		})
 	})?;
 	let mut all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -433,7 +459,9 @@ pub fn news(
 		let job = job::find(write, it.job)?;
 		if is_settled(write, project, it, &job)? {
 			idle.push(it.id);
-		} else if is_left(it, &job, &open, now) {
+		} else if !is_in_hand(write, project, &it.subject)?
+			&& is_left(it, &job, (&open, &it.ran(write, project)?), now)
+		{
 			nobodys.push(it.id);
 		}
 	}
@@ -459,7 +487,7 @@ pub fn news(
 		}
 		over.push(Over {
 			ids: its.iter().map(|(it, _)| it.id).collect(),
-			text: words(&first.subject, &its, &who(write, whose, &its, now)?),
+			text: words(write, project, &its, &who(write, whose, &its, now)?)?,
 		});
 	}
 	Ok((news, over))
@@ -500,24 +528,43 @@ fn log_words(job: &job::Job) -> String {
 	}
 }
 
+/// Whether a workflow has a piece in hand and is at a step of it. Word of a job
+/// waits until none is: the session would put a second hand into the worktree.
+fn is_in_hand(
+	read: &Connection,
+	project: &str,
+	subject: &Subject,
+) -> Result<bool> {
+	let Some(id) = subject.parts().0 else {
+		return Ok(false);
+	};
+	let flow = flow::of(read, project, id)?;
+	Ok(flow.is_some_and(|it| it.is_at_work()))
+}
+
 /// Whether nobody will ask for the result of a job whose runner in the terminal
-/// stopped watching, and which nobody left notes for: the agent that ran it is
-/// gone. Where it is not known which that was, whoever wants the result has had
-/// the time to ask for it.
+/// stopped watching, and which nobody left notes for: the agent or the worker
+/// that ran it is gone. Where it is not known which that was, whoever wants the
+/// result has had the time to ask for it.
 fn is_left(
 	it: &Handed,
 	job: &job::Job,
-	open: &[agent::Agent],
+	(open, ran): (&[agent::Agent], &Ran),
 	now: Moment,
 ) -> bool {
 	let Some(ended_at) = job.ended_at else {
 		return false;
 	};
+	let perhaps = match ran {
+		Ran::By(worker) => return worker.ended_at.is_some(),
+		Ran::Perhaps(all) => all,
+	};
 	if let Some(own) = &it.agent {
 		return !open.iter().any(|agent| agent.id == *own);
 	}
-	!open.iter().any(|agent| agent.began_at <= it.created_at)
-		|| now.seconds_since(ended_at) > COLD_AFTER
+	let may_ask = open.iter().any(|agent| agent.began_at <= it.created_at)
+		|| perhaps.iter().any(|worker| worker.ended_at.is_none());
+	!may_ask || now.seconds_since(ended_at) > COLD_AFTER
 }
 
 /// The agents that began on a piece since a job for it was handed over, once.
@@ -616,24 +663,46 @@ fn who(
 	let mut had_agent = false;
 	let mut had_any = false;
 	for (it, _) in its {
-		had_any |= agent::was_any(read, project, it.created_at)?;
+		let workers = worker::there_at(read, project, it.created_at)?;
+		had_any |= !workers.is_empty()
+			|| agent::was_any(read, project, it.created_at)?;
+		had_agent |= it.worker(read, project)?.is_some();
 		let Subject::Piece(id) = it.subject else {
 			// Which agent works for a wave as a whole is not known.
 			continue;
 		};
-		let agents = agent::left_by(read, session)?;
-		let at_work: Vec<String> = agents
+		let flow = flow::of(read, project, id)?;
+		if flow.is_some_and(|it| it.state == flow::State::Goes) {
+			return Ok(format!(
+				"mind that {id} goes through its steps by itself: put nobody \
+				 beside that, and change nothing in its worktree. To go on by \
+				 hand, stop it first, with foreman's tool piece, action stop"
+			));
+		}
+		let open = worker::open(read, project)?;
+		let mut at_work: Vec<String> = open
 			.iter()
-			.filter(|it| it.ended_at.is_none() && it.piece == Some(id))
+			.filter(|it| it.piece == Some(id))
 			.map(|it| {
 				let ago = lasting(now.seconds_since(it.seen_at));
-				format!(
-					"\"{}\" ({}), last heard of {ago} ago",
-					line(&it.title),
-					it.id
-				)
+				format!("{}, last heard of {ago} ago", worker_words(it))
 			})
 			.collect();
+		had_agent |= workers.iter().any(|it| it.piece == Some(id));
+		let agents = agent::left_by(read, session)?;
+		at_work.extend(
+			agents
+				.iter()
+				.filter(|it| it.ended_at.is_none() && it.piece == Some(id))
+				.map(|it| {
+					let ago = lasting(now.seconds_since(it.seen_at));
+					format!(
+						"\"{}\" ({}), last heard of {ago} ago",
+						line(&it.title),
+						it.id
+					)
+				}),
+		);
 		if !at_work.is_empty() {
 			return Ok(format!(
 				"at work on {id}, by what foreman knows: {}. While it is, start \
@@ -656,8 +725,45 @@ fn who(
 	})
 }
 
+/// A worker, as a message names it.
+fn worker_words(it: &Worker) -> String {
+	format!("worker {} \"{}\"", it.id, line(&it.name))
+}
+
+/// Who left a job running without notes, and where to read what they did.
+fn left_by(read: &Connection, project: &str, it: &Handed) -> Result<String> {
+	const LEFT: &str = "left it running and did not say what comes next";
+	let Some(worker) = it.worker(read, project)? else {
+		let by = line(it.name.as_deref().unwrap_or("whoever ran it"));
+		return Ok(format!(
+			"{by} {LEFT}. See its report before anything follows."
+		));
+	};
+	let report = own::reported_on(read, project, &worker)?;
+	let then = match report {
+		Some(piece) => format!(
+			"Its report is to be read before anything follows: foreman notes \
+			 {piece} --agents"
+		),
+		None if worker.ended_at.is_none() => "It has not reported yet.".into(),
+		None => {
+			"It left no report: see what it did before anything follows.".into()
+		}
+	};
+	Ok(format!("{} {LEFT}. {then}", worker_words(&worker)))
+}
+
 /// The message on jobs that are over, with who is to go on.
-fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
+///
+/// # Errors
+/// That the record could not be read.
+fn words(
+	read: &Connection,
+	project: &str,
+	its: &[(&Handed, job::Job)],
+	who: &str,
+) -> Result<String> {
+	let subject = &its[0].0.subject;
 	let has_notes = its.iter().any(|(it, _)| !it.notes.is_empty());
 	let mut text = if has_notes {
 		format!("What was handed over for {subject} is over.\n")
@@ -686,7 +792,7 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
 	if !is_wanted {
 		text += "An agent was wanted only if something failed, and nothing \
 		         did: none is needed.";
-		return text;
+		return Ok(text);
 	}
 	text += &format!(
 		"Read the end of a log only as far as you need. If something is left \
@@ -701,12 +807,10 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
 	let mut seen: Vec<&str> = Vec::new();
 	for (it, job) in its {
 		if it.notes.is_empty() {
-			let by = it.name.as_deref().unwrap_or("whoever ran it");
 			text += &format!(
-				"\nThere are no notes on job {}: {} left it running and did not \
-				 say what comes next. See its report before anything follows.\n",
+				"\nThere are no notes on job {}: {}\n",
 				job.id,
-				line(by)
+				left_by(read, project, it)?
 			);
 			continue;
 		}
@@ -717,7 +821,7 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
 		seen.push(&it.notes);
 		text += &format!("\n{}.\nNotes:\n{}\n", it.code, it.notes);
 	}
-	text
+	Ok(text)
 }
 
 /// How often the agents of a piece had all they knew loaded again after a wait,

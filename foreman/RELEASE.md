@@ -2,6 +2,13 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.2**
+
+- **A step that ends with `failed` ends, also where its report asks something.** Claude Code takes a worker whose last words are a question for one that waits for you, and foreman did so too: the piece stood still, and the session was told to leave it to you. Now the last line of a step's worker, `passed` or `failed`, decides. A worker that waits for a permission or an answer still waits for you.
+- **A job that a worker waited for is no longer told to the session as one that nobody waited for.** Nor is the session told while the worker that ran it is at work, or while a step of the piece runs. Where nobody did ask for the result, the message names the worker and says where its report is, and tells the session to start nobody beside one that is at work.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew.
+
 **New in 0.14.1**
 
 - It comes with ledger-pane 3.15.1. `/ledger notifications` says step by step what became of the chat's last notifications. **Known:** they may still not reach your phone, though Claude Code says that they were sent. That is being mended. `/ledger decisions` shows on the phone what waits.

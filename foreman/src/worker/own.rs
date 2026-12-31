@@ -108,7 +108,8 @@ pub enum Does {
 	Ends,
 	/// It works.
 	Works,
-	/// It waits for the person: for a permission, or an answer.
+	/// It waits for the person: for a permission, or an answer. One that does a
+	/// step and said how that went is done, whatever else it asked.
 	Waits,
 	/// It is done with what it was told.
 	Done,
@@ -1170,6 +1171,16 @@ pub(super) fn update(
 		let known = kept(home, &own.job);
 		// What it left running is of its work too.
 		let is_busy = known["inFlight"]["tasks"].as_u64() > Some(0);
+		// Claude Code goes by how its last words sound, also where it said how
+		// its step went; and by the process, which may be gone since.
+		let is_ended = found.is_some_and(|it| it.state == "blocked")
+			&& flow::is_at_step(read, worker.id)?
+			&& worker.has_said_how(home);
+		let does = match does {
+			Does::Waits if is_ended => Does::Done,
+			Does::Stopped if is_ended && !is_busy => Does::Done,
+			does => does,
+		};
 		own.does = match does {
 			// See `tend`.
 			_ if own.does == Does::Ends && !does.is_over() => Does::Ends,
@@ -1203,6 +1214,17 @@ impl Worker {
 }
 
 impl Worker {
+	/// Whether it ended its turn with the word that says how its step went.
+	fn has_said_how(&self, home: &Path) -> bool {
+		let file = self
+			.claude
+			.as_deref()
+			.and_then(|it| transcript_of(home, it));
+		file.and_then(|it| super::tail(&it))
+			.and_then(|it| super::end_of_turn(&it))
+			.is_some_and(|it| flow::has_said_how(&it))
+	}
+
 	/// What one said last, or else what is left on it.
 	fn report_or_said(&self, home: &Path) -> Option<String> {
 		report(home, self).or_else(|| self.said.clone())
@@ -1233,6 +1255,26 @@ pub(super) fn keep_report(
 	let whose = (&Subject::Piece(piece), &by);
 	agent_notes::keep(write, project, whose, (NoteKind::Report, report), now)?;
 	Ok(())
+}
+
+/// The piece on which the report of a worker is kept, where one is: that of one
+/// which was stopped or only watched is not.
+///
+/// # Errors
+/// That it could not be read.
+pub(crate) fn reported_on(
+	read: &Connection,
+	project: &str,
+	worker: &Worker,
+) -> Result<Option<PieceId>> {
+	Ok(read
+		.query_row(
+			"SELECT piece FROM agent_notes WHERE project = ?1 AND agent = ?2
+				AND kind = ?3 AND piece IS NOT NULL ORDER BY id DESC LIMIT 1",
+			params![project, worker.claude, NoteKind::Report.name()],
+			|row| row.get(0).map(PieceId),
+		)
+		.optional()?)
 }
 
 /// Does what is due for those that foreman started: gives what was kept for one

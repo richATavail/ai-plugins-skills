@@ -504,8 +504,11 @@ foreman hand 197 --then notes.md   # hand it over as it runs, and end
 foreman wait 197                   # watch on, for the result or another 4 minutes; what a reviewer does
 ```
 
-If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes. That is
-so too if you looked at the result with `foreman wait` yourself. Both commands take only jobs of the project whose folder they run in. For a
+If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes. Where a
+[worker](#workers-in-the-background) ran it, the message names that worker and says where its report is, if it left one. The session is
+not told while the agent or worker that is known to have run the job is still at work, nor while a step of the piece
+[runs by itself](#pieces-that-go-by-themselves); and not at all where an agent or a worker of that work has asked for the result. If you looked at it with `foreman wait` yourself, the session is told all the
+same. Both commands take only jobs of the project whose folder they run in. For a
 command that itself ends with 75, `foreman run` gives 1. If the
 agent is stopped while `foreman run` still watches, the job is stopped with it. Your own terminal waits to the end. Put `foreman run` around a
 script and not into it: the script would take the 75 for a failure. `watch_seconds` under `[agents]` sets another time, and 0 has agents
@@ -636,7 +639,8 @@ on = true
 - **The session starts one** with foreman's tool `worker`: on a piece with a worktree, one worker at a time. It gets its task, how
   foreman's workers work, and what earlier agents left on the piece. It can be one of foreman's sizes, or an agent type of the project.
 - **It may do what your own chats may do.** It has your permission mode and rules, and foreman gives it no more. Where it has to ask, it
-  waits, the board says "waits for you", and the session is told that this is yours to answer.
+  waits, the board says "waits for you", and the session is told that this is yours to answer. Claude Code also takes one for waiting
+  whose report ends with a question.
 - **Enter on it opens it** in your terminal, as `claude attach` does: see what it does, or answer it. **`x` stops it.** What it said stays.
 - **When it is done,** the session gets its report, which is also kept on the piece. Told something more, it goes on in the same
   conversation. A worker in the middle of its work gets that once it is done.
@@ -694,6 +698,9 @@ if_failed = "build"
   adversarial-review has no review of the branch, or cannot be read, the step does not pass; call a step that another reviewer does something
   else than `review`. Every other agent has to end with `passed` or `failed` on a line of its own, which foreman tells it. Where that is missing
   nobody knows how it went: that never counts as passed, and the session gets it.
+- **That last line also ends a step whose report asks something,** such as what is to be decided: it has passed or failed like any
+  other, and you need not answer the worker. One that waits for a permission, or whose last words are a question without
+  that line, waits for you.
 - **foreman merges nothing.** After the last step the session is told that the piece is ready.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
   what runs; Enter has it go on.

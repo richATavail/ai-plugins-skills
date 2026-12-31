@@ -45,6 +45,31 @@ pub(crate) fn is_its(
 	)?)
 }
 
+/// Whether a session is of the work that a job is for, so that what it hears of
+/// the job need not be told to whoever coordinates: it coordinates that work
+/// itself, or is a worker on the same piece, or one of that work which ordered
+/// the job. One that only ordered it for other work is none of these.
+pub(crate) fn is_of_work(
+	read: &Connection,
+	job: &Job,
+	session: &str,
+) -> Result<bool> {
+	let Some((_, owner)) = owner(read, job) else {
+		return Ok(false);
+	};
+	if owner == session {
+		return Ok(true);
+	}
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM jobs JOIN workers
+				ON workers.project = jobs.project AND claude = ?2
+			WHERE jobs.id = ?1 AND (workers.piece = jobs.piece
+				OR (jobs.session = ?2 AND workers.session = ?3)))",
+		params![job.id, session, owner],
+		|row| row.get(0),
+	)?)
+}
+
 /// Has a job stopped for a session that it belongs to, and says what comes of
 /// it. The person can stop any in the view.
 ///
