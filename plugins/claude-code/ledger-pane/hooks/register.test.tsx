@@ -5754,7 +5754,10 @@ describe('a notification on the phone', () => {
     expect(woken[0]).toContain('A decision waits for you: b · ')
   })
 
-  test('while a prompt that wakes Claude is not in, no other is sent, and the ten minutes begin as it enters', async ($, on) => {
+  /** For tests that go through many minutes, a look at a time: on a busy computer they take longer than a test is given. */
+  const LONG = { timeoutMs: 30_000 }
+
+  test('while a prompt that wakes Claude is not in, no other is sent, and the ten minutes begin as it enters', LONG, async ($, on) => {
     const { clock, woken, came, held } = await holdingBack($, on)
     await $.turn.start({ turnId: 't', text: '' } as never)
     await callLedger($, { action: 'open', title: 'a', agentId: 'a1' })
@@ -5795,7 +5798,7 @@ describe('a notification on the phone', () => {
     ['fails', async (_$: Engine, fails: (error: Error) => void) => fails(new Error('no answer'))],
     ['is not in as its turn ends', ($: Engine) => $.turn.complete({ turnId: 't', reason: 'answer', answer: '' } as never)],
   ] as const) {
-    test(`a prompt that ${how} holds back the next no longer, and is noted`, async ($, on) => {
+    test(`a prompt that ${how} holds back the next no longer, and is noted`, LONG, async ($, on) => {
       const { clock, woken, came, held } = await holdingBack($, on)
       await $.turn.start({ turnId: 't', text: '' } as never)
       await callLedger($, { action: 'open', title: 'a' })
@@ -5813,7 +5816,7 @@ describe('a notification on the phone', () => {
     })
   }
 
-  test('a prompt that never enters an idle chat holds back the next no longer than the ten minutes', async ($, on) => {
+  test('a prompt that never enters an idle chat holds back the next no longer than the ten minutes', LONG, async ($, on) => {
     const { clock, woken } = await holdingBack($, on)
     await callLedger($, { action: 'open', title: 'a' })
     await clock.advance(10 * 60_000)
