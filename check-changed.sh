@@ -11,7 +11,7 @@ export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
 # groups of tests at once, of so many threads each, all with low priority.
 groups_at_once=${CHECK_GROUPS:-4}
 export RUST_TEST_THREADS="${RUST_TEST_THREADS:-3}"
-renice -n 10 $$ >/dev/null 2>&1 || true
+renice 10 -p $$ >/dev/null 2>&1 || true
 # Set in a job of foreman, whose tests start jobs of their own and would take
 # themselves for a part of this one.
 unset FOREMAN_JOB
