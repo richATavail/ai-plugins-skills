@@ -1067,8 +1067,9 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	)
 }
 
-/// Has a job done for the foreman on another computer: it takes its place in
-/// line, and its runner is started. Nobody watches it.
+/// Has a job done that nobody watches: it takes its place in line, and its runner
+/// is started. The foreman on another computer asks for one so, and a piece that
+/// goes through its steps by itself.
 ///
 /// # Errors
 /// That it was refused, and why.
@@ -1081,6 +1082,10 @@ pub fn enlist(
 	let plan = plan(home, store, here, order)?;
 	let usual = line::usual(store.read(), &plan.project, &plan.command, "")?;
 	let id = place(store, &plan, order, usual)?;
+	// It is not to end with this process, which only ordered it.
+	let write = store.write()?;
+	write.execute("UPDATE jobs SET watcher = NULL WHERE id = ?1", [id])?;
+	write.commit()?;
 	leave_list(home, id, &plan, order)?;
 	watcher::start((home, here), store, id, &order.words)?;
 	Ok(id)

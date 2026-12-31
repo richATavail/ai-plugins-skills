@@ -642,6 +642,54 @@ Claude Code starts one only in a project that you trust; the worktrees of such a
 Claude Code, name it with `program` under `[background]`. All this is tried with Claude Code 2.1.358 on macOS. A worker that a usage
 limit cut off has not been tried yet.
 
+### Pieces that go by themselves
+
+A piece mostly goes through the same steps: it is built, checked, reviewed, mended and checked again. In a workflow foreman starts each
+step itself. The session says once what the piece is to do, and nobody has to report anything after that: what foreman starts, it knows,
+with its beginning, its end and its result.
+
+**It is off until you write a workflow,** for each kind of piece, in your own `~/.claude/foreman.toml` or in the project's
+`.claude/foreman.local.toml` that is not in git. A file that git tracks cannot do that. Steps that an agent does are workers in the
+background, which have to be on:
+
+```toml
+[background]
+on = true
+
+[workflows.code]
+steps = ["build", "quick", "review", "full"]
+
+[steps.build]
+run = "worker-250k"             # a type of agent: one of foreman's sizes, yours, or the project's
+
+[steps.quick]
+command = "cargo test --lib"    # a job in foreman's line
+if_failed = "build"             # the step that mends what this one finds
+
+[steps.review]
+run = "my-reviewer"
+if_failed = "build"
+
+[steps.full]
+command = "cargo test"
+if_failed = "build"
+```
+
+- **A step begins once the one before it passed.** If it fails, the step in `if_failed` gets what it found, and then it is done again. If
+  it fails a second time, or no step is named, the piece stops, and the session gets what was found.
+- **Results are read.** A command passes with exit code 0. A step named `review` goes by what adversarial-review recorded: it passes with no
+  finding open. Every other agent has to end with `passed` or `failed` on a line of its own, which foreman tells it. Where that is missing
+  nobody knows how it went: that never counts as passed, and the session gets it.
+- **foreman merges nothing.** After the last step the session is told that the piece is ready.
+- **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
+  what runs; Enter has it go on.
+- **It waits** while a usage limit is nearly used up or a budget is reached, and while a worker needs an answer from you. Then it goes on
+  from the same step.
+- **Something has to look** to start the next step: a chat that coordinates, or foreman's view. A step that runs needs neither.
+
+A command named `quick`, `full` or `system` counts as those checks. One with another name says so with `counts_as`, such as
+`counts_as = "full docs"` for a part of the full checks. So far this is tried in tests on macOS, with a script in place of Claude Code.
+
 ### Workers outside a chat
 
 Claude Code tells foreman of the agents that a chat starts. It tells nothing of a `claude -p` that a session leaves running by
@@ -747,6 +795,9 @@ full_percent = 70               # how full an agent's context may get before the
 on = false                      # whether sessions may start workers that go on in the background
 until_percent = 90              # none is started once a usage limit is used this far
 # program = "/path/to/claude"   # where Claude Code is, if it is not found by its name
+
+# [workflows.code]              # steps that a kind of piece goes through by itself; see "Pieces that go by themselves"
+# steps = ["build", "quick"]    # each needs run or command under [steps.<name>], and may have if_failed and counts_as
 
 [subscription]
 tell_at_percent = 85            # how much of a limit of yours may be used before a session is told

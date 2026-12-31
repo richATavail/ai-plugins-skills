@@ -159,6 +159,16 @@ test('a call goes to the program with who asks, and its refusal comes back as it
   expect(refused.deny).toBe('give the piece a name')
 })
 
+test('a piece that is to go by itself takes along how its workers work', async ($, on) => {
+  const it = world({ answer: what => (what === 'tick' ? { orchestrates: false, news: [] } : { text: 'W-1 is started' }) })
+  stand(on, it)
+  await start($)
+  await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start', task: 'Build it.' } as never)
+  await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start' } as never)
+  const inputs = it.asks.filter(({ what }) => what === 'tool').map(({ given }) => given['input'] as Record<string, unknown>)
+  expect(inputs.map(({ prompt }) => typeof prompt)).toEqual(['string', 'undefined'])
+})
+
 test('a session that coordinates nothing has nothing held back, added or asked', async ($, on) => {
   const it = world({ answer: () => ({ orchestrates: false, news: [] }) })
   const clock = stand(on, it)

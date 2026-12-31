@@ -294,6 +294,8 @@ fn cuts() -> Vec<(Part, &'static str, String)> {
 			format!("flag IN (SELECT id FROM flags WHERE {by_piece})"),
 		),
 		(Part::Results, "flags", by_piece.clone()),
+		(Part::Results, "flows", by_piece.clone()),
+		(Part::Results, "flow_runs", by_piece.clone()),
 		(
 			Part::Results,
 			"follow_ups",
@@ -330,7 +332,7 @@ fn cuts() -> Vec<(Part, &'static str, String)> {
 }
 
 /// Every table of the record, with the rows of a project in it.
-pub(crate) const TABLES: [(&str, &str); 31] = [
+pub(crate) const TABLES: [(&str, &str); 33] = [
 	("told", OF_SESSIONS),
 	("session_runs", OF_SESSIONS),
 	("cost_seen", OF_SESSIONS),
@@ -348,6 +350,8 @@ pub(crate) const TABLES: [(&str, &str); 31] = [
 	("flags", OF_PROJECT),
 	("agents", OF_PROJECT),
 	("workers", OF_PROJECT),
+	("flows", OF_PROJECT),
+	("flow_runs", OF_PROJECT),
 	("jobs", OF_PROJECT),
 	("holds", OF_PROJECT),
 	("reviews_kept", OF_PROJECT),

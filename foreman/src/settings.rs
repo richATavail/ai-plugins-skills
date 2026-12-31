@@ -17,7 +17,7 @@ use crate::{
 	editor::{Wish, Wishes, is_known},
 	git,
 	job::JobKind,
-	kind::{DoneBy, Kind, OwnStep, Step, any_of, is_name},
+	kind::{Doer, Doing, DoneBy, Kind, OwnStep, Step, any_of, is_name},
 	switch::Tool,
 	text::line,
 	trouble::refused,
@@ -31,6 +31,9 @@ pub(crate) const TRACKED: &str = ".claude/foreman.toml";
 
 /// Where the person's own for a project lies.
 pub(crate) const LOCAL: &str = ".claude/foreman.local.toml";
+
+/// What a step's table may have on how foreman does it by itself.
+const OF_DOING: [&str; 4] = ["run", "command", "if_failed", "counts_as"];
 
 /// The names that the tabs of this program's own have.
 const TAKEN: [&str; 3] = ["foreman", "ledger", "reviews"];
@@ -125,6 +128,12 @@ pub struct Settings {
 	pub steps: BTreeMap<String, Vec<Step>>,
 	/// The steps that the settings add, by name.
 	pub own_steps: BTreeMap<String, OwnStep>,
+	/// How foreman does steps by itself, by their names. Only the person's own
+	/// files say so.
+	pub doings: BTreeMap<String, Doing>,
+	/// The steps that a piece of a kind goes through by itself, in their order.
+	/// Only the person's own files switch that on.
+	pub workflows: BTreeMap<String, Vec<String>>,
 	/// With which programs files are opened from the view.
 	pub open: Wishes,
 	/// The other computers that jobs may run on. Only the person's own file
@@ -181,6 +190,8 @@ impl Default for Settings {
 			after_landing: Vec::new(),
 			steps: BTreeMap::new(),
 			own_steps: BTreeMap::new(),
+			doings: BTreeMap::new(),
+			workflows: BTreeMap::new(),
 			open: Wishes::default(),
 			computers: Vec::new(),
 			screens: Vec::new(),
@@ -292,9 +303,102 @@ impl Reading<'_> {
 		self.into.steps.insert(kind.name().to_owned(), steps);
 	}
 
+	/// What the file says of a step: how foreman does it by itself, how it is
+	/// seen that it was done, or both.
+	fn a_step(&mut self, step: &str, value: &Value) {
+		let name = format!("steps.{step}");
+		let Some(table) = value.as_table() else {
+			self.wrong(&format!("[{name}] has to be a table"));
+			return;
+		};
+		if !is_name(step) {
+			self.wrong(&format!(
+				"{name}: its name has to be of at most 24 letters and digits"
+			));
+			return;
+		}
+		let of_doing = |key: &String| OF_DOING.contains(&key.as_str());
+		let (doing, rest): (Table, Table) = table
+			.clone()
+			.into_iter()
+			.partition(|(key, _)| of_doing(key));
+		if !doing.is_empty() && self.may(&format!("how to do {name}")) {
+			self.doing(step, &doing);
+		}
+		if doing.is_empty() || !rest.is_empty() {
+			self.own_step(step, &rest);
+		}
+	}
+
+	/// How foreman does a step by itself.
+	fn doing(&mut self, step: &str, table: &Table) {
+		let name = format!("steps.{step}");
+		let mut texts = BTreeMap::new();
+		for (key, value) in table {
+			match value.as_str().map(str::trim) {
+				Some(it) if !it.is_empty() && !it.contains('\n') => {
+					texts.insert(key.as_str(), it.to_owned());
+				}
+				_ => {
+					self.wrong(&format!("{name}.{key} has to be one line"));
+					return;
+				}
+			}
+		}
+		let doer = match (texts.remove("run"), texts.remove("command")) {
+			(Some(kind), None) => Doer::Agent(kind),
+			(None, Some(command)) => Doer::Command(command),
+			_ => {
+				self.wrong(&format!(
+					"{name} has to say what does it: either run, a type of \
+					 agent, or command"
+				));
+				return;
+			}
+		};
+		let counts_as = texts.remove("counts_as");
+		if counts_as.is_some() && matches!(doer, Doer::Agent(_)) {
+			self.wrong(&format!("{name}.counts_as is for a command"));
+			return;
+		}
+		let doing = Doing {
+			doer,
+			if_failed: texts.remove("if_failed"),
+			counts_as,
+		};
+		self.into.doings.insert(step.to_owned(), doing);
+	}
+
+	/// The steps that a piece of a kind goes through by itself.
+	fn workflow(&mut self, kind: &str, value: &Value) {
+		let name = format!("workflows.{kind}");
+		let Some(table) = value.as_table() else {
+			self.wrong(&format!("[{name}] has to be a table with steps"));
+			return;
+		};
+		for (key, value) in table {
+			if key != "steps" {
+				self.wrong(&format!("there is no {name}.{key}"));
+				continue;
+			}
+			let Some(steps) = self.texts(&format!("{name}.steps"), value)
+			else {
+				continue;
+			};
+			let twice = (1..).zip(&steps).find(|(at, it)| {
+				steps.iter().skip(*at).any(|other| other == *it)
+			});
+			if let Some((_, step)) = twice {
+				self.wrong(&format!("{name}.steps has {step} twice"));
+				continue;
+			}
+			self.into.workflows.insert(kind.to_owned(), steps);
+		}
+	}
+
 	/// A step that the file adds. One of the person's own stays as it is,
 	/// whatever a tracked file has under its name.
-	fn own_step(&mut self, step: &str, value: &Value) {
+	fn own_step(&mut self, step: &str, table: &Table) {
 		let name = format!("steps.{step}");
 		if Step::named(step).is_some() || JobKind::named(step).is_some() {
 			self.wrong(&format!(
@@ -303,16 +407,6 @@ impl Reading<'_> {
 			));
 			return;
 		}
-		if !is_name(step) {
-			self.wrong(&format!(
-				"{name}: its name has to be of at most 24 letters and digits"
-			));
-			return;
-		}
-		let Some(table) = value.as_table() else {
-			self.wrong(&format!("[{name}] has to be a table"));
-			return;
-		};
 		let known = ["done_by", "agent", "lasts"];
 		for key in table.keys().filter(|it| !known.contains(&it.as_str())) {
 			self.wrong(&format!("there is no {name}.{key}"));
@@ -825,7 +919,10 @@ impl Reading<'_> {
 					self.into.after_landing = texts;
 				}
 			}
-			("steps", step) => self.own_step(step, value),
+			("steps", step) => self.a_step(step, value),
+			("workflows", kind) if self.may(&name) => {
+				self.workflow(kind, value);
+			}
 			("kinds", kind) if Kind::named(kind).is_some() || is_name(kind) => {
 				self.steps(&name, &Kind::stored(kind), value);
 			}
@@ -836,13 +933,15 @@ impl Reading<'_> {
 			(
 				"machine" | "context" | "agents" | "links" | "after_landing"
 				| "subscription" | "quick" | "cost" | "worktrees"
-				| "background",
+				| "background" | "workflows",
 				"share_gb" | "cores" | "wait_minutes" | "tell_at_percent"
 				| "silent_minutes" | "waiting_minutes" | "full_percent"
 				| "workers" | "ledger" | "ignore" | "reviews" | "do"
 				| "dollars_a_day" | "dollars_a_month" | "build_folders"
 				| "wake" | "on" | "until_percent" | "program",
-			) if self.is_tracked => {}
+			)
+			| ("workflows", _)
+				if self.is_tracked => {}
 			_ => self.wrong(&format!("there is no {name}")),
 		}
 	}
@@ -1001,8 +1100,87 @@ impl Settings {
 			));
 		}
 		settings.take(&local, LOCAL, is_tracked);
+		settings.check_workflows();
 		settings.leave_out(home);
 		settings
+	}
+
+	/// Notes what a workflow names that there is not: it may come in another
+	/// file than the workflow.
+	fn check_workflows(&mut self) {
+		let mut wrong = Vec::new();
+		let kinds = self.kinds();
+		for (kind, steps) in &self.workflows {
+			if !kinds.iter().any(|it| it.name() == kind) {
+				wrong
+					.push(format!("workflows.{kind}: there is no kind {kind}"));
+			}
+			wrong.extend(
+				steps
+					.iter()
+					.filter(|it| !self.doings.contains_key(*it))
+					.map(|it| {
+						format!(
+							"workflows.{kind} has the step {it}, and nothing \
+							 says what does it: give run or command under \
+							 [steps.{it}]"
+						)
+					}),
+			);
+		}
+		for (step, doing) in &self.doings {
+			if let Some(mends) = &doing.if_failed
+				&& (mends == step || !self.doings.contains_key(mends))
+			{
+				wrong.push(format!(
+					"steps.{step}.if_failed has to be another step with run or \
+					 command"
+				));
+			}
+		}
+		self.mistakes.extend(wrong);
+	}
+
+	/// The workflow of a kind, where it has a whole one.
+	///
+	/// # Errors
+	/// That the person set none, or what is wrong with it.
+	pub fn workflow_of(
+		&self,
+		kind: &Kind,
+	) -> crate::trouble::Result<Vec<String>> {
+		let name = kind.name();
+		let steps = self.workflows.get(name).filter(|it| !it.is_empty());
+		let Some(steps) = steps else {
+			return refused(format!(
+				"a piece of the kind {} goes by itself only where the person \
+				 says so: with steps under [workflows.{0}] in their own \
+				 ~/.claude/foreman.toml, and what does each under [steps.<name>]",
+				line(name)
+			));
+		};
+		let is_whole = steps.iter().all(|it| {
+			let doing = self.doings.get(it);
+			doing.is_some_and(|it| {
+				let mends = it.if_failed.as_ref();
+				mends.is_none_or(|it| self.doings.contains_key(it))
+			})
+		});
+		if !is_whole {
+			let about: Vec<&str> = self
+				.mistakes
+				.iter()
+				.map(String::as_str)
+				.filter(|it| it.contains("workflows.") || it.contains("steps."))
+				.collect();
+			return refused(format!(
+				"the workflow of the kind {} is not right in the person's \
+				 settings: {}",
+				line(name),
+				line(&about.join("; "))
+			));
+		}
+		Ok(steps.clone())
 	}
 
 	/// Leaves out what the person turned off. Where the reviews are, no work can
@@ -1075,6 +1253,18 @@ impl Settings {
 				"\n[steps.{name}]\ndone_by = {done_by}\nlasts = {}",
 				step.lasts
 			));
+			lines
+				.extend(self.doings.get(name).into_iter().flat_map(doing_toml));
+		}
+		for (name, doing) in &self.doings {
+			if !self.own_steps.contains_key(name) {
+				lines.push(format!("\n[steps.{name}]"));
+				lines.extend(doing_toml(doing));
+			}
+		}
+		for (kind, steps) in &self.workflows {
+			lines.push(format!("\n[workflows.{kind}]"));
+			lines.push(format!("steps = {}", list(steps)));
 		}
 		lines.push("\n[kinds]".into());
 		for kind in self.kinds() {
@@ -1293,6 +1483,19 @@ impl Settings {
 	}
 }
 
+/// How a step is done by itself, as settings are written.
+fn doing_toml(doing: &Doing) -> Vec<String> {
+	let own = (doing.doer.word(), Some(doing.doer.what()));
+	let all = [
+		own,
+		("if_failed", doing.if_failed.as_deref()),
+		("counts_as", doing.counts_as.as_deref()),
+	];
+	let set = all.into_iter().filter_map(|(key, it)| Some((key, it?)));
+	set.map(|(key, it)| format!("{key} = {}", Value::from(it)))
+		.collect()
+}
+
 /// Adds those of `before` that are not among the steps, each after the one that
 /// it came after there: a list of a tracked file takes none away.
 fn with_all(steps: &mut Vec<Step>, before: &[Step]) {
@@ -1349,6 +1552,57 @@ mod tests {
 	fn names(settings: &Settings, kind: &str) -> Vec<String> {
 		let steps = settings.steps_of(&Kind::stored(kind)).iter();
 		steps.map(|it| it.name().to_owned()).collect()
+	}
+
+	#[test]
+	fn a_workflow_counts_only_in_the_persons_own_files() {
+		let text = "[workflows.code]\nsteps = [\"build\", \"quick\"]\n\
+			[steps.build]\nrun = \"worker-250k\"\n\
+			[steps.quick]\ncommand = \"cargo test --lib\"\n\
+			if_failed = \"build\"\ncounts_as = \"quick\"\n";
+		let own = from(text, "", "");
+		assert_eq!(own.mistakes, [""; 0]);
+		let steps = own.workflow_of(&Kind::Code).expect("it is whole");
+		assert_eq!(steps, ["build", "quick"]);
+		assert_eq!(own.doings["build"].doer, Doer::Agent("worker-250k".into()));
+		assert_eq!(own.doings["quick"].if_failed.as_deref(), Some("build"));
+		let again = from(&own.to_toml(), "", "");
+		assert_eq!(
+			(again.workflows, again.doings, again.own_steps),
+			(own.workflows, own.doings, own.own_steps)
+		);
+		let tracked = from("", text, "");
+		assert!(tracked.workflows.is_empty() && tracked.doings.is_empty());
+		assert!(
+			tracked
+				.mistakes
+				.iter()
+				.any(|it| it.contains("tracked file"))
+		);
+		let why = tracked.workflow_of(&Kind::Code).expect_err("there is none");
+		assert!(why.to_string().contains("[workflows.code]"), "{why}");
+	}
+
+	#[test]
+	fn what_a_workflow_lacks_is_named() {
+		for (text, what) in [
+			("[workflows.code]\nsteps = [\"a\"]\n", "nothing says"),
+			("[workflows.dance]\nsteps = []\n", "no kind dance"),
+			("[steps.a]\nrun = \"x\"\ncommand = \"y\"\n", "either run"),
+			("[steps.a]\nscript = \"x\"\n", "no steps.a.script"),
+			("[steps.a]\nif_failed = \"b\"\n", "either run"),
+			(
+				"[steps.a]\nrun = \"x\"\nif_failed = \"a\"\n",
+				"another step",
+			),
+			("[steps.a]\nrun = \"x\"\ncounts_as = \"full\"\n", "command"),
+			("[workflows.code]\nsteps = [\"a\", \"a\"]\n", "twice"),
+		] {
+			let settings = from(text, "", "");
+			let said = settings.mistakes.join("\n");
+			assert!(said.contains(what), "{text}: {said}");
+			assert!(settings.workflow_of(&Kind::Code).is_err(), "{text}");
+		}
 	}
 
 	#[test]

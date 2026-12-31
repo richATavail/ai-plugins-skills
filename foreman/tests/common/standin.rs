@@ -1,0 +1,199 @@
+//! A project with a piece, and a script that stands in for Claude Code.
+
+// Each group of tests uses a part of it.
+#![allow(dead_code)]
+
+use std::{fs, os::unix::fs::PermissionsExt as _, path::PathBuf};
+
+use foreman::ask;
+use serde_json::{Value, json};
+
+use crate::common::Ground;
+
+/// What stands in for Claude Code. It keeps a file for each session with how it
+/// does, and says what the real one says.
+const CLAUDE: &str = r#"#!/bin/sh
+at=$(dirname "$0")
+printf '%s\n' "$*" >>"$at/calls"
+state() { cat "$at/state.$1"; }
+case "$1" in
+agents)
+	echo '['
+	sep=
+	for file in "$at"/state.*; do
+		[ -e "$file" ] || continue
+		id=${file##*.}
+		pid='"pid":1,'
+		[ -e "$at/there.$id" ] || pid=
+		printf '%s{"id":"%s","sessionId":"%s-0000",%s"state":"%s","waitingFor":"permission prompt"}' \
+			"$sep" "$id" "$id" "$pid" "$(cat "$file")"
+		sep=,
+	done
+	echo ']'
+	;;
+stop)
+	rm -f "$at/there.$2"
+	[ "$(state "$2")" = done ] || echo stopped >"$at/state.$2"
+	echo "stopped $2"
+	;;
+attach)
+	echo "the worker $2 itself"
+	sleep 1
+	;;
+--resume)
+	id=${2%-0000}
+	if [ -e "$at/there.$id" ]; then
+		echo "backgrounded · c0c0"
+		exit
+	fi
+	echo working >"$at/state.$id"
+	: >"$at/there.$id"
+	printf '%s' "$4" >"$at/told.$id"
+	echo "backgrounded · $id · it"
+	;;
+--bg)
+	[ ! -e "$at/refuses" ] || { echo "Workspace not trusted." >&2; exit 1; }
+	id=a$(ls "$at" | grep -c '^state')
+	cat "$at/first" >"$at/state.$id" 2>/dev/null || echo working >"$at/state.$id"
+	: >"$at/there.$id"
+	pwd >"$at/folder.$id"
+	printf '%s\n' "$@" >"$at/args.$id"
+	[ -z "$CLAUDE_CODE_CHILD_SESSION" ] || : >"$at/not-clean"
+	echo "backgrounded · $id · it"
+	;;
+esac
+"#;
+
+/// A project with a session that coordinates, and one piece.
+pub struct Site {
+	/// The project.
+	pub ground: Ground,
+	/// The piece's worktree.
+	pub tree: PathBuf,
+}
+
+impl Site {
+	/// A project with the piece W-01, where such workers are switched on.
+	pub fn new() -> Self {
+		let ground = Ground::new();
+		let tree = ground.worktree("retry");
+		let site = Self { ground, tree };
+		fs::create_dir_all(site.claude()).expect("it is made");
+		let program = site.claude().join("claude");
+		fs::write(&program, CLAUDE).expect("it is written");
+		let runs = fs::Permissions::from_mode(0o755);
+		fs::set_permissions(&program, runs).expect("it may run");
+		fs::create_dir_all(site.home().join(".claude")).expect("it is made");
+		site.set("on = true");
+		site.tool(
+			"one",
+			"piece",
+			&json!({"action": "start", "name": "Retry it",
+				"worktree": site.tree}),
+		)
+		.expect("it is started");
+		site
+	}
+
+	/// The person's folder.
+	pub fn home(&self) -> PathBuf {
+		self.ground.folder.join("home")
+	}
+
+	/// Where the stand-in and its files are.
+	pub fn claude(&self) -> PathBuf {
+		self.ground.folder.join("claude")
+	}
+
+	/// Writes the person's own settings.
+	pub fn set(&self, more: &str) {
+		let program = self.claude().join("claude");
+		let text = format!(
+			"[background]\nprogram = {:?}\n{more}\n",
+			program.as_path()
+		);
+		fs::write(self.home().join(".claude/foreman.toml"), text)
+			.expect("it is written");
+	}
+
+	/// A file of the stand-in; empty where it is not there.
+	pub fn file(&self, name: &str) -> String {
+		fs::read_to_string(self.claude().join(name)).unwrap_or_default()
+	}
+
+	/// Has a session do so from now on.
+	pub fn does(&self, id: &str, state: &str) {
+		let file = self.claude().join(format!("state.{id}"));
+		fs::write(file, state).expect("it is written");
+	}
+
+	/// Has a session say this.
+	pub fn says(&self, id: &str, text: &str) {
+		let folder = self.home().join(".claude/projects/it");
+		fs::create_dir_all(&folder).expect("it is made");
+		let said = json!({"type": "assistant",
+			"message": {"content": [{"type": "text", "text": text}]}});
+		fs::write(folder.join(format!("{id}-0000.jsonl")), said.to_string())
+			.expect("it is written");
+	}
+
+	/// Asks as a session.
+	pub fn ask(
+		&self,
+		session: &str,
+		what: &str,
+		more: &Value,
+	) -> Result<Value, String> {
+		let mut given = json!({"session": session, "folder": self.ground.root});
+		for (key, value) in more.as_object().expect("it is an object") {
+			given[key] = value.clone();
+		}
+		ask::answer(&self.home(), what, &given).map_err(|why| why.to_string())
+	}
+
+	/// Calls a tool as a session, and gives its text.
+	pub fn tool(
+		&self,
+		session: &str,
+		tool: &str,
+		input: &Value,
+	) -> Result<String, String> {
+		let answer =
+			self.ask(session, "tool", &json!({"tool": tool, "input": input}))?;
+		Ok(answer["text"].as_str().expect("it is text").to_owned())
+	}
+
+	/// Starts a worker on W-01.
+	pub fn start(&self) -> Result<String, String> {
+		self.tool(
+			"one",
+			"worker",
+			&json!({"action": "start", "piece": "W-01", "name": "Build it",
+				"task": "Build the retry.", "model": "haiku",
+				"prompt": "You do one piece."}),
+		)
+	}
+
+	/// Tells the first worker something.
+	pub fn tell(&self, text: &str) -> Result<String, String> {
+		let input = json!({"action": "tell", "worker": 1, "task": text});
+		self.tool("one", "worker", &input)
+	}
+
+	/// What a session is told at its next look.
+	pub fn news(&self, session: &str) -> String {
+		let told = self.ask(session, "tick", &json!({})).expect("it looks");
+		let news = told["news"].as_array().expect("there is a list");
+		let news = news.iter().filter_map(Value::as_str);
+		news.collect::<Vec<_>>().join("\n")
+	}
+
+	/// Changes the record past foreman's back.
+	pub fn sql(&self, script: &str) {
+		let record = rusqlite::Connection::open(ask::record(&self.home()));
+		record
+			.expect("it opens")
+			.execute_batch(script)
+			.expect("it is run");
+	}
+}

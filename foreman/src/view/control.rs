@@ -30,6 +30,7 @@ use super::{
 };
 use crate::{
 	cleanup::{self, Age, Part},
+	flow,
 	kind::Step,
 	named::Place,
 	piece::{PieceId, Subject},
@@ -202,6 +203,10 @@ pub(crate) enum Act {
 	Attach(i64),
 	/// To stop one.
 	StopWorker(i64),
+	/// To have a piece not go on by itself, with what runs of it.
+	StopFlow(PieceId),
+	/// To have it go on by itself.
+	GoOn(PieceId),
 	/// To end a standing approval.
 	End(String),
 	/// To call off a follow-up.
@@ -962,6 +967,25 @@ impl Control {
 				return Some(Act::Answer(name));
 			}
 			Key::Worker(id) => return Some(Act::Attach(id)),
+			Key::Flow(id) => {
+				let flow = found.state.flow(id)?;
+				match flow.state {
+					flow::State::Stopped => {
+						let question = format!(
+							"Have {id} go on by itself, with {}?",
+							flow.steps[flow.at() - 1]
+						);
+						self.ask(question, Act::GoOn(id));
+					}
+					flow::State::Goes => {
+						self.say("It goes by itself. x stops that.", false)
+					}
+					flow::State::Done => self.say(
+						"All its steps are done: it waits to be merged.",
+						false,
+					),
+				}
+			}
 			Key::Piece(id) | Key::Flag(id) => self.go(Screen::Piece(id)),
 			Key::PlanRow(number) => self.go(Screen::PlanRow(number)),
 			Key::Release(name) => self.go(Screen::Release(name)),
@@ -1689,6 +1713,19 @@ impl Control {
 					line(&it.worker.name)
 				);
 				self.ask(question, Act::StopWorker(id));
+			}
+			(KeyCode::Char('x'), Some(Key::Flow(id))) => {
+				let flow = found.state.flow(id)?;
+				if flow.state != flow::State::Goes {
+					self.say("It does not go by itself.", true);
+					return None;
+				}
+				let question = format!(
+					"Have {id} not go on by itself, and stop what runs of it? \
+					 The orchestrator is told that you did. Enter here has it \
+					 go on."
+				);
+				self.ask(question, Act::StopFlow(id));
 			}
 			(KeyCode::Char('x'), Some(Key::Job(id))) => {
 				let job = found.state.jobs.iter().find(|job| job.id == id)?;

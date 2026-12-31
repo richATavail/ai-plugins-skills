@@ -40,7 +40,8 @@ const MOST_LOG: u64 = 3 << 30;
 
 /// The tables whose rows have a number of their own that is given by the
 /// record, and is therefore perhaps another's where they come to.
-const NUMBERED: [&str; 13] = [
+const NUMBERED: [&str; 14] = [
+	"flow_runs",
 	"workers",
 	"follow_ups",
 	"notes",
@@ -58,7 +59,9 @@ const NUMBERED: [&str; 13] = [
 
 /// The columns that hold such a number of a row in another table, or in their
 /// own.
-const POINTS: [(&str, &str, &str); 4] = [
+const POINTS: [(&str, &str, &str); 6] = [
+	("flow_runs", "worker", "workers"),
+	("flow_runs", "job", "jobs"),
 	("follow_ups", "corrects", "follow_ups"),
 	("notes", "corrects", "notes"),
 	("flag_lines", "flag", "flags"),
@@ -521,6 +524,11 @@ fn settle(write: &Connection, project: &str, at: Moment) -> Result<()> {
 		"UPDATE workers SET ended_at = COALESCE(ended_at, ?2),
 			told_at = COALESCE(told_at, ?2), job = NULL, is_there = 0
 		 WHERE project = ?1",
+		"UPDATE flows SET state = 'stopped', busy_at = NULL,
+			told_at = COALESCE(told_at, ?2), why = 'it came from another \
+			 computer' WHERE project = ?1 AND state = 'goes'",
+		"UPDATE flow_runs SET ended_at = COALESCE(ended_at, ?2),
+			result = COALESCE(result, 'unknown') WHERE project = ?1",
 		"UPDATE jobs SET ended_by = 'cut off', ended_at = ?2, runner = NULL,
 			process = NULL, held = 0
 		 WHERE project = ?1 AND ended_at IS NULL",

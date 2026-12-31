@@ -23,7 +23,7 @@ use super::{WORKER, Worker, open_piece, transcript_of, worker_of};
 use crate::{
 	agent_notes::{self, NoteKind, Writer},
 	editor::{self, Places},
-	happened, limits,
+	flow, happened, limits,
 	link::{self, ledger},
 	piece::Subject,
 	settings::Settings,
@@ -239,27 +239,83 @@ fn id_in(said: &str) -> Option<String> {
 	(!id.is_empty()).then_some(id)
 }
 
+/// Refuses where the person did not switch such workers on.
+///
+/// # Errors
+/// That they did not.
+pub fn assert_on(settings: &Settings) -> Result<()> {
+	if settings.background {
+		return Ok(());
+	}
+	refused(
+		"the person has not switched on workers in the background: they do \
+		 so with on = true under [background] in their own \
+		 ~/.claude/foreman.toml, or in foreman's settings. Until then start \
+		 an agent of this chat",
+	)
+}
+
+/// The limit of which so much is used that no such worker is started any more,
+/// in words.
+#[must_use]
+pub fn near_limit(
+	home: &Path,
+	settings: &Settings,
+	now: Moment,
+) -> Option<String> {
+	let known = limits::known(home, now);
+	let most = settings.background_percent;
+	let limit = known.iter().find(|it| it.percent() >= most)?;
+	Some(format!(
+		"no worker is started in the background while a limit is used by \
+		 {most}% or more: {}",
+		limit.words(now)
+	))
+}
+
 /// Refuses where the person did not switch such workers on, or little is left of
 /// a limit.
 fn assert_may(home: &Path, settings: &Settings, now: Moment) -> Result<()> {
-	if !settings.background {
-		return refused(
-			"the person has not switched on workers in the background: they do \
-			 so with on = true under [background] in their own \
-			 ~/.claude/foreman.toml, or in foreman's settings. Until then start \
-			 an agent of this chat",
-		);
+	assert_on(settings)?;
+	near_limit(home, settings, now).map_or(Ok(()), refused)
+}
+
+/// How one ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+	/// It was done, and said this last.
+	Done(String),
+	/// It ended by a fault, and said this last.
+	Failed(String),
+	/// It was stopped; by whom, where that is known.
+	Stopped(&'static str),
+}
+
+/// What the person's stopping one leaves on it.
+const BY_PERSON: &str = "the person stopped it";
+
+/// How one that foreman started ended; `None` while it works.
+///
+/// # Errors
+/// That there is none.
+pub fn ended(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	id: i64,
+) -> Result<Option<Ended>> {
+	let (worker, own) = find(read, project, id)?;
+	if worker.ended_at.is_none() {
+		return Ok(None);
 	}
-	let most = settings.background_percent;
-	let known = limits::known(home, now);
-	if let Some(limit) = known.iter().find(|it| it.percent() >= most) {
-		return refused(format!(
-			"no worker is started in the background while a limit is used by \
-			 {most}% or more: {}",
-			limit.words(now)
-		));
-	}
-	Ok(())
+	let report = || report(home, &worker).unwrap_or_default();
+	Ok(Some(match own.does {
+		Does::Done => Ended::Done(report()),
+		Does::Failed => Ended::Failed(report()),
+		_ if worker.said.as_deref() == Some(BY_PERSON) => {
+			Ended::Stopped(" by the person")
+		}
+		_ => Ended::Stopped(""),
+	}))
 }
 
 /// A worker that is to be started.
@@ -302,6 +358,28 @@ pub fn start(
 	wanted: &Wanted,
 	now: Moment,
 ) -> Result<String> {
+	let piece = open_piece(store.read(), project, &wanted.piece)?.id;
+	flow::assert_by_hand(store.read(), project, piece)?;
+	let id = begin(store, (home, project), session, wanted, now)?;
+	Ok(format!(
+		"worker {id} \"{}\" works on {piece} in the background, also when this \
+		 chat ends. You are told when it is done, fails, or waits for the \
+		 person: do not look after it until then",
+		line(&wanted.name)
+	))
+}
+
+/// Starts it, and gives its number.
+///
+/// # Errors
+/// Those of [`start`].
+pub fn begin(
+	store: &mut Store,
+	(home, project): (&Path, &str),
+	session: &str,
+	wanted: &Wanted,
+	now: Moment,
+) -> Result<i64> {
 	let settings = Settings::of(home, Path::new(project));
 	assert_may(home, &settings, now)?;
 	let (name, task) = (line(&wanted.name), wanted.task.trim());
@@ -400,12 +478,7 @@ pub fn start(
 	let on = (Some(piece.id), None);
 	happened::note(&write, project, on, now, "worker started", &name)?;
 	write.commit()?;
-	Ok(format!(
-		"worker {id} \"{name}\" works on {} in the background, also when this \
-		 chat ends. You are told when it is done, fails, or waits for the \
-		 person: do not look after it until then",
-		piece.id
-	))
+	Ok(id)
 }
 
 /// Looks at one that was just started for a moment, and gives what Claude Code
@@ -479,6 +552,9 @@ pub fn tell(
 	}
 	super::look(store, (home, project), now)?;
 	let (worker, own) = find(store.read(), project, id)?;
+	if let Some(piece) = worker.piece {
+		flow::assert_by_hand(store.read(), project, piece)?;
+	}
 	if worker.ended_at.is_none() {
 		let write = store.write()?;
 		write.execute(
@@ -578,10 +654,10 @@ pub fn stop(
 	write.execute(
 		"UPDATE workers SET ended_at = ?2, state = 'stopped', is_there = 0,
 			told_at = CASE WHEN ?3 THEN NULL ELSE ?2 END,
-			said = CASE WHEN ?3 THEN 'the person stopped it' ELSE said END,
+			said = CASE WHEN ?3 THEN ?4 ELSE said END,
 			said_at = ?2, to_say = NULL
 		 WHERE id = ?1",
-		params![id, now.0, is_by_person],
+		params![id, now.0, is_by_person, BY_PERSON],
 	)?;
 	let by = if is_by_person {
 		"by you"

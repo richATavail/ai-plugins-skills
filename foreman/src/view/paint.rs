@@ -42,6 +42,8 @@ pub(crate) enum Key {
 	Job(i64),
 	/// A worker that foreman started, by its number.
 	Worker(i64),
+	/// The steps that a piece goes through by itself.
+	Flow(PieceId),
 	/// A step of the piece that is shown, by its place, or a part of it.
 	Step(usize, Option<String>),
 	/// A review, by its ID.

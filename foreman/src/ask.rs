@@ -22,7 +22,7 @@ use crate::{
 	code::{self, Code},
 	costs,
 	early::{self, Begun},
-	flag,
+	flag, flow,
 	follow::{self, Due, End},
 	git, happened, install,
 	job::JobKind,
@@ -393,6 +393,10 @@ struct PieceCall {
 	text: Option<String>,
 	/// The report on a step that was done.
 	report: Option<String>,
+	/// What a piece is to do that goes through its steps by itself.
+	task: Option<String>,
+	/// How foreman's own type of worker is told to work.
+	prompt: Option<String>,
 }
 
 /// When a follow-up is due, as the tool `follow_up` is told.
@@ -855,8 +859,18 @@ impl Asking {
 		let holding = self.questions_in_words(&asked)?;
 		let answer = match call.action.as_str() {
 			"start" => {
+				let at = (&*self.home, &*project);
+				let task = call.task.as_deref();
+				let prompt = call.prompt.as_deref().unwrap_or_default();
 				let write = self.store.write()?;
 				let id = piece::start(&write, whose, &given, now)?;
+				if let Some(task) = task {
+					let said =
+						flow::begin(&write, at, id, (task, prompt), now)?;
+					write.commit()?;
+					self.first_step(id)?;
+					return Ok(format!("{id} is started. {said}{holding}"));
+				}
 				let is_first: bool = write.query_row(
 					"SELECT COUNT(*) = 1 FROM pieces WHERE session = ?1",
 					[&self.session],
@@ -899,8 +913,39 @@ impl Asking {
 				write.commit()?;
 				format!("{id} is changed{holding}")
 			}
+			"go_on" => {
+				let id = id_of(&wanted(call.piece, "the piece")?)?;
+				let at = (&*self.home, &*project);
+				let task = call.task.as_deref();
+				let prompt = call.prompt.as_deref().unwrap_or_default();
+				let write = self.store.write()?;
+				let said = if let Some(task) = task
+					&& flow::of(&write, &project, id)?.is_none()
+				{
+					flow::begin(&write, at, id, (task, prompt), now)?
+				} else {
+					let from = (call.step.as_deref(), task);
+					flow::go_on(&write, at, id, from, now)?
+				};
+				write.commit()?;
+				self.first_step(id)?;
+				said
+			}
+			"stop" => {
+				let id = id_of(&wanted(call.piece, "the piece")?)?;
+				let why = call.why.as_deref().map(line);
+				let why = why.filter(|it| !it.is_empty());
+				let why = why.unwrap_or_else(|| "taken over by hand".into());
+				self.stop_flow(id, &why)?
+			}
 			"drop" => {
 				let subject = wanted_subject()?;
+				if let Subject::Piece(id) = subject
+					&& flow::of(self.store.read(), &project, id)?
+						.is_some_and(|it| it.state == flow::State::Goes)
+				{
+					self.stop_flow(id, "the piece is dropped")?;
+				}
 				let write = self.store.write()?;
 				let why = call.why.unwrap_or_default();
 				piece::drop(&write, &project, &subject, &why, now)?;
@@ -940,13 +985,46 @@ impl Asking {
 			}
 			other => {
 				return refused(format!(
-					"action is start, start_wave, change, drop, landed, holds, \
-					 explain or answer_flag, not {}",
+					"action is start, start_wave, change, go_on, stop, drop, \
+					 landed, holds, did, explain or answer_flag, not {}",
 					line(other)
 				));
 			}
 		};
 		Ok(answer)
+	}
+
+	/// Has the step of a piece begin that comes next, at once: what is wrong with
+	/// it is said to whoever asked, and not later.
+	fn first_step(&mut self, id: PieceId) -> Result<()> {
+		let at = (&*self.home, &*self.project);
+		flow::tend_one(&mut self.store, at, id, self.now)?;
+		let flow = flow::of(self.store.read(), &self.project, id)?;
+		let stopped = flow.filter(|it| it.state == flow::State::Stopped);
+		let Some(flow) = stopped else {
+			return Ok(());
+		};
+		let write = self.store.write()?;
+		flow::told(&write, &self.project, id, self.now)?;
+		write.commit()?;
+		refused(format!(
+			"{id} is there, and does not go by itself: {}. Once that is right, \
+			 have it go on with action go_on",
+			flow.why.unwrap_or_default()
+		))
+	}
+
+	/// Has a piece not go by itself any more, with what is at work on it.
+	fn stop_flow(&mut self, id: PieceId, why: &str) -> Result<String> {
+		let write = self.store.write()?;
+		let flow = flow::stop(&write, &self.project, id, why, false, self.now)?;
+		write.commit()?;
+		let at = (&*self.home, &*self.project);
+		flow::stop_running(&mut self.store, at, &flow, self.now)?;
+		Ok(format!(
+			"{id} does not go by itself any more, and nobody works on it. What \
+			 was done stays; action go_on has it go on"
+		))
 	}
 
 	/// Records what something landed as, where git does not show it.
@@ -1946,6 +2024,7 @@ impl Asking {
 		let at = (&*self.home, &*self.project);
 		crate::worker::look(&mut self.store, at, self.now)?;
 		own::tend(&mut self.store, at, self.now)?;
+		flow::tend(&mut self.store, at, self.now)?;
 		let outdated = crate::stop::outdated(self.store.read(), whose)?;
 		// Told once that its work went to another.
 		let write = self.store.write()?;
@@ -2067,6 +2146,7 @@ impl Asking {
 		news.extend(crate::worker::news(
 			&write, whose, &self.home, &settings, self.now,
 		)?);
+		news.extend(flow::news(&write, whose, self.now)?);
 		for agent in agent::filled(&write, whose, &settings, self.now)? {
 			let piece = agent
 				.piece

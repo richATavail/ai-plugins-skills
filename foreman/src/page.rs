@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::{
 	agent::{self, Agent},
+	flow::Flow,
 	happened,
 	job::Job,
 	kind::{Kind, Step},
@@ -231,6 +232,7 @@ fn worker_words(look: &WorkerLook, state: &State) -> String {
 /// The line of a piece.
 fn piece_line(look: &PieceLook, state: &State) -> String {
 	let mut parts = vec![standing_words(look)];
+	parts.extend(state.flow(look.piece.id).map(Flow::words));
 	parts.extend(look.agents.iter().map(|it| agent_words(it, state)));
 	let workers = state.workers_on(Some(look.piece.id));
 	parts.extend(workers.map(|it| worker_words(it, state)));
@@ -911,6 +913,7 @@ pub fn piece(
 			)
 		}),
 	);
+	page.add("itself", state.flow(piece.id).map(Flow::words));
 	let folder = look.standing.worktree.as_deref().map_or_else(
 		|| "no worktree".to_owned(),
 		|folder| folder.display().to_string(),

@@ -25,7 +25,7 @@ use super::{
 use crate::{
 	agent_notes::{self, AgentNote},
 	cleanup::{self, Age},
-	costs,
+	costs, flow,
 	happened::{self, Event},
 	install,
 	job::{self, Job},
@@ -331,6 +331,23 @@ fn all_plans(
 	Ok(all)
 }
 
+/// Starts what comes next on the pieces that go by themselves, beside all else:
+/// to begin a step may take seconds, and the view goes on meanwhile. What goes
+/// wrong stands on the piece.
+fn tend(home: &Path, record: &Path, project: &str) -> thread::JoinHandle<()> {
+	let (home, record) = (home.to_owned(), record.to_owned());
+	let project = project.to_owned();
+	thread::spawn(move || {
+		let Ok(mut store) = Store::open(&record) else {
+			return;
+		};
+		let (at, now) = ((&*home, &*project), Moment::now());
+		// The next look tries again.
+		let _ = crate::worker::own::tend(&mut store, at, now);
+		let _ = crate::flow::tend(&mut store, at, now);
+	})
+}
+
 /// Looks once.
 fn look(
 	home: &Path,
@@ -611,6 +628,7 @@ pub(crate) fn follow(
 		let mut scale: Option<Scale> = None;
 		let mut newer: Option<Option<String>> = None;
 		let mut looking: Option<Looking> = None;
+		let mut tending: Option<thread::JoinHandle<()>> = None;
 		loop {
 			let begun = Instant::now();
 			let titles = tickets.of(&record, &wanted);
@@ -618,6 +636,16 @@ pub(crate) fn follow(
 			let mut found =
 				look(&home, &record, &wanted, titles, memory, &mut known)
 					.map_err(|why| why.to_string());
+			if let Ok(found) = &found
+				&& tending.as_ref().is_none_or(thread::JoinHandle::is_finished)
+				&& found
+					.state
+					.flows
+					.iter()
+					.any(|it| it.state == flow::State::Goes)
+			{
+				tending = Some(tend(&home, &record, &wanted.project));
+			}
 			if !wanted.weighs {
 				scale = None;
 			} else if let Ok(found) = &mut found {

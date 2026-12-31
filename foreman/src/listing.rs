@@ -81,8 +81,11 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 		["machine", _] | ["computers", ..] => Goes::COMPUTER,
 		["cost", _] => Goes::COSTS,
 		["open", ..] | ["screens"] | ["background", "program"] => Goes::PROGRAM,
-		["background", "on"] => {
+		["background", "on"] | ["workflows", ..] => {
 			Goes::Stays("it uses up a subscription, so each switches it on")
+		}
+		["steps", _, "run" | "command" | "if_failed" | "counts_as"] => {
+			Goes::Stays("it runs by itself, so each says it here")
 		}
 		_ => Goes::UNKNOWN,
 	}
@@ -118,6 +121,21 @@ fn about(path: &[&str]) -> Option<&'static str> {
 		["steps", _, "agent"] => "The type of agent that does this step.",
 		["steps", _, "lasts"] => {
 			"Whether this step still counts once the code has changed."
+		}
+		["steps", _, "run"] => {
+			"The type of agent that foreman starts for this step of a workflow."
+		}
+		["steps", _, "command"] => {
+			"The command that foreman runs for this step of a workflow."
+		}
+		["steps", _, "if_failed"] => {
+			"The step that mends what this one finds, before it is done again."
+		}
+		["steps", _, "counts_as"] => {
+			"The checks that this command is: full, or full docs for a part."
+		}
+		["workflows", _, "steps"] => {
+			"The steps that this kind of work goes through by itself."
 		}
 		["full", "parts"] => "The parts of the full checks.",
 		["quick", "parts"] => "The parts of the quick checks.",
@@ -249,7 +267,7 @@ pub fn own(home: &Path, root: &Path) -> Listing {
 			// What the files alone name: a kind or a step of the person's own,
 			// or a program for some files.
 			let form = match *names {
-				["kinds", _] => Form::Texts,
+				["kinds", _] | ["workflows", _, "steps"] => Form::Texts,
 				["steps", _, "lasts"] => Form::Flag,
 				["steps", _, "done_by"] => Form::OneOf(
 					["report", "agent", "job"].map(str::to_owned).into(),

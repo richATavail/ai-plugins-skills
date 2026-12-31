@@ -57,10 +57,11 @@ export const TOOLS: readonly Tool[] = [
       'stages and steps are worked out, never ticked. start: once its branch exists. Then name its ID, W-12, in the task of each agent on it: foreman adds to that ' +
       'task what earlier agents left there, and how to keep notes. ' +
       'start_wave: name and branch. change: any field; wave "" takes it out of one. drop: with why. landed: only where git cannot show it, as after a squash, with commit. ' +
-      'holds: why the result of step still counts though the code changed since. did: a step of the project\'s own was done that nothing shows, with its report. explain: why it landed without a check, when foreman asks. answer_flag: text for the person, who flagged a finished piece.',
+      'holds: why the result of step still counts though the code changed since. did: a step of the project\'s own was done that nothing shows, with its report. explain: why it landed without a check, when foreman asks. ' +
+      'Where the person set a workflow for its kind, start with task has the piece go through all its steps by itself: foreman starts each, reads how it ended, and tells you once it is ready to merge or needs you. Start nobody on it and report nothing of it until then. go_on does that for a piece that is there already, or has one that stopped go on. stop takes it back into your hands. answer_flag: text for the person, who flagged a finished piece.',
     inputSchema: object(
       {
-        action: oneOf(['start', 'start_wave', 'change', 'drop', 'landed', 'holds', 'did', 'explain', 'answer_flag'], 'what to do'),
+        action: oneOf(['start', 'start_wave', 'change', 'go_on', 'stop', 'drop', 'landed', 'holds', 'did', 'explain', 'answer_flag'], 'what to do'),
         piece: text('which piece, W-12; for all but start and start_wave'),
         wave: text('the wave it lands with; or, without piece, the wave that is meant'),
         name: text('a few words that the person will recognize'),
@@ -76,8 +77,9 @@ export const TOOLS: readonly Tool[] = [
         rows: texts('rows of the plan that it works on, where its tickets do not say it'),
         waits_for: texts('decisions in the ledger that hold it up, D-7KQ2; an empty list once none does'),
         leave_out: { type: 'object', additionalProperties: { type: 'string' }, description: `steps it does without, each with the reason, which the person sees: ${STEPS.join(', ')}, or one of the project's own` },
-        why: text('drop, holds and explain: the reason, in one line'),
-        step: text('holds and did: which step'),
+        task: text('start, go_on: what the piece is to do, as a task that stands by itself, where it is to go through its steps by itself; go_on after a stop: what is to be added to it'),
+        why: text('drop, stop, holds and explain: the reason, in one line'),
+        step: text('holds and did: which step. go_on: the one to begin with, where not the one it stopped at'),
         report: text('did: a file of the project, a review or a decision of the ledger'),
         part: text('holds: which part of the full checks'),
         commit: text('landed: the commit on the main branch'),

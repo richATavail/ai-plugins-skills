@@ -553,6 +553,35 @@ CREATE TABLE plan_mended (
   what TEXT NOT NULL,
   at INTEGER NOT NULL
 );
+CREATE TABLE flows (
+  project TEXT NOT NULL,
+  piece INTEGER NOT NULL,
+  steps TEXT NOT NULL,
+  task TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  state TEXT NOT NULL,
+  why TEXT,
+  began_at INTEGER NOT NULL,
+  busy_at INTEGER,
+  told_at INTEGER,
+  PRIMARY KEY (project, piece)
+);
+CREATE TABLE flow_runs (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  piece INTEGER NOT NULL,
+  step TEXT NOT NULL,
+  mends TEXT,
+  worker INTEGER,
+  job INTEGER,
+  began_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  result TEXT,
+  found TEXT,
+  counts INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX flow_runs_of ON flow_runs (project, piece);
+CREATE INDEX flow_runs_by ON flow_runs (worker);
 PRAGMA user_version = 16;
 ",
 ];

@@ -19,6 +19,7 @@ use crate::{
 	approval::{self, Approval},
 	code::{self, Code},
 	flag::{self, Flag},
+	flow::Flow,
 	follow::{self, Due, FollowUp, Note},
 	git,
 	job::{self, Job},
@@ -155,6 +156,8 @@ pub struct State {
 	pub agents: Vec<Agent>,
 	/// The workers that were started outside a chat and are watched.
 	pub workers: Vec<WorkerLook>,
+	/// The pieces that go, or went, through their steps by themselves.
+	pub flows: Vec<Flow>,
 	/// Those that ended with work left lying.
 	pub unfinished: Vec<Agent>,
 	/// The open pieces on which nobody is at work, though an agent left notes
@@ -266,6 +269,12 @@ impl State {
 		self.workers
 			.iter()
 			.filter(move |it| it.worker.piece == piece)
+	}
+
+	/// How far a piece is that goes through its steps by itself.
+	#[must_use]
+	pub fn flow(&self, piece: PieceId) -> Option<&Flow> {
+		self.flows.iter().find(|it| it.piece == piece)
 	}
 
 	/// Whether a session is gone, or not known.
@@ -1417,6 +1426,7 @@ pub fn look(
 		jobs,
 		agents,
 		workers,
+		flows: crate::flow::all(store.read(), project)?,
 		unfinished: agent::unfinished(store.read(), project)?,
 		due,
 		later,

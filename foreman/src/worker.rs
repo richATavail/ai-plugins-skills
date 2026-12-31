@@ -686,7 +686,9 @@ pub fn news(
 ) -> Result<Vec<String>> {
 	let mut asked = write.prepare(&format!(
 		"SELECT {WORKER} FROM workers AS it WHERE project = ?1 AND session = ?2
-			AND ((ended_at IS NOT NULL AND told_at IS NULL)
+			AND ((ended_at IS NOT NULL AND told_at IS NULL
+					AND NOT EXISTS (SELECT 1 FROM flow_runs
+						WHERE worker = it.id))
 				OR (ended_at IS NULL AND needs IS NOT NULL
 					AND waits_told_at IS NULL)
 				OR (needs IS NULL AND ended_at IS NULL AND silence_told_at IS NULL

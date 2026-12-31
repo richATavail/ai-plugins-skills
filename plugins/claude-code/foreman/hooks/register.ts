@@ -398,7 +398,8 @@ async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise
       return { result: text }
     }
     // What foreman's own type is told is kept here alone, for the agents of a chat too.
-    const given = tool === 'worker' && input['action'] === 'start' ? { ...input, prompt: PROMPT } : input
+    const starts = (tool === 'worker' && input['action'] === 'start') || (tool === 'piece' && input['task'] !== undefined)
+    const given = starts ? { ...input, prompt: PROMPT } : input
     const { text } = (await ask($, 'tool', { tool, input: given, ...(agentId === undefined ? {} : { agent: agentId }) })) as { text: string }
     // It may be this session's first piece.
     if (agentId === undefined && tool !== 'state' && !isOn) isOn = true

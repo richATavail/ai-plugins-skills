@@ -181,6 +181,48 @@ pub struct OwnStep {
 	pub lasts: bool,
 }
 
+/// What does a step of a workflow. More may come, so the settings name which it
+/// is, and a word that is not known there is a mistake.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Doer {
+	/// An agent of this type, as a worker in the background.
+	Agent(String),
+	/// A command, as a job in foreman's line.
+	Command(String),
+}
+
+impl Doer {
+	/// The word that names it in the settings.
+	#[must_use]
+	pub const fn word(&self) -> &'static str {
+		match self {
+			Self::Agent(_) => "run",
+			Self::Command(_) => "command",
+		}
+	}
+
+	/// What the settings have after that word: the type, or the command.
+	#[must_use]
+	pub fn what(&self) -> &str {
+		match self {
+			Self::Agent(what) | Self::Command(what) => what,
+		}
+	}
+}
+
+/// How foreman does a step of a workflow by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Doing {
+	/// What does it.
+	pub doer: Doer,
+	/// The step that mends what this one finds.
+	pub if_failed: Option<String>,
+	/// The checks that its command is, where the step's own name does not say
+	/// so: `full`, or `full docs` for a part of them.
+	pub counts_as: Option<String>,
+}
+
 /// Names in a refusal: `code, data or chore`.
 pub(crate) fn any_of<'a>(names: impl Iterator<Item = &'a str>) -> String {
 	let names: Vec<&str> = names.collect();

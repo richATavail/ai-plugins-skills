@@ -27,6 +27,7 @@ use crate::{
 	cleanup::{self, Age},
 	computer::Seen,
 	flag::Flag,
+	flow::{self, Flow, Mark, Outcome},
 	follow::{Due, FollowUp},
 	happened::Event,
 	job::{Job, JobKind},
@@ -396,6 +397,35 @@ fn worth_knowing(look: &PieceLook, state: &State) -> Vec<Part> {
 	Vec::new()
 }
 
+/// How a piece stands that goes through its steps by itself, or did.
+fn itself(flow: &Flow) -> Vec<Part> {
+	let tag = match flow.state {
+		flow::State::Goes if flow.why.is_some() => Tag::Older,
+		flow::State::Goes => Tag::Running,
+		flow::State::Stopped => Tag::Failed,
+		flow::State::Done => Tag::Passed,
+	};
+	vec![part(flow.standing(), &[tag])]
+}
+
+/// Its steps with how each stands: `✓ build  ▶ quick  · review`.
+fn its_steps(flow: &Flow) -> Vec<Part> {
+	let marks = flow.marks().flat_map(|(step, mark)| {
+		let tag = match mark {
+			Mark::Open => Tag::Missing,
+			Mark::Runs => Tag::Running,
+			Mark::Over(Outcome::Passed) => Tag::Passed,
+			Mark::Over(Outcome::Left) => Tag::Muted,
+			Mark::Over(_) => Tag::Failed,
+		};
+		[
+			part(format!("{} ", mark.sign()), &[tag]),
+			muted(format!("{step}  ")),
+		]
+	});
+	marks.collect()
+}
+
 /// A piece on the board: its rows.
 fn card(look: &PieceLook, found: &Found, is_low: bool) -> Vec<Row> {
 	let (state, piece) = (&found.state, &look.piece);
@@ -439,6 +469,8 @@ fn card(look: &PieceLook, found: &Found, is_low: bool) -> Vec<Row> {
 	let whose = found.chat_of(&piece.session);
 	let whose = whose.map(|name| muted(brief(name))).into_iter().collect();
 	rows.push(row(second, whose));
+	let flow = state.flow(piece.id).filter(|_| !piece.is_finished());
+	rows.extend(flow.map(|it| row(itself(it), Vec::new())));
 	if !look.steps.is_empty() {
 		rows.push(row(steps(&look.steps), Vec::new()));
 	}
@@ -2004,6 +2036,12 @@ fn steps_panel(look: &PieceLook, found: &Found) -> Panel {
 fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 	let now = found.state.now;
 	let mut rows = Vec::new();
+	let flow = found.state.flow(look.piece.id);
+	if let Some(flow) = flow.filter(|_| !look.piece.is_finished()) {
+		let key = Key::Flow(flow.piece);
+		rows.push(Row::of(&key, itself(flow), Vec::new()));
+		rows.push(Row::plain(its_steps(flow)));
+	}
 	let mut add = |parts: Vec<Part>| rows.push(Row::plain(parts));
 	for agent in &look.agents {
 		let who = format!("▸ {}", worker(agent, now));
@@ -3210,8 +3248,8 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 		),
 		(
 			"x",
-			"ends what is selected: a job with all it started, a follow-up, or a \
-		       standing approval",
+			"ends what is selected: a job with all it started, a worker, steps that \
+		       go by themselves, a follow-up, or a standing approval",
 		),
 		(
 			"h",

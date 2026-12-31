@@ -56,6 +56,7 @@ pub mod editor;
 pub mod export;
 pub mod fault;
 pub mod flag;
+pub mod flow;
 pub mod follow;
 pub mod git;
 pub mod handover;
