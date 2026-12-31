@@ -279,6 +279,8 @@ fn the_size_is_told_once_for_each_mark_and_anew_after_a_compaction() {
 	assert_eq!(tick(390_000), None);
 	let first = tick(410_000).expect("it is told");
 	assert!(first.contains("410k of 1M (41%)"), "{first}");
+	// It waits for the next prompt, when it may be more.
+	assert!(first.contains("as of "), "{first}");
 	assert_eq!(tick(420_000), None);
 	assert!(tick(510_000).is_some());
 	assert_eq!(tick(700_000), None);
@@ -1047,8 +1049,82 @@ fn a_type_may_be_kept_apart_from_the_notes() {
 	assert_eq!(starts("docs:newcomer", None), None);
 	assert_eq!(starts("general-purpose", Some("n1")), None);
 	let text = starts("writer", None).expect("it is told");
+	assert!(text.contains("begins with `foreman:`"), "{text}");
 	assert!(text.contains("Line 7 is still wrong."), "{text}");
 	assert!(!text.contains("I got lost") && !text.contains("I looked"));
+}
+
+/// An agent does not know how full it is, so it is reminded of its notes once
+/// for each time its context fills up, and the session hears nothing of it.
+#[test]
+fn an_agent_is_reminded_of_its_notes_once_as_it_fills_up() {
+	let desk = Desk::new();
+	desk.start("side");
+	fs::create_dir_all(desk.home().join(".claude")).expect("it is made");
+	fs::write(
+		desk.home().join(".claude/foreman.toml"),
+		"[agents]\nwithout_notes = [\"newcomer\"]\n",
+	)
+	.expect("it is written");
+	let agents = |told: Value| {
+		desk.ask("agents", &json!({"told": told})).expect("told");
+	};
+	let began = |id: &str, task: &str, kind: &str| {
+		json!({"what": "began", "id": id, "title": id, "task": task,
+			"kind": kind})
+	};
+	let sized = |id: &str, tokens: u64| {
+		json!({"what": "sizes", "sizes": [
+			{"id": id, "tokens": tokens, "window": 200_000}]})
+	};
+	let reminded = || {
+		let answer = desk.ask("tick", &json!({})).expect("it is answered");
+		assert_eq!(answer["news"], json!([]));
+		let all = answer["remind"].as_array().expect("a list").clone();
+		all.iter()
+			.map(|it| {
+				let part =
+					|name: &str| it[name].as_str().expect("a text").to_owned();
+				(part("id"), part("text"))
+			})
+			.collect::<Vec<_>>()
+	};
+	let whom = || reminded().into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+	agents(json!([
+		began("a1", "W-01", "writer"),
+		// None of these is to be reminded.
+		began("none", "Look around", "writer"),
+		began("new", "W-01", "docs:newcomer"),
+		began("waits", "W-01", "writer"),
+		began("small", "W-01", "writer"),
+		sized("a1", 144_000),
+		sized("none", 144_000),
+		sized("new", 144_000),
+		sized("waits", 144_000),
+		sized("small", 138_000),
+		{"what": "waits", "id": "waits"},
+	]));
+	// Where the command is not there, it could keep none.
+	assert_eq!(reminded(), []);
+	let bin = desk.home().join(".claude/foreman/bin");
+	fs::create_dir_all(&bin).expect("it is made");
+	fs::write(bin.join("foreman"), "").expect("it is written");
+	let first = reminded();
+	assert_eq!(first.len(), 1, "{first:?}");
+	let (id, text) = &first[0];
+	assert_eq!(id, "a1");
+	assert!(text.starts_with("foreman: "), "{text}");
+	assert!(text.contains("72% full (as of "), "{text}");
+	assert!(text.contains("foreman note --piece W-01 "), "{text}");
+	agents(json!([sized("a1", 150_000)]));
+	assert_eq!(whom(), [""; 0]);
+	// One that waited was not marked in vain.
+	agents(json!([{"what": "seen", "ids": ["waits"]}]));
+	assert_eq!(whom(), ["waits"]);
+	agents(json!([{"what": "compacted", "id": "a1"}]));
+	assert_eq!(whom(), [""; 0]);
+	agents(json!([sized("a1", 141_000)]));
+	assert_eq!(whom(), ["a1"]);
 }
 
 /// What a review or a run of the wave would find late is said as the one begins,

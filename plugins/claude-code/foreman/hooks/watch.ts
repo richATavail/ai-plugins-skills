@@ -24,10 +24,21 @@ export type Told =
   | { what: 'transcript'; id: string; path: string }
 
 /** What is remembered of an agent between two looks. */
-type Known = { tokens: number; toldTokens: number; toldAt: number; isOver: boolean; isSettled: boolean; hasLeft: boolean; quiet: number }
+type Known = {
+  tokens: number
+  // The size that the program knows; undefined where it forgot it, as after a compaction.
+  toldTokens: number | undefined
+  // The size of before a compaction, for as long as Claude Code still gives it.
+  staleTokens?: number | undefined
+  toldAt: number
+  isOver: boolean
+  isSettled: boolean
+  hasLeft: boolean
+  quiet: number
+}
 
-/** By which part of its window an agent's context has to change before that is passed on. */
-const SIZE_STEP = 0.02
+/** By how many tokens an agent's context has to change before a look passes that on: each time starts the program. */
+const SIZE_STEP = 5000
 
 /** How often a sign of life is passed on at most. */
 export const SEEN_EVERY_MS = 60_000
@@ -65,7 +76,8 @@ export class Watch {
 
   /** An agent began, or was woken again. */
   began(id: string, now: number): void {
-    this.#known.set(id, { tokens: this.#known.get(id)?.tokens ?? 0, toldTokens: this.#known.get(id)?.toldTokens ?? 0, toldAt: now, isOver: false, isSettled: false, hasLeft: false, quiet: 0 })
+    const before = this.#known.get(id)
+    this.#known.set(id, { tokens: before?.tokens ?? 0, toldTokens: before === undefined ? 0 : before.toldTokens, staleTokens: before?.staleTokens, toldAt: now, isOver: false, isSettled: false, hasLeft: false, quiet: 0 })
   }
 
   /** An agent ended, as the program was told already. */
@@ -81,10 +93,23 @@ export class Watch {
     Object.assign(this.#known.get(id) as Known, { hasLeft: true })
   }
 
-  /** An agent's size as it stands now, to be told at its end. */
+  /** An agent was compacted, and had this size before. Claude Code may give that one until the agent's next answer. */
+  compacted(id: string, before: number | undefined): void {
+    const known = this.#known.get(id)
+    if (known !== undefined) Object.assign(known, { toldTokens: undefined, staleTokens: before ?? known.tokens })
+  }
+
+  /** Whether an agent's size is still that of before its compaction. */
+  #isStale(known: Known, tokenCount: number): boolean {
+    if (tokenCount !== known.staleTokens) known.staleTokens = undefined
+
+    return known.staleTokens !== undefined
+  }
+
+  /** An agent's size as it stands now, however little it changed: for its end, and for whoever asks. */
   size({ id, tokenCount, contextWindowSize }: Listed): Told[] {
     const known = this.#known.get(id)
-    if (known === undefined || contextWindowSize === undefined || tokenCount === known.toldTokens) return []
+    if (known === undefined || contextWindowSize === undefined || this.#isStale(known, tokenCount) || tokenCount === known.toldTokens) return []
     known.toldTokens = tokenCount
 
     return [{ what: 'sizes', sizes: [{ id, tokens: tokenCount, window: contextWindowSize }] }]
@@ -111,8 +136,8 @@ export class Watch {
       known.quiet = taskStatus === 'completed' && status === 'completed' && !isActive ? known.quiet + 1 : 0
       known.tokens = tokenCount
       const isOver = taskStatus === 'killed' || taskStatus === 'failed'
-      const step = Math.abs(tokenCount - known.toldTokens)
-      if (window !== undefined && step > 0 && (isOver || step >= SIZE_STEP * window)) {
+      const step = known.toldTokens === undefined ? Infinity : Math.abs(tokenCount - known.toldTokens)
+      if (window !== undefined && !this.#isStale(known, tokenCount) && step > 0 && (isOver || step >= SIZE_STEP)) {
         known.toldTokens = tokenCount
         sizes.push({ id, tokens: tokenCount, window })
       }

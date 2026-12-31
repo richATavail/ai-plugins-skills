@@ -57,6 +57,9 @@ After a change to the program, `./check.sh` in `foreman/`.
   difference from there.
 - A type of agent that is registered during a turn can be started only from the next one on. So the workers are registered at the
   start, and `agent.offer` hides them until the session coordinates work.
+- `$.session.append` with an `agentId` puts a line into a running agent's conversation, behind its next tool result, and the session
+  gets no turn by it: tried. An agent takes such a line for foreign and leaves it, unless its task said that it may come, as
+  `agent_notes::for_next` does. A refusal is an answer with `deny`, or an error, as for an agent with no running loop.
 - An agent's `tokenCount` is the true size of its context: compared with each request in its transcript, it was the same.
 
 ## Releasing a version

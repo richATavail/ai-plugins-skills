@@ -184,8 +184,8 @@ impl Agent {
 }
 
 /// Notes that an agent was compacted, and at which size. Once it fills up
-/// again, that is news again. Where it was much smaller than expected, there is
-/// a limit that nothing told of, and from then on that size counts.
+/// again, it is reminded again. Where it was much smaller than expected, there
+/// is a limit that nothing told of, and from then on that size counts.
 ///
 /// # Errors
 /// That it could not be written.
@@ -212,7 +212,9 @@ pub fn compacted(
 }
 
 /// The agents at work whose contexts have become as full as the settings say,
-/// each once until it is compacted.
+/// each once until it is compacted: they count as reminded of their notes by
+/// this. Left out are those that keep none, as they work on no piece or are of
+/// a type without notes, and for now those that wait, whom nothing reaches.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -224,18 +226,58 @@ pub fn filled(
 ) -> Result<Vec<Agent>> {
 	let mut asked = write.prepare(&format!(
 		"SELECT {AGENT} FROM agents WHERE project = ?1 AND session = ?2
-			AND ended_at IS NULL AND full_told_at IS NULL"
+			AND ended_at IS NULL AND full_told_at IS NULL
+			AND piece IS NOT NULL AND waits_since IS NULL"
 	))?;
 	let rows = asked.query_map([project, session], agent_of)?;
 	let mut all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
 	all.retain(|agent| agent.is_full(settings.full_percent));
-	for agent in &all {
+	let mut full = Vec::new();
+	for agent in all {
+		if is_apart(write, &agent.id, &settings.without_notes)? {
+			continue;
+		}
 		write.execute(
 			"UPDATE agents SET full_told_at = ?2 WHERE id = ?1",
 			params![agent.id, now.0],
 		)?;
+		full.push(agent);
 	}
-	Ok(all)
+	Ok(full)
+}
+
+/// How often an agent is compacted before its session is told. Once or twice is
+/// usual in a long task; after that, much of what it knew at first is gone.
+const MANY_COMPACTIONS: u32 = 3;
+
+/// The agents at work that were compacted that often or more, and of which
+/// their session was not told yet. They count as told by this, also where one
+/// is compacted again, or ends and is woken.
+///
+/// # Errors
+/// That the record could not be read or written.
+pub fn often_compacted(
+	write: &Connection,
+	(project, session): (&str, &str),
+) -> Result<Vec<Agent>> {
+	let mut asked = write.prepare(&format!(
+		"SELECT {AGENT} FROM agents WHERE project = ?1 AND session = ?2
+			AND ended_at IS NULL AND compactions >= ?3 ORDER BY began_at, id"
+	))?;
+	let whose = params![project, session, MANY_COMPACTIONS];
+	let rows = asked.query_map(whose, agent_of)?;
+	let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+	let mut untold = Vec::new();
+	for agent in all {
+		let is_first = write.execute(
+			"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
+			[session, &format!("often compacted {}", agent.id)],
+		)?;
+		if is_first > 0 {
+			untold.push(agent);
+		}
+	}
+	Ok(untold)
 }
 
 /// Notes how full an agent's context is.

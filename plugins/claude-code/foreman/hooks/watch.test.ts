@@ -5,7 +5,7 @@ import type { Listed } from './watch.ts'
 
 const WAIT = 'This agent has not reported yet: it is waiting on its own background work and will deliver its report through SubagentHandback when that finishes.\n'
 
-const sized = (id: string, tokenCount: number, taskStatus = 'running'): Listed => ({ ...listed(id, tokenCount, taskStatus), contextWindowSize: 1000 })
+const sized = (id: string, tokenCount: number, taskStatus = 'running'): Listed => ({ ...listed(id, tokenCount, taskStatus), contextWindowSize: 1_000_000 })
 
 const listed = (id: string, tokenCount: number, taskStatus = 'running'): Listed => ({ id, description: '', cwd: '/w', tokenCount, status: taskStatus, taskStatus })
 
@@ -85,20 +85,37 @@ test('an agent that is listed no more has ended', () => {
   expect(watch.look([], 7)).toEqual([])
 })
 
-test('the size of a context is told as it changes by a part of the window, and at the end', () => {
+test('the size of a context is told as it changes by some thousand tokens, and at the end', () => {
   const watch = new Watch()
   watch.began('a', 0)
-  const told = (tokens: number) => [{ what: 'sizes', sizes: [{ id: 'a', tokens, window: 1000 }] }]
-  expect(watch.look([sized('a', 100)], 1)).toEqual(told(100))
-  expect(watch.look([sized('a', 119)], 2)).toEqual([])
-  expect(watch.look([sized('a', 120)], 3)).toEqual(told(120))
-  // It compacted itself.
-  expect(watch.look([sized('a', 30)], 4)).toEqual(told(30))
-  expect(watch.size(sized('a', 31))).toEqual(told(31))
-  expect(watch.size(sized('a', 31))).toEqual([])
+  const told = (tokens: number) => [{ what: 'sizes', sizes: [{ id: 'a', tokens, window: 1_000_000 }] }]
+  expect(watch.look([sized('a', 10_000)], 1)).toEqual(told(10_000))
+  // The program is not started for each small step, however large the window is.
+  expect(watch.look([sized('a', 14_999)], 2)).toEqual([])
+  expect(watch.look([sized('a', 15_000)], 3)).toEqual(told(15_000))
+  // Whoever asks for it gets it as it is.
+  expect(watch.size(sized('a', 15_001))).toEqual(told(15_001))
+  expect(watch.size(sized('a', 15_001))).toEqual([])
   // Where Claude Code does not say how large the window is, nothing is told.
-  expect(watch.look([listed('a', 500)], 5)).toEqual([])
-  expect(watch.look([sized('a', 501, 'killed')], 6)).toEqual([...told(501), { what: 'ended', id: 'a', how: 'stopped', has_reported: false }])
+  expect(watch.look([listed('a', 50_000)], 4)).toEqual([])
+  expect(watch.look([sized('a', 15_002, 'killed')], 5)).toEqual([...told(15_002), { what: 'ended', id: 'a', how: 'stopped', has_reported: false }])
+})
+
+test('after a compaction the size of before is told to nobody, and the next one at once', () => {
+  const watch = new Watch()
+  watch.began('a', 0)
+  watch.look([sized('a', 20_000)], 1)
+  watch.compacted('a', 21_000)
+  expect(watch.look([sized('a', 21_000)], 2)).toEqual([])
+  expect(watch.size(sized('a', 21_000))).toEqual([])
+  // Though it is a small step from what was told last: the program has forgotten that.
+  const sizes = [{ id: 'a', tokens: 18_000, window: 1_000_000 }]
+  expect(watch.look([sized('a', 18_000)], 3)).toEqual([{ what: 'sizes', sizes }])
+  // It may come to the old size again.
+  expect(watch.size(sized('a', 21_000)).length).toBe(1)
+  // One that nobody follows.
+  watch.compacted('b', 1)
+  expect(watch.knows('b')).toBe(false)
 })
 
 test('an agent of before the plugin was loaded is not guessed at', () => {

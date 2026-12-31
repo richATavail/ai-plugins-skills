@@ -1878,16 +1878,22 @@ impl Asking {
 		let piece = agent::piece_for(read, &self.project, &began)?;
 		let text = match piece {
 			Some(piece) if session::orchestrates(read, &self.session)? => {
-				let copies = self.home.join(".claude/foreman/bin");
-				let has = ["foreman", "foreman.exe"]
-					.iter()
-					.any(|it| copies.join(it).exists());
+				let has = self.has_command();
 				let (project, now) = (&self.project, self.now);
 				agent_notes::for_next(read, project, piece, has, now)?
 			}
 			_ => None,
 		};
 		Ok(json!({"text": text}))
+	}
+
+	/// Whether the program lies where agents are told to start it: it does only
+	/// for somebody who asked for the terminal view.
+	fn has_command(&self) -> bool {
+		let copies = self.home.join(".claude/foreman/bin");
+		["foreman", "foreman.exe"]
+			.iter()
+			.any(|it| copies.join(it).exists())
 	}
 
 	/// Keeps which code an agent begins with that does a step of its piece: what
@@ -2045,6 +2051,8 @@ impl Asking {
 		// That may have taken a while.
 		flow::tend(&mut self.store, at, Moment::now())?;
 		let outdated = crate::stop::outdated(self.store.read(), whose)?;
+		// Without it an agent can keep no note, and is not to count as reminded.
+		let has_command = self.has_command();
 		// Told once that its work went to another.
 		let write = self.store.write()?;
 		let was_given: Option<String> = {
@@ -2166,46 +2174,54 @@ impl Asking {
 			&write, whose, &self.home, &settings, self.now,
 		)?);
 		news.extend(flow::news(&write, whose, self.now)?);
-		for agent in agent::filled(&write, whose, &settings, self.now)? {
-			let piece = agent
-				.piece
-				.map(|id| format!(" on {id}"))
-				.unwrap_or_default();
-			let size = agent.size().unwrap_or_default();
-			let percent = agent.percent().unwrap_or_default();
-			let compacted = agent
-				.compacted()
-				.map(|it| format!(", {it} already"))
-				.unwrap_or_default();
+		for agent in agent::often_compacted(&write, whose)? {
+			let on = agent.piece.map(|id| format!(" on {id}"));
 			let begun = match agent.piece {
 				Some(id) => {
 					what_is_begun(&write, &self.project, id, agent.began_at)?
 				}
 				None => None,
 			};
-			let advice = begun.map_or_else(
-				|| {
-					"It has changed nothing in the worktree yet, so what \
-					 fills it is what it read, and a fresh agent would have \
-					 to read that again: let it go on, and have it write down \
-					 what it found"
-						.to_owned()
-				},
-				|begun| {
-					format!(
-						"Since it began there {begun}. If what is left stands \
-						 by itself, have it finish at a good point and give \
-						 that to a fresh agent; else let it go on"
-					)
-				},
-			);
+			let advice = match (agent.piece, begun) {
+				// Which folder it works in is not known then.
+				(None, _) => "If what is left of its task stands by itself, \
+				              have it finish at a good point and give that to \
+				              a fresh agent; else let it go on"
+					.to_owned(),
+				(_, None) => "Nothing in the worktree has changed since it \
+				              began, so what fills it is what it read, and a \
+				              fresh agent would have to read that again: let \
+				              it go on, and have it write down what it found"
+					.to_owned(),
+				(_, Some(begun)) => format!(
+					"Since it began there {begun}. If what is left stands by \
+					 itself, have it finish at a good point and give that to \
+					 a fresh agent; else let it go on"
+				),
+			};
 			news.push(format!(
-				"The context of the agent \"{}\"{piece} ({}) is filling up: \
-				 {size} ({percent}%){compacted}. {advice}. It is compacted by \
-				 itself, and goes on after it.",
-				agent.title, agent.id
+				"The agent \"{}\"{} ({}) has been compacted {} times, as of \
+				 {}. {advice}. It goes on by itself, and you are told this \
+				 once.",
+				agent.title,
+				on.unwrap_or_default(),
+				agent.id,
+				agent.compactions,
+				self.now.label(self.now)
 			));
 		}
+		let full = if has_command {
+			agent::filled(&write, whose, &settings, self.now)?
+		} else {
+			Vec::new()
+		};
+		let remind: Vec<Value> = full
+			.iter()
+			.filter_map(|agent| {
+				let text = agent_notes::reminder(agent, agent.piece?, self.now);
+				Some(json!({"id": agent.id, "text": text}))
+			})
+			.collect();
 		let mut asked = write.prepare(
 			"SELECT id, kind, piece, wave, part FROM jobs WHERE project = ?1
 				AND ended_by = 'person' AND stop_told_at IS NULL
@@ -2266,9 +2282,10 @@ impl Asking {
 		});
 		let size = size.transpose()?.map(|context| {
 			format!(
-				"Your context holds {}. Choose a moment with nothing half done, \
-				 and compact yourself with foreman's tool compact.",
-				context.words()
+				"Your context holds {} (as of {}). Choose a moment with nothing \
+				 half done, and compact yourself with foreman's tool compact.",
+				context.words(),
+				self.now.label(self.now)
 			)
 		});
 		write.commit()?;
@@ -2279,6 +2296,8 @@ impl Asking {
 		Ok(json!({
 			"orchestrates": true, "is_known": true, "news": news, "size": size,
 			"over": over,
+			// For these agents themselves, and nothing that the session reads.
+			"remind": remind,
 			// Whether to ask what landed, which asks git: of waves too, whose
 			// merges are looked at with it, and of pieces on which something
 			// has begun.
