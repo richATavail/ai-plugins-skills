@@ -4151,6 +4151,10 @@ describe('answering a decision from the pane', () => {
     await $.prompt.submit({ text: 'D-A9Z6: 2 but keep the old one', origin: { kind: 'bridge' }, wait: true })
     expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
     expect(submitted.join()).toContain('2 is "(b) Down". If you showed them these since')
+    // Sent while Claude works, it was written before what Claude ends its turn with.
+    expect(submitted.at(-1)).not.toContain('while you worked')
+    await $.prompt.submit({ text: 'D-A9Z6: 2', turnId: 't1', origin: { kind: 'bridge' }, wait: true } as Parameters<Engine['prompt']['submit']>[0])
+    expect(submitted.at(-1)).toContain('They wrote it while you worked')
     // However often, until the options of now are printed: what Claude showed them meanwhile is not known.
     await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
     expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)

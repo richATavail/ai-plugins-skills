@@ -161,15 +161,19 @@ export const isByNumber = (said: SentAnswer): boolean => said.kind === 'option' 
  * read otherwise than they did, and of those that were not recorded; null where
  * there is nothing to say. Of their own words that begin with a number it is
  * told what the number stands for, and judges itself whether they meant that.
+ * What they sent while it worked, they wrote before they read what it ends its
+ * turn with, though it reads it after that.
  */
-export const typedNote = (typed: readonly (Typed & { taken: Taken })[]): string | null => {
+export const typedNote = (typed: readonly (Typed & { taken: Taken })[], wasWorking = false): string | null => {
   const lines = typed.flatMap(({ item, said, taken }) => {
     if (taken === 'reworded') {
       const options = item.options.map((option, at) => `${at + 1} is ${JSON.stringify(option)}`).join(', ')
       const now = options === '' ? 'It has no options now.' : `Its options now: ${options}.`
       const whose = isRaisedElsewhere(item)
         ? 'Another agent raised it: have them type /ledger decisions and answer from that.'
-        : 'If you showed them these since, take their answer as one to these, and settle it. If not, ask them again.'
+        : wasWorking
+          ? 'They wrote it while you worked, so before they read your last message. Ask them again, unless you showed them these before that.'
+          : 'If you showed them these since, take their answer as one to these, and settle it. If not, ask them again.'
 
       return [`${item.id}: it was reworded, and they may have read it as it was before, so their answer is not recorded. ${now} ${whose}`]
     }

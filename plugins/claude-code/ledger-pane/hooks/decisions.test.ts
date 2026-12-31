@@ -206,6 +206,8 @@ describe('an answer that is typed', () => {
     expect(note('D-AAAA: 2', 'reworded')).toContain('Its options now: 1 is "Up", 2 is "Down". If you showed them these since')
     const other = [decision('D-AAAA', { sessionId: 'mcp:zed' })]
     expect(note('D-AAAA: 2', 'recorded', other)).toContain('leave it open')
+    const reworded = typedAnswers('D-AAAA: 2', items, HERE).map(one => ({ ...one, taken: 'reworded' as const }))
+    expect(typedNote(reworded, true)).toContain('They wrote it while you worked')
     expect(note('D-AAAA: 2', 'reworded', other)).toContain('have them type /ledger decisions')
   })
 })

@@ -1536,7 +1536,7 @@ async function recordDraftedReply($: EngineInterface, prompt: string, origin: Pr
  * so cannot know which options they saw. What Claude showed them is not known here
  * either, so it judges by the chat. Null where there is nothing to say.
  */
-async function takeTypedAnswers($: EngineInterface, prompt: string, origin: PromptOrigin | undefined): Promise<string | null> {
+async function takeTypedAnswers($: EngineInterface, prompt: string, origin: PromptOrigin | undefined, wasWorking: boolean): Promise<string | null> {
   const project = link?.key.project
   if (!isFromPerson(origin) || project === undefined) return null
   const typed = typedAnswers(prompt, await read($, itemsAtom), project)
@@ -1560,7 +1560,7 @@ async function takeTypedAnswers($: EngineInterface, prompt: string, origin: Prom
   }
   await reload($)
 
-  return typedNote(taken)
+  return typedNote(taken, wasWorking)
 }
 
 /** /ledger decisions: the open ones as text, for the person alone. */
@@ -3583,7 +3583,7 @@ export const register: Register = (on, options) => {
       await fail($, 'recording a reply to a decision', error)
     }
     try {
-      const chosen = await takeTypedAnswers($, e.text, e.origin)
+      const chosen = await takeTypedAnswers($, e.text, e.origin, e.turnId !== undefined)
       if (chosen !== null) context.push(chosen)
     } catch (error) {
       await fail($, 'recording an answer to a decision', error)
