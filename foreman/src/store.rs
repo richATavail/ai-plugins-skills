@@ -277,7 +277,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 15] = [
+const UPGRADES: [&str; 16] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -584,6 +584,12 @@ CREATE TABLE flow_runs (
 CREATE INDEX flow_runs_of ON flow_runs (project, piece);
 CREATE INDEX flow_runs_by ON flow_runs (worker);
 PRAGMA user_version = 16;
+",
+	// Whoever does not know these leaves them empty, which counts as not known.
+	"
+ALTER TABLE flow_runs ADD COLUMN began_tree TEXT;
+ALTER TABLE flow_runs ADD COLUMN has_changed INTEGER;
+PRAGMA user_version = 17;
 ",
 ];
 

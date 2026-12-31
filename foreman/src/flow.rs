@@ -143,6 +143,8 @@ pub struct Run {
 	pub outcome: Option<Outcome>,
 	/// What it said or found.
 	pub found: Option<String>,
+	/// Whether the code was another after it; `None` where nobody knows.
+	has_changed: Option<bool>,
 }
 
 /// What a piece goes through by itself, as far as it is.
@@ -219,66 +221,115 @@ impl Flow {
 		runs.filter(move |it| it.step == step && it.mends.is_none())
 	}
 
+	/// How a step ended the last time that it was done for its own sake.
+	fn came_to(&self, step: &str) -> Option<Outcome> {
+		self.of(step).next_back().and_then(|it| it.outcome)
+	}
+
+	/// Whether a step passed on code that a mend has changed since, so that it
+	/// says nothing of the code as it is. One whose own work is the code, as a
+	/// worker's that builds, is not done again for that: what mends stands in
+	/// for it.
+	fn is_outdated(&self, step: &str) -> bool {
+		let last = self.of(step).next_back();
+		let Some(last) = last.filter(|it| it.outcome == Some(Outcome::Passed))
+		else {
+			return false;
+		};
+		let mut mends = self.runs.iter().filter(|it| it.mends.is_some());
+		let makes_it = last.worker.is_some() && last.has_changed == Some(true)
+			|| mends.clone().any(|it| it.step == step);
+		!makes_it
+			&& mends.any(|it| it.id > last.id && it.has_changed != Some(false))
+	}
+
+	/// The run that mended what a step found the last time.
+	fn mend_of(&self, step: &str) -> Option<&Run> {
+		let last = self.of(step).next_back()?;
+		self.runs
+			.iter()
+			.rev()
+			.find(|it| it.id > last.id && it.mends.as_deref() == Some(step))
+	}
+
+	/// How often a step failed.
+	fn failures(&self, step: &str) -> usize {
+		let is_failed = |it: &&Run| it.outcome == Some(Outcome::Failed);
+		self.of(step).filter(is_failed).count()
+	}
+
+	/// The step whose turn it is, and whether it can begin: else it ended in a
+	/// way that has to be seen to first. `None` once all are done.
+	fn due(&self) -> Option<(usize, bool)> {
+		let is_open =
+			|step: &String| !self.came_to(step).is_some_and(Outcome::is_done);
+		let open = self.steps.iter().position(is_open);
+		let can_begin = open.is_none_or(|at| {
+			let step = &self.steps[at];
+			let is_mended = || {
+				let mend = self.mend_of(step).and_then(|it| it.outcome);
+				self.came_to(step) == Some(Outcome::Failed)
+					&& self.failures(step) == 1
+					&& mend == Some(Outcome::Passed)
+			};
+			self.of(step).next().is_none() || is_mended()
+		});
+		if can_begin {
+			let before = &self.steps[..open.unwrap_or(self.steps.len())];
+			let outdated = before.iter().position(|it| self.is_outdated(it));
+			if let Some(at) = outdated {
+				return Some((at, true));
+			}
+		}
+		open.map(|at| (at, can_begin))
+	}
+
 	/// What comes next, by what the runs so far came to.
 	fn next(&self, doings: &BTreeMap<String, Doing>) -> Next {
 		if self.running().is_some() {
 			return Next::Wait;
 		}
-		for step in &self.steps {
-			let Some(last) = self.of(step).next_back() else {
-				return Next::Begin(step.clone(), None);
-			};
-			let outcome = last.outcome.unwrap_or(Outcome::Unknown);
-			if outcome.is_done() {
-				continue;
-			}
-			if outcome == Outcome::Unknown {
-				return Next::Stop(format!(
-					"how {step} ended is not known, and that never counts as \
-					 passed"
-				));
-			}
-			let is_failed = |it: &&Run| it.outcome == Some(Outcome::Failed);
-			if self.of(step).filter(is_failed).count() > 1 {
-				return Next::Stop(format!("{step} failed twice"));
-			}
-			let mend =
-				self.runs.iter().rev().find(|it| {
-					it.id > last.id && it.mends.as_ref() == Some(step)
-				});
-			if let Some(mend) = mend {
-				return if mend.outcome == Some(Outcome::Passed) {
-					Next::Begin(step.clone(), None)
-				} else {
-					Next::Stop(format!(
-						"{} did not mend what {step} found",
-						mend.step
-					))
-				};
-			}
-			let mends = doings.get(step).and_then(|it| it.if_failed.clone());
-			return mends.map_or_else(
-				|| {
-					Next::Stop(format!(
-						"{step} failed, and the settings name no step that \
-						 mends it"
-					))
-				},
-				|mends| Next::Begin(mends, Some(step.clone())),
-			);
+		let Some((at, can_begin)) = self.due() else {
+			return Next::Done;
+		};
+		let step = &self.steps[at];
+		if can_begin {
+			return Next::Begin(step.clone(), None);
 		}
-		Next::Done
+		if self.came_to(step) != Some(Outcome::Failed) {
+			return Next::Stop(format!(
+				"how {step} ended is not known, and that never counts as passed"
+			));
+		}
+		if self.failures(step) > 1 {
+			return Next::Stop(format!("{step} failed twice"));
+		}
+		if let Some(mend) = self.mend_of(step) {
+			return Next::Stop(format!(
+				"{} did not mend what {step} found",
+				mend.step
+			));
+		}
+		let mends = doings.get(step).and_then(|it| it.if_failed.clone());
+		mends.map_or_else(
+			|| {
+				Next::Stop(format!(
+					"{step} failed, and the settings name no step that mends it"
+				))
+			},
+			|mends| Next::Begin(mends, Some(step.clone())),
+		)
 	}
 
 	/// The step that it is at, as a number from one on.
 	#[must_use]
 	pub fn at(&self) -> usize {
-		let is_done = |step: &&String| {
-			let last = self.of(step).next_back();
-			last.and_then(|it| it.outcome).is_some_and(Outcome::is_done)
-		};
-		let done = self.steps.iter().take_while(is_done).count();
-		(done + 1).min(self.steps.len())
+		let runs = self.running().and_then(|run| {
+			let step = run.mends.as_ref().unwrap_or(&run.step);
+			self.steps.iter().position(|it| it == step)
+		});
+		let at = runs.or_else(|| self.due().map(|(at, _)| at));
+		at.map_or(self.steps.len(), |at| at + 1)
 	}
 
 	/// How each step stands, in their order.
@@ -371,8 +422,8 @@ pub fn of(
 		return Ok(None);
 	};
 	let mut asked = read.prepare_cached(
-		"SELECT id, step, mends, worker, job, began_at, result, found
-		 FROM flow_runs WHERE project = ?1 AND piece = ?2 AND counts
+		"SELECT id, step, mends, worker, job, began_at, result, found,
+			has_changed FROM flow_runs WHERE project = ?1 AND piece = ?2 AND counts
 		 ORDER BY id",
 	)?;
 	let runs = asked.query_map(params![project, piece.0], |row| {
@@ -387,6 +438,7 @@ pub fn of(
 				.get::<_, Option<String>>(6)?
 				.map(|it| Outcome::stored(&it)),
 			found: row.get(7)?,
+			has_changed: row.get(8)?,
 		})
 	})?;
 	flow.runs = runs.collect::<rusqlite::Result<_>>()?;
@@ -634,7 +686,12 @@ pub fn go_on(
 				flow.steps.join(", ")
 			));
 		}
-		None => flow.steps[flow.at() - 1].clone(),
+		// What a mend changed is lost sight of with the step that it was for.
+		None => {
+			let mut steps = flow.steps.iter();
+			let first = steps.find(|it| !is_settled(&flow, it));
+			first.unwrap_or(&flow.steps[flow.at() - 1]).clone()
+		}
 	};
 	let at = flow.steps.iter().position(|it| *it == from).unwrap_or(0);
 	for step in &flow.steps[at..] {
@@ -645,8 +702,7 @@ pub fn go_on(
 		)?;
 	}
 	for step in &flow.steps[..at] {
-		let last = flow.of(step).next_back().and_then(|it| it.outcome);
-		if !last.is_some_and(Outcome::is_done) {
+		if !is_settled(&flow, step) {
 			write.execute(
 				"INSERT INTO flow_runs (project, piece, step, began_at, ended_at,
 					result) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
@@ -668,6 +724,11 @@ pub fn go_on(
 	}
 	set(write, project, id, (State::Goes, None), true, now)?;
 	Ok(format!("{id} goes on by itself, with {from}"))
+}
+
+/// Whether a step is done, and nothing was changed since that it looked at.
+fn is_settled(flow: &Flow, step: &str) -> bool {
+	flow.came_to(step).is_some_and(Outcome::is_done) && !flow.is_outdated(step)
 }
 
 /// Notes that whoever coordinates a piece knows how it stands.
@@ -730,6 +791,31 @@ fn close(
 		 WHERE id = ?1 AND ended_at IS NULL",
 		params![run, now.0, outcome.word(), clip_end(found)],
 	)?;
+	Ok(())
+}
+
+/// The code that is in the worktree of a piece now, where git can tell.
+fn tree_of(piece: &Piece) -> Option<String> {
+	let folder = piece.worktree.as_deref().map(Path::new)?;
+	code::tree(folder).ok().map(|it| it.tree)
+}
+
+/// Keeps whether the code is another after a run than before it, where that
+/// decides what is done again: of whatever mends, and of workers.
+fn keep_change(store: &mut Store, piece: &Piece, run: &Run) -> Result<()> {
+	if run.mends.is_none() && run.worker.is_none() {
+		return Ok(());
+	}
+	// Git may take a while, and nobody has to wait for the record meanwhile.
+	let Some(tree) = tree_of(piece) else {
+		return Ok(());
+	};
+	let write = store.write()?;
+	write.execute(
+		"UPDATE flow_runs SET has_changed = began_tree <> ?2 WHERE id = ?1",
+		params![run.id, tree],
+	)?;
+	write.commit()?;
 	Ok(())
 }
 
@@ -1385,6 +1471,7 @@ fn advance(
 			}
 		}
 		write.commit()?;
+		keep_change(store, &it.piece, &run)?;
 		let Some(again) = load(store.read())? else {
 			return Ok(());
 		};
@@ -1413,6 +1500,7 @@ fn advance(
 	} else {
 		None
 	};
+	let tree = ready.as_ref().and_then(|_| tree_of(&it.piece));
 	let write = store.write()?;
 	// Somebody may have stopped it, or started a worker, since it was read.
 	if of(&write, project, id)?.is_none_or(|it| it.state != State::Goes) {
@@ -1432,9 +1520,9 @@ fn advance(
 	};
 	// First, so that nobody starts it twice should this end half way.
 	write.execute(
-		"INSERT INTO flow_runs (project, piece, step, mends, began_at)
-		 VALUES (?1, ?2, ?3, ?4, ?5)",
-		params![project, id.0, step, mends, now.0],
+		"INSERT INTO flow_runs (project, piece, step, mends, began_at,
+			began_tree) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+		params![project, id.0, step, mends, now.0, tree],
 	)?;
 	let run = write.last_insert_rowid();
 	let begun = match ready {
@@ -1601,6 +1689,7 @@ mod tests {
 			began_at: Moment(id),
 			outcome,
 			found: None,
+			has_changed: None,
 		}
 	}
 
@@ -1665,6 +1754,67 @@ mod tests {
 			run(3, "review", None, Some(Passed)),
 		];
 		assert_eq!(next(all), Next::Done);
+	}
+
+	/// Ready says that the code as it is passed every step, so what passed
+	/// before a mend is done again after it.
+	#[test]
+	fn what_passed_before_a_mend_is_done_again() {
+		use Outcome::{Failed, Left, Passed};
+		let begin = |step: &str| Next::Begin(step.into(), None);
+		let next = |runs: &[Run]| flow(runs.to_vec()).next(&doings());
+		let mut runs = vec![
+			run(1, "build", None, Some(Passed)),
+			run(2, "quick", None, Some(Passed)),
+			run(3, "review", None, Some(Failed)),
+			run(4, "build", Some("review"), Some(Passed)),
+		];
+		assert_eq!(next(&runs), begin("quick"));
+		assert_eq!(flow(runs.clone()).at(), 2);
+		let mut same = runs.clone();
+		same[3].has_changed = Some(false);
+		assert_eq!(next(&same), begin("review"), "nothing was changed");
+		let mut left = runs.clone();
+		left[1].outcome = Some(Left);
+		assert_eq!(next(&left), begin("review"), "it was left out");
+		let mut not_mended = runs.clone();
+		not_mended[3].outcome = Some(Failed);
+		assert!(matches!(next(&not_mended), Next::Stop(_)));
+		assert_eq!(flow(not_mended).at(), 3, "that is where it stopped");
+		// It fails now, is mended, and all goes on from there.
+		runs.push(run(5, "quick", None, Some(Failed)));
+		let mends = Next::Begin("build".into(), Some("quick".into()));
+		assert_eq!(next(&runs), mends);
+		runs.push(run(6, "build", Some("quick"), Some(Passed)));
+		assert_eq!(next(&runs), begin("quick"));
+		runs.push(run(7, "quick", None, Some(Passed)));
+		assert_eq!(next(&runs), begin("review"));
+		runs.push(run(8, "review", None, Some(Passed)));
+		assert_eq!(next(&runs), Next::Done);
+	}
+
+	/// A step of its own may mend. Who wrote the code is not asked for it anew,
+	/// and who only looked at it is.
+	#[test]
+	fn a_step_that_made_the_code_is_not_done_again() {
+		use Outcome::Passed;
+		let by = |it: Run, has_changed: bool| Run {
+			worker: Some(it.id),
+			has_changed: Some(has_changed),
+			..it
+		};
+		let runs = |is_made: bool| {
+			vec![
+				by(run(1, "build", None, Some(Passed)), is_made),
+				run(2, "quick", None, Some(Passed)),
+				run(3, "review", None, Some(Outcome::Failed)),
+				by(run(4, "mend", Some("review"), Some(Passed)), true),
+				run(5, "quick", None, Some(Passed)),
+			]
+		};
+		let begin = |step: &str| Next::Begin(step.into(), None);
+		assert_eq!(flow(runs(true)).next(&doings()), begin("review"));
+		assert_eq!(flow(runs(false)).next(&doings()), begin("build"));
 	}
 
 	#[test]

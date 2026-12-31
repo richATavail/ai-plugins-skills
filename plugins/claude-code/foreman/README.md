@@ -679,6 +679,8 @@ if_failed = "build"
 
 - **A step begins once the one before it passed.** If it fails, the step in `if_failed` gets what it found, and then it is done again. If
   it fails a second time, or no step is named, the piece stops, and the session gets what was found.
+- **Ready means that the code as it is passed every step.** Where a mend changed the code, the checks and reviews that had passed before it are
+  done again too, in their order. A review late in the list can so be done twice.
 - **Results are read.** A command passes with exit code 0. A step named `review` goes by what adversarial-review recorded: it passes with no
   finding open, where the reviewer found the change ready and looked at all of it. Of a pair of reviews both count. If
   adversarial-review has no review of the branch, or cannot be read, the step does not pass; call a step that another reviewer does something

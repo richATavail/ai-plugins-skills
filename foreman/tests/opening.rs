@@ -131,6 +131,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		(13, String::new()),
 		(14, String::new()),
 		(15, String::new()),
+		(16, String::new()),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());
@@ -153,11 +154,20 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		} else {
 			""
 		};
+		let seventeenth = "ALTER TABLE flow_runs DROP COLUMN began_tree;
+			 ALTER TABLE flow_runs DROP COLUMN has_changed;";
+		let before = if version < 16 {
+			format!(
+				"ALTER TABLE sessions DROP COLUMN waits_since; {own}
+				 DROP TABLE plan_releases; DROP TABLE plan_mended;
+				 DROP TABLE flows; DROP TABLE flow_runs;
+				 {fifteenth} {fourteenth} {without}"
+			)
+		} else {
+			seventeenth.to_owned()
+		};
 		raw.execute_batch(&format!(
-			"ALTER TABLE sessions DROP COLUMN waits_since; {own}
-			 DROP TABLE plan_releases; DROP TABLE plan_mended;
-			 DROP TABLE flows; DROP TABLE flow_runs;
-			 {fifteenth} {fourteenth} {without}
+			"{before}
 			 INSERT INTO agents (id, project, session, title, task, began_at,
 				seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);
 			 PRAGMA user_version = {version};"

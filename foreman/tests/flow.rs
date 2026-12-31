@@ -160,6 +160,43 @@ fn a_piece_goes_through_its_steps_and_is_ready_to_merge() {
 	);
 }
 
+/// Ready means that the code as it is passed every step: a check that passed is
+/// done again where a mend came after it, and not where that changed nothing.
+#[test]
+fn what_a_later_mend_changed_is_checked_again() {
+	let site = Site::new();
+	let count = "echo ran >> \\\"$HOME/.claude/checks\\\"";
+	site.set(&STEPS.replace("test -e done.txt", count));
+	let checks = || {
+		let ran = site.home().join(".claude/checks");
+		let ran = fs::read_to_string(ran).unwrap_or_default();
+		ran.lines().count()
+	};
+	go(&site).expect("it goes");
+	commit(&site.tree, "retry.txt", "once");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	assert_eq!(checks(), 1);
+	ends(&site, "a1", "It never ends.\nfailed");
+	until(&site, "build mends what look found");
+	commit(&site.tree, "retry.txt", "thrice");
+	ends(&site, "a2", "passed");
+	until(&site, "✓ quick  ▶ look");
+	assert_eq!(checks(), 2, "the mend was not checked");
+	ends(&site, "a3", "passed");
+	let told = until(&site, "ready to merge");
+	assert!(told.contains("✓ build  ✓ quick  ✓ look"), "{told}");
+	// A mend that changes nothing needs no other check.
+	let input = json!({"action": "go_on", "piece": "W-01", "step": "look"});
+	piece(&site, &input).expect("it goes on");
+	until(&site, "▶ look");
+	ends(&site, "a4", "Still not.\nfailed");
+	until(&site, "build mends what look found");
+	ends(&site, "a5", "It is right as it is.\npassed");
+	until(&site, "✓ quick  ▶ look");
+	assert_eq!(checks(), 2, "nothing was changed");
+}
+
 /// What fails a second time is the session's, with what was found both times.
 /// It has the piece go on from where it wants.
 #[test]
