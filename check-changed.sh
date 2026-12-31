@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Checks what this branch changed, and what contains it: format, lints, tests
+# and documentation of the programs, and the tests of the plugins. It is the
+# quick check of a piece of work; before a release everything is checked.
+#
+# Usage: ./check-changed.sh [<branch>]   what to compare with; main without it
+set -euo pipefail
+cd "$(dirname "$0")"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+
+base=$(git merge-base HEAD "${1:-main}")
+changed=$({
+	git diff --name-only "$base"
+	git ls-files --others --exclude-standard
+} | sort -u)
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+names=()
+pids=()
+failed=0
+
+# Whether a file was changed whose path matches.
+touches() { grep -qE "$1" <<<"$changed"; }
+
+# Begins a check beside the others.
+start() {
+	local name=$1
+	shift
+	(
+		set -e
+		SECONDS=0
+		trap 'echo "$SECONDS" >"$out/$name.seconds"' EXIT
+		"$@"
+	) >"$out/$name" 2>&1 </dev/null &
+	names+=("$name")
+	pids+=($!)
+}
+
+# Waits for all that were begun, and shows what the failed ones said.
+finish() {
+	local at
+	for at in ${pids[@]+"${!pids[@]}"}; do
+		if wait "${pids[$at]}"; then
+			echo "ok      ${names[$at]}, $(cat "$out/${names[$at]}.seconds") s"
+		else
+			failed=1
+			echo "FAILED  ${names[$at]}"
+			grep -E '^error|panicked|FAILED|^not ok|✗|✘|\(fail\)' -A6 "$out/${names[$at]}" | head -80 || true
+			echo "--- its end"
+			tail -40 "$out/${names[$at]}"
+		fi
+	done
+	names=()
+	pids=()
+}
+
+# Lints and documentation of a program, in a build folder of their own, so that
+# they do not wait for its tests or make them wait.
+lints() {
+	cd "$1"
+	export CARGO_TARGET_DIR=target/lints
+	cargo fmt -- --check
+	nice -n 10 cargo clippy --locked --all-targets -- -D warnings
+	RUSTDOCFLAGS="-D warnings" nice -n 10 cargo doc --locked --no-deps --document-private-items
+}
+
+# The tests of a program: built once, and then its groups side by side. Not by
+# cargo, which would link the program anew for each, so that the others miss it.
+tests() {
+	cd "$1"
+	nice -n 10 cargo test --locked --no-run 2>&1 | tee "$out/$1.build"
+	local exe pid bad=0 count=0 pids=()
+	while read -r exe; do
+		count=$((count + 1))
+		"$exe" >"$out/$1.group$count" 2>&1 &
+		pids+=($!)
+	done < <(sed -nE 's/^ *Executable .* \((.*)\)$/\1/p' "$out/$1.build")
+	[ "$count" -gt 0 ] || { echo "error: no tests of $1 were found"; return 1; }
+	for pid in "${pids[@]}"; do wait "$pid" || bad=1; done
+	cat "$out/$1".group*
+	return $bad
+}
+
+# Every check of a program. The programs take turns: some of their tests go by
+# the clock, and fail where the computer is too busy.
+program() {
+	start "$1-lints" lints "$1"
+	start "$1-tests" tests "$1"
+	finish
+}
+
+# What Claude Code itself checks of a plugin.
+plugin() {
+	claude plugin validate "plugins/claude-code/$1"
+	if compgen -G "plugins/claude-code/$1/hooks/*.test.ts*" >/dev/null; then
+		claude plugin test "plugins/claude-code/$1"
+	fi
+}
+
+echo "Changed since ${base:0:9}: $(grep -c . <<<"$changed" || true) files"
+
+# foreman has the other programs built in, and all of them the frame.
+if touches '^tool-screen/'; then program tool-screen; fi
+if touches '^(ledger-pane|tool-screen|contract/ledger-pane)/'; then program ledger-pane; fi
+if touches '^(adversarial-review|tool-screen|contract/adversarial-review)/'; then program adversarial-review; fi
+if touches '^(foreman|ledger-pane|adversarial-review|tool-screen|contract)/'; then program foreman; fi
+if touches '^plugin-check/'; then program plugin-check; fi
+for folder in plugins/claude-code/*/; do
+	name=$(basename "$folder")
+	if touches "^(plugins/claude-code/$name|contract/$name)/"; then start "plugin-$name" plugin "$name"; fi
+done
+
+# These run the programs, so only once nothing builds them any more.
+if touches '^(plugins/|plugin-tests/|contract/|(ledger-pane|adversarial-review|foreman)/src/)'; then
+	start plugin-tests plugin-tests/check.sh
+fi
+finish
+exit $failed
