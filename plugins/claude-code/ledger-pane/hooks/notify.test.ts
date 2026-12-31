@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { DecisionItem } from '../types'
-import { GAP_MS, WAIT_MS, isDue, isFromPerson, answerWords, isWaiting, notificationsIn, notificationsWords, pushText, readSteps, sentBy, stepsWords } from './notify.ts'
+import { GAP_MS, WAIT_MS, askText, isDue, isFromPerson, answerWords, isOurs, isWaiting, notificationsIn, notificationsWords, pushText, readSteps, sentBy, stepsWords, wakeText } from './notify.ts'
 
 /** An open decision with this question. */
 const decision = (title: string, overrides: Partial<DecisionItem> = {}): DecisionItem =>
@@ -11,6 +11,7 @@ test('only words of its own are for the notifications', () => {
   expect(['notifications', ' Notifications OFF ', 'notification on'].map(notificationsIn)).toEqual(['say', 'off', 'on'])
   for (const other of ['', 'on', 'off', 'notifications now', 'notifications off please']) expect(notificationsIn(other)).toBeNull()
   expect(notificationsWords(true)).toContain('/ledger notifications off')
+  expect(notificationsWords(true)).toContain('woken')
   expect(notificationsWords(false)).toContain('/ledger notifications on')
 })
 
@@ -54,6 +55,26 @@ describe('what the phone shows', () => {
     expect(text.length).toBeLessThan(200)
     expect(text).toContain('/ledger decisions')
   })
+})
+
+test('one that Claude sends is known by how it ends', () => {
+  for (const message of [pushText([decision('a')]), pushText([decision('a'), decision('b')]), 'Is it a? Type /ledger decisions\n', ...['.', '"', "'", '`', '”', '.”\n'].map(end => `Is it a? Type /ledger decisions${end}`), 'Is it a? Type `/ledger decisions`.']) expect(isOurs(message)).toBe(true)
+  for (const other of ['The build is done', 'Type /ledger decisions, then go on', 'Type /ledger decisions. Then go on.', '', undefined, 7]) expect(isOurs(other)).toBe(false)
+})
+
+test('Claude is given the message by itself, as it is asked and as it is woken', () => {
+  for (const text of [askText('m · x'), wakeText('m · x', ['D-AAAA'])]) {
+    expect(text.split('\n')).toContain('m · x')
+    expect(text).toContain('PushNotification once, with the status "proactive"')
+  }
+  const waking = wakeText('m', ['D-AAAA', 'D-BBBB'])
+  expect(waking).toContain('Nothing else is to be done')
+  // Read late, it has to hold too.
+  expect(waking).not.toContain('not been told')
+  expect(waking).toMatch(/unless you sent one with the message below, or .*then nothing is to be done\. .*PushNotification once/)
+  expect(waking).toContain('for D-AAAA, D-BBBB, since')
+  // One that did not go out told nobody.
+  expect(waking).toContain('One that was answered "Not sent" does not count')
 })
 
 test('what was answered, held or settled waits for nobody', () => {

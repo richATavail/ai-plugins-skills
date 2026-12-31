@@ -98,6 +98,8 @@ impl Desk {
 		run.current_dir(&self.tree)
 			.env("HOME", self.home())
 			.env("USERPROFILE", self.home())
+			// These tests may run in a job of foreman's themselves.
+			.env_remove("FOREMAN_JOB")
 			.env_remove("CLAUDE_CODE_SESSION_ID")
 			.args(["run", "--as", kind, "--", "git", command]);
 		let ran = run.output().expect("it runs");
