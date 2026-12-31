@@ -2,7 +2,7 @@ ledger-pane keeps the decisions and tickets waiting on you when you work with AI
 
 **New in 3.15.1**
 
-- **In some chats the notifications of 3.15.0 never reached the phone.** They now have a timer of their own, so that nothing else the plugin does can hold them up. Whether that was the cause is not proven yet.
+- **In some chats the notifications of 3.15.0 never reached the phone.** They now have a timer of their own, so that nothing else the plugin does can hold them up. That was not enough. **Known:** they may still not reach your phone, though Claude Code says that they were sent. That is being mended. `/ledger decisions` shows on the phone what waits.
 - **`/ledger notifications` says step by step what became of the chat's last ones,** up to what Claude Code answered. If one does not reach you, look there.
 
 After the update, type `/reload-plugins` in every open chat.

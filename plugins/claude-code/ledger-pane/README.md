@@ -371,6 +371,9 @@ is a message like any other. While Claude works, the command waits for the end o
 When Claude records a decision and you are away, your phone tells you that it waits. It needs [Remote Control](https://code.claude.com/docs/en/remote-control)
 and, in Claude Code's `/config`, "Push when Claude decides". Without Remote Control the terminal shows it, where it can.
 
+**Known:** some do not reach the phone, though Claude Code says that they were sent. That is being mended.
+`/ledger decisions` shows on the phone what waits.
+
 - It comes a minute after the decision was recorded, if that still waits and you wrote nothing in the chat since. Several become one, and
   each chat sends at most one in ten minutes. While you are at the terminal none is sent; it follows if you leave without an answer.
   Claude Code goes by whether the chat's window has the focus, so click on another window before you go.
