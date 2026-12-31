@@ -320,14 +320,19 @@ impl Flow {
 		}
 	}
 
-	/// The same with every step, for a session: `✓ build  ▶ quick  · review`.
+	/// The same with every step, for a session.
 	#[must_use]
 	pub fn words(&self) -> String {
+		format!("{} ({})", self.standing(), self.steps_in_words())
+	}
+
+	/// Every step with how it stands: `✓ build  ▶ quick  · review`.
+	fn steps_in_words(&self) -> String {
 		let marks = self.marks();
 		let marks: Vec<String> = marks
 			.map(|(step, it)| format!("{} {step}", it.sign()))
 			.collect();
-		format!("{} ({})", self.standing(), marks.join("  "))
+		marks.join("  ")
 	}
 }
 
@@ -1348,7 +1353,7 @@ pub fn news(
 				"{id} \"{name}\" went through its steps by itself ({}), and is \
 				 ready to merge from the branch {}. foreman merges nothing: \
 				 that is yours, as the person has it.{loose}",
-				flow.words(),
+				flow.steps_in_words(),
 				piece.branch
 			)
 		} else {

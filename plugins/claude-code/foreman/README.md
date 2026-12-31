@@ -688,7 +688,8 @@ if_failed = "build"
 - **Something has to look** to start the next step: a chat that coordinates, or foreman's view. A step that runs needs neither.
 
 A command named `quick`, `full` or `system` counts as those checks. One with another name says so with `counts_as`, such as
-`counts_as = "full docs"` for a part of the full checks. So far this is tried in tests on macOS, with a script in place of Claude Code.
+`counts_as = "full docs"` for a part of the full checks. It is tried with Claude Code 2.1.358 on macOS, with a check that failed and was mended.
+A step that a usage limit cut off is only tried in tests so far.
 
 ### Workers outside a chat
 
