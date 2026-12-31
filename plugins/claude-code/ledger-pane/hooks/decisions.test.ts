@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { DecisionItem, LedgerSession, Topic } from '../types'
-import { decisionsIn, decisionsText, typedAnswers, typedNote } from './decisions.ts'
+import { decisionsIn, decisionsText, isByNumber, typedAnswers, typedNote } from './decisions.ts'
 import type { Taken } from './decisions.ts'
 import type { Ledger } from './store.ts'
 
@@ -182,6 +182,19 @@ describe('an answer that is typed', () => {
   test('of words that begin with a number, Claude is told which option has it', () => {
     expect(note('D-AAAA: 2 but later')).toContain('the option of that number is "Down"')
     for (const other of ['3 but later', '2.5 seconds', '1-2 days', '2nd one', '12 of them', 'Neither 2']) expect(note(`D-AAAA: ${other}`)).toBeNull()
+  })
+
+  test('an answer goes by a number also where words follow it', () => {
+    const byNumber = (prompt: string) => typedAnswers(prompt, items, HERE).map(({ said }) => isByNumber(said))
+    expect(byNumber('D-AAAA: 2')).toEqual([true])
+    expect(byNumber('D-AAAA: 2 but later')).toEqual([true])
+    expect(byNumber('D-AAAA: 9')).toEqual([true])
+    expect(byNumber('D-AAAA: Neither')).toEqual([false])
+  })
+
+  test('one that could not be written is told with what they answered', () => {
+    expect(note('D-AAAA: 2', 'failed')).toContain('could not be recorded. What they answered: "Down"')
+    expect(note('D-BBBB: Neither', 'failed')).toContain('"Neither"')
   })
 
   test('one that the ledger did not take is never told as chosen', () => {

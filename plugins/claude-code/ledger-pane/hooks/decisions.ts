@@ -145,10 +145,16 @@ export const typedAnswers = (prompt: string, items: readonly Item[], project: st
 
 /**
  * What became of one: it is in the ledger; it was reworded, and they may have
- * read it as it was; or the ledger did not take it, since it was settled or
- * reworded just then.
+ * read it as it was; the ledger did not take it, since it was settled or
+ * reworded just then; or writing it failed.
  */
-export type Taken = 'recorded' | 'reworded' | 'refused'
+export type Taken = 'recorded' | 'reworded' | 'refused' | 'failed'
+
+/** The number that their own words begin with, as one of an option may be meant; nothing of `2.5 seconds` or `1-2 days`. */
+const FIRST_NUMBER = /^(\d{1,3})\b(?![.,:-]?\d)/
+
+/** Whether an answer goes by a number, so that it says nothing without the options that the person saw. */
+export const isByNumber = (said: SentAnswer): boolean => said.kind === 'option' || FIRST_NUMBER.test(said.text)
 
 /**
  * What Claude is told of answers the person typed by a number, which it could
@@ -159,13 +165,14 @@ export type Taken = 'recorded' | 'reworded' | 'refused'
 export const typedNote = (typed: readonly (Typed & { taken: Taken })[]): string | null => {
   const lines = typed.flatMap(({ item, said, taken }) => {
     if (taken === 'reworded') {
-      return [`${item.id}: it was reworded, and they may have read it as it was before, so their answer is not recorded. Ask them again.`]
+      return [`${item.id}: it was reworded, and they may have read it as it was before, so their answer is not recorded. Ask them again, with its options as they are now.`]
     }
     if (taken === 'refused') {
       return [`${item.id}: their answer is not recorded, since it was settled or reworded just now. Look at it with query_ledger, and ask them again if it is open.`]
     }
+    if (taken === 'failed') return [`${item.id}: their answer could not be recorded. What they answered: ${JSON.stringify(said.kind === 'option' ? said.option : said.text)}.`]
     if (said.kind !== 'option') {
-      const meant = optionOf(item, /^(\d{1,3})\b(?![.,:-]?\d)/.exec(said.text))
+      const meant = optionOf(item, FIRST_NUMBER.exec(said.text))
 
       return meant === undefined ? [] : [`${item.id}: their words begin with a number, and the option of that number is ${JSON.stringify(meant)}.`]
     }

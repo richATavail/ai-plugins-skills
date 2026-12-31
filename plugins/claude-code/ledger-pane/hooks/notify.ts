@@ -17,6 +17,9 @@ export const WAIT_MS = 60_000
 /** How long after one notification the next may come. */
 export const GAP_MS = 10 * 60_000
 
+/** How often one is tried in a row that fails, as where Claude Code has no such tool, before it is let go. */
+export const MOST_TRIES = 5
+
 /** The most that a phone shows of one. */
 const LONGEST = 190
 

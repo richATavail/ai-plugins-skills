@@ -4111,6 +4111,18 @@ describe('answering a decision from the pane', () => {
     expect(submitted.join()).toContain('they chose "(b) Down"')
   })
 
+  test('where one of several cannot be written, Claude is told of it, and of the others', async ($, on) => {
+    world(on, sql => (sql.includes(LOGGED) ? null : holding(decisionRow('open'))(sql)))
+    const submitted: string[] = []
+    on('prompt.submit', (_$, e) => {
+      submitted.push((e.context ?? []).join('\n'))
+      return { text: e.text }
+    })
+    await start($)
+    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
+    expect(submitted.join()).toContain('could not be recorded. What they answered: "(b) Down"')
+  })
+
   test('one that the ledger does not take is not told as chosen', async ($, on) => {
     world(on, sql => (sql.includes(LOGGED) ? '[]' : holding(decisionRow('open'))(sql)))
     const submitted: string[] = []
@@ -4133,10 +4145,11 @@ describe('answering a decision from the pane', () => {
       return { text: e.text }
     })
     await start($)
-    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
+    await $.prompt.submit({ text: 'D-A9Z6: 2 but keep the old one', origin: { kind: 'bridge' }, wait: true })
     expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
     expect(submitted.join()).toContain('Ask them again')
-    await typed($, 'decisions')
+    expect(submitted.join()).not.toContain('(b) Down')
+    // Claude has asked them again since, so this one is to the wording of now.
     await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
     expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(true)
   })
@@ -5096,6 +5109,43 @@ describe('a notification on the phone', () => {
     expect(pushed.length).toBe(2)
     await clock.advance(30 * 60_000)
     expect(pushed.length).toBe(2)
+  })
+
+  test('one that always fails is let go after a few tries', async ($, on) => {
+    const failing = () => {
+      throw new Error('no such tool')
+    }
+    const { clock, pushed } = await asking($, on, failing)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(30 * 60_000)
+    expect(pushed.length).toBe(5)
+  })
+
+  test('who writes while one is being sent is not told again', async ($, on) => {
+    let say: (answer: unknown) => void = () => undefined
+    const { clock, pushed } = await asking($, on, () => new Promise(resolve => (say = resolve)))
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(62_000)
+    expect(pushed.length).toBe(1)
+    await $.prompt.submit({ text: 'go on', origin: { kind: 'bridge' }, wait: true })
+    say(PRESENT)
+    await clock.advance(10 * 60_000)
+    expect(pushed.length).toBe(1)
+  })
+
+  test('who writes while the ledger is read for one is not told', async ($, on) => {
+    let write: (() => void) | null = null
+    const { clock, pushed } = await asking($, on, () => AWAY, new Set(), () => {
+      write?.()
+      write = null
+      return false
+    })
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(50_000)
+    write = () => void $.prompt.submit({ text: 'go on', origin: { kind: 'bridge' }, wait: false })
+    await clock.advance(5 * 60_000)
+    expect(write).toBeNull()
+    expect(pushed).toEqual([])
   })
 
   test('nobody is told of what they had printed', async ($, on) => {

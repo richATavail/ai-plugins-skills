@@ -90,9 +90,9 @@ import { isWholePath, windowsPath } from './paths.ts'
 import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
 import { goalsOf, labels } from './links.ts'
 import type { Program } from './program.ts'
-import { decisionsIn, decisionsText, typedAnswers, typedNote } from './decisions.ts'
+import { decisionsIn, decisionsText, isByNumber, typedAnswers, typedNote } from './decisions.ts'
 import type { Asked, Taken, Typed } from './decisions.ts'
-import { GAP_MS, NO_NOTIFICATIONS_FILE, WAIT_MS, isDue, isFromPerson, isWaiting, notificationsIn, notificationsWords, pushText, sentBy } from './notify.ts'
+import { GAP_MS, MOST_TRIES, NO_NOTIFICATIONS_FILE, WAIT_MS, isDue, isFromPerson, isWaiting, notificationsIn, notificationsWords, pushText, sentBy } from './notify.ts'
 import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
 import * as store from './store.ts'
 import type { Ledger, Runner, TicketState } from './store.ts'
@@ -357,6 +357,8 @@ const untold = new Map<string, number | null>()
 // How often the person was seen here: what a notification under way took out of
 // `untold` is not put back once they were.
 let timesHere = 0
+// How many notifications failed in a row.
+let failedTries = 0
 let lastTold: { at: number; restMs: number } | null = null
 // The decisions that were printed in this chat, with when each had last been
 // edited: the number of an option says nothing once the options are others.
@@ -1530,7 +1532,8 @@ async function recordDraftedReply($: EngineInterface, prompt: string, origin: Pr
  * tells them to, and gives what Claude is to know of it: which option a number
  * is. One that was reworded since they were shown it is not recorded; nor is a
  * number for one that was ever reworded, where this process did not list it and
- * so cannot know which options they saw. Null where there is nothing to say.
+ * so cannot know which options they saw. Claude then asks them again, so the next
+ * answer is to the wording of now. Null where there is nothing to say.
  */
 async function takeTypedAnswers($: EngineInterface, prompt: string, origin: PromptOrigin | undefined): Promise<string | null> {
   const project = link?.key.project
@@ -1538,16 +1541,23 @@ async function takeTypedAnswers($: EngineInterface, prompt: string, origin: Prom
   const typed = typedAnswers(prompt, await read($, itemsAtom), project)
   if (typed.length === 0) return null
   const isChanged = ({ item, said }: Typed): boolean =>
-    listed.has(item.id) ? listed.get(item.id) !== item.editedAt : said.kind === 'option' && item.editedAt !== null
+    listed.has(item.id) ? listed.get(item.id) !== item.editedAt : isByNumber(said) && item.editedAt !== null
   const taken: (Typed & { taken: Taken })[] = []
   for (const one of typed) {
     const { project, tracker, id, editedAt } = one.item
-    if (isChanged(one)) taken.push({ ...one, taken: 'reworded' })
-    else {
+    if (isChanged(one)) {
+      taken.push({ ...one, taken: 'reworded' })
+      continue
+    }
+    try {
       const isIn = await store.logAnswer(runner($), { project, tracker, id }, one.said, sessionId, now(), { editedAt })
       taken.push({ ...one, taken: isIn ? 'recorded' : 'refused' })
+    } catch (error) {
+      await fail($, 'recording an answer to a decision', error)
+      taken.push({ ...one, taken: 'failed' })
     }
   }
+  for (const { item, taken: what } of taken) if (what === 'reworded') listed.set(item.id, item.editedAt)
   await reload($)
 
   return typedNote(taken)
@@ -3199,7 +3209,7 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
  * Tells the person on their phone, once it is due, which of this chat's new
  * decisions still wait for them. Claude Code sends it, and knows whether they are
  * at the terminal: then it is tried again, in case they leave without an answer.
- * So it is where the ledger could not be read, or sending failed.
+ * So it is where the ledger could not be read, or sending failed, a few times.
  */
 async function tellAway($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
@@ -3211,6 +3221,14 @@ async function tellAway($: EngineInterface): Promise<void> {
   const before = lastTold
   const seen = timesHere
   lastTold = { at, restMs: GAP_MS }
+  const failed = (): void => {
+    failedTries++
+    if (failedTries < MOST_TRIES) tryAgain(asked.keys())
+    else {
+      failedTries = 0
+      lastTold = before
+    }
+  }
   const tryAgain = (ids: Iterable<string>): void => {
     lastTold = { at, restMs: WAIT_MS }
     if (timesHere === seen) for (const id of ids) untold.set(id, asked.get(id) ?? at)
@@ -3222,7 +3240,7 @@ async function tellAway($: EngineInterface): Promise<void> {
       return
     }
     if (!(await reload($))) {
-      tryAgain(asked.keys())
+      failed()
       return
     }
     const project = link?.key.project
@@ -3233,10 +3251,11 @@ async function tellAway($: EngineInterface): Promise<void> {
       return
     }
     const sent = sentBy(await $.tool.call({ tool: 'PushNotification', message: pushText(waiting), status: 'proactive' }))
+    failedTries = 0
     if (sent === 'later') tryAgain(waiting.map(({ id }) => id))
     else if (sent === 'never') lastTold = before
   } catch (error) {
-    tryAgain(asked.keys())
+    failed()
     throw error
   }
 }
