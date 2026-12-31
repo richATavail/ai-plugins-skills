@@ -86,7 +86,7 @@ import {
   toolRequest,
 } from './model.ts'
 import type { PlacedAnswer } from './model.ts'
-import type { Step } from './notify.ts'
+import type { Request, Step } from './notify.ts'
 import { isWholePath, windowsPath } from './paths.ts'
 import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
 import { goalsOf, labels } from './links.ts'
@@ -101,6 +101,7 @@ import {
   MOST_TRIES,
   NO_NOTIFICATIONS_FILE,
   RECORDED,
+  REQUESTS_KEPT,
   TRIED,
   UNFINISHED,
   WAITS,
@@ -118,6 +119,7 @@ import {
   notificationsWords,
   pushText,
   readSteps,
+  requestFor,
   sentBy,
   stepsWords,
   wakeText,
@@ -397,13 +399,15 @@ let typedAsking = ''
 const untold = new Map<string, number | null>()
 // Those of them that a notification under way is about.
 const beingTold = new Set<string>()
-// How often the person was seen here: what a notification under way took out of
-// `untold` is not put back once they were.
-let timesHere = 0
 // One that Claude is sending now, with when a look first saw it.
 let claudeSends: { seenAt: number | null } | null = null
 // Those that Claude was woken for, until the turn ends that the prompt went into.
 let woken: { ids: readonly string[]; isIn: boolean } | null = null
+// What Claude was given to send, the newest last: one that it sends tells of
+// the decisions in its request, and of no others that wait.
+let requests: readonly Request[] = []
+// Those called off, which Claude may send all the same if it was asked before.
+const calledOff = new Set<string>()
 // How many notifications failed in a row.
 let failedTries = 0
 // By what they are told: a timer of its own, so that nothing else the plugin
@@ -416,7 +420,8 @@ const stepsOf = new Map<string, { steps: readonly Step[]; isRead: boolean }>()
 // The question and the chat of each decision that was to be told, so that it can be though the ledger does not answer.
 const recorded = new Map<string, { title: string; chat: string }>()
 let noting: Promise<void> | null = null
-let lastTold: { at: number; restMs: number } | null = null
+// `before` is there while it is not known yet whether one goes out: what stands again where none does.
+let lastTold: { at: number; restMs: number; before?: { at: number; restMs: number } | null } | null = null
 // The decisions that were printed in this chat, with when each had last been
 // edited: the number of an option says nothing once the options are others.
 const listed = new Map<string, string | null>()
@@ -1667,9 +1672,8 @@ async function listDecisions($: EngineInterface, asked: Asked): Promise<string> 
   // Whoever reads them here need not be told of them.
   for (const item of shown) {
     listed.set(item.id, item.editedAt)
-    const wasDue = beingTold.delete(item.id)
-    if (untold.delete(item.id) || wasDue) noteStep($, [item.id], 'Called off: you had it printed.')
   }
+  callOff($, shown.map(({ id }) => id), 'you had it printed')
 
   return text
 }
@@ -3324,9 +3328,8 @@ async function tellAway($: EngineInterface): Promise<void> {
   for (const id of asked.keys()) beingTold.add(id)
   // Those that are still to be told, once it is known which.
   let toTell = [...asked.keys()]
-  const before = lastTold
-  const seen = timesHere
-  const own = { at, restMs: GAP_MS }
+  const before = lastTold === null ? null : { at: lastTold.at, restMs: lastTold.restMs }
+  const own = { at, restMs: GAP_MS, before }
   lastTold = own
   // One that Claude sent meanwhile stands.
   const noneWent = (): void => {
@@ -3343,7 +3346,6 @@ async function tellAway($: EngineInterface): Promise<void> {
   }
   const tryAgain = (ids: Iterable<string>): void => {
     if (lastTold === own) lastTold = { at, restMs: WAIT_MS }
-    if (timesHere !== seen) return
     const again = [...ids].filter(id => beingTold.has(id))
     if (again.length === 0) return
     for (const id of again) untold.set(id, asked.get(id) ?? at)
@@ -3352,7 +3354,7 @@ async function tellAway($: EngineInterface): Promise<void> {
   }
   try {
     noteStep($, asked.keys(), DUE)
-    const waiting = await leftToTell($, toTell, seen)
+    const waiting = await leftToTell($, toTell)
     if (waiting.length === 0) {
       noneWent()
       return
@@ -3373,13 +3375,17 @@ async function tellAway($: EngineInterface): Promise<void> {
       return
     }
     // The answer may have taken long, and waking Claude costs a turn.
-    noteStep($, toTell, WAKES)
+    // Until then it is still due, also for a plugin loaded again meanwhile.
+    noteStep($, toTell.filter(id => beingTold.has(id)), DUE)
     const askedAt = await $.clock.now()
-    const left = await leftToTell($, toTell, seen)
-    if (left.length === 0) return
+    const left = await leftToTell($, toTell)
+    if (left.length === 0) {
+      noneWent()
+      return
+    }
     toTell = left.map(({ id }) => id)
     if (isClaudeSending(askedAt)) tryAgain(toTell)
-    else await wakeClaude($, left)
+    else if (!(await wakeClaude($, left))) noneWent()
   } catch (error) {
     noteStep($, toTell, `Failed: ${plainReason(error instanceof Error ? error.message : String(error))}`)
     failed()
@@ -3391,10 +3397,10 @@ async function tellAway($: EngineInterface): Promise<void> {
 
 /**
  * Which of these the person is still to be told of, by the ledger as it is now,
- * and what became of the others noted. None once they were seen here, which
- * `seen` tells, or where they turned the notifications off.
+ * and what became of the others noted. None that was called off or sent
+ * meanwhile, and none where they turned the notifications off.
  */
-async function leftToTell($: EngineInterface, ids: readonly string[], seen: number): Promise<{ id: string; title: string }[]> {
+async function leftToTell($: EngineInterface, ids: readonly string[]): Promise<{ id: string; title: string }[]> {
   const isOff = await within($, areNotificationsOff($), null)
   if (isOff === null) throw new Error('Claude Code did not say whether the file is there that turns them off')
   if (isOff) {
@@ -3405,13 +3411,9 @@ async function leftToTell($: EngineInterface, ids: readonly string[], seen: numb
   const isRead = (await within($, reload($), false)) === true
   if (!isRead) noteStep($, ids, 'The ledger did not answer, so this goes by what is known of it.')
   const items = await read($, itemsAtom)
-  // Claude may have sent one meanwhile, or the person had it printed.
+  // Claude may have sent one meanwhile, or the person called it off.
   const due = ids.filter(id => beingTold.has(id))
   const waiting = waitingAmong(items, due, isRead)
-  if (due.length > 0 && (waiting.length === 0 || timesHere !== seen)) {
-    noteStep($, due, 'Not sent: answered or settled, or you wrote meanwhile.')
-    return []
-  }
   const gone = due.filter(id => !waiting.some(one => one.id === id))
   if (gone.length > 0) noteStep($, gone, 'Not sent: answered or settled meanwhile.')
 
@@ -3430,21 +3432,25 @@ const waitingAmong = (items: readonly Item[], ids: readonly string[], isRead: bo
 
 /**
  * Wakes Claude to send one, once: what it does not send then is let go. In the
- * middle of a turn, which may be a long one, it is told in that turn.
+ * middle of a turn, which may be a long one, it is told in that turn. Returns
+ * whether the prompt went in: where it did not, no ten minutes begin.
  */
-async function wakeClaude($: EngineInterface, waiting: readonly { id: string; title: string }[]): Promise<void> {
+async function wakeClaude($: EngineInterface, waiting: readonly { id: string; title: string }[]): Promise<boolean> {
   // Of one before it, in a turn that still runs, no more is awaited.
   letGoOfWoken($)
   const waking = { ids: waiting.map(({ id }) => id), isIn: false }
   woken = waking
+  noteStep($, waking.ids, WAKES)
+  const message = pushText(waiting)
+  keepRequest({ message, ids: waking.ids })
   let reason: string
   try {
     const isEntering = isTurnRunning || isTurnAwaited
-    const sent = await $.prompt.submit({ text: wakeText(pushText(waiting)), ...(isEntering ? { wait: false } : {}) })
+    const sent = await $.prompt.submit({ text: wakeText(message, waking.ids), ...(isEntering ? { wait: false } : {}) })
     if (sent.drop === undefined) {
       waking.isIn = true
       if (!isEntering) isTurnAwaited = true
-      return
+      return true
     }
     reason = sent.drop
   } catch (error) {
@@ -3452,6 +3458,8 @@ async function wakeClaude($: EngineInterface, waiting: readonly { id: string; ti
   }
   if (woken === waking) woken = null
   noteStep($, waking.ids, `Let go: Claude could not be woken: ${reason}`)
+
+  return false
 }
 
 /** Lets go of those that Claude was woken for and did not send, if there are any. */
@@ -3469,11 +3477,44 @@ function isClaudeSending(at: number): boolean {
   return at - claudeSends.seenAt < LONGEST_WAIT_MS
 }
 
+/** Keeps what Claude is given to send. */
+function keepRequest(request: Request): void {
+  requests = [...requests, request].slice(-REQUESTS_KEPT)
+}
+
 /**
- * Notes what came of one that Claude sent, about the decisions that waited as it
- * did: once it went out they are told, and the next is ten minutes away.
+ * Calls off what these decisions still wait for, as the person was here. What
+ * Claude was asked for already it may send all the same. The ten minutes that
+ * began with one that was being told do not count then.
  */
-async function noteSent($: EngineInterface, ids: readonly string[], answer: unknown): Promise<void> {
+function callOff($: EngineInterface, ids: readonly string[], why: string): void {
+  const isGoing = (id: string): boolean => beingTold.has(id) || woken?.ids.includes(id) === true
+  const off = ids.filter(id => untold.has(id) || isGoing(id))
+  if (off.length === 0) return
+  const wasGoing = off.some(isGoing)
+  noteStep($, off, `Called off: ${why}.`)
+  for (const id of off) calledOff.add(id)
+  takeOut(off)
+  if (wasGoing && beingTold.size === 0 && woken === null && lastTold?.before !== undefined) lastTold = lastTold.before
+}
+
+/** Has these decisions wait to be told no more. */
+function takeOut(ids: readonly string[]): void {
+  for (const id of ids) {
+    untold.delete(id)
+    beingTold.delete(id)
+  }
+  if (woken === null) return
+  woken.ids = woken.ids.filter(id => !ids.includes(id))
+  if (woken.ids.length === 0) woken = null
+}
+
+/**
+ * Notes what came of one that Claude sent, about the decisions of the request
+ * that it followed: once it went out they are told, and the next is ten minutes
+ * away. Not so where all of them had been called off before.
+ */
+async function noteSent($: EngineInterface, ids: readonly string[], isOff: boolean, answer: unknown): Promise<void> {
   const isSent = sentBy(answer) === 'sent'
   if (ids.length > 0) noteStep($, ids, `${isSent ? 'Sent by Claude.' : 'Claude tried to send it.'} Claude Code answered: ${answerWords(answer)}`)
   if (!isSent) {
@@ -3481,12 +3522,8 @@ async function noteSent($: EngineInterface, ids: readonly string[], answer: unkn
     if (left.length > 0) noteStep($, left, WAITS)
     return
   }
-  for (const id of ids) {
-    untold.delete(id)
-    beingTold.delete(id)
-  }
-  if (woken?.ids.every(id => ids.includes(id)) === true) woken = null
-  lastTold = { at: await $.clock.now(), restMs: GAP_MS }
+  takeOut(ids)
+  if (!isOff) lastTold = { at: await $.clock.now(), restMs: GAP_MS }
 }
 
 /**
@@ -3504,9 +3541,12 @@ async function askToTell($: EngineInterface, isOff: boolean | null, isRead: bool
   const waiting = waitingAmong(items, [...untold.keys()], isRead)
   // The person may have written meanwhile.
   if (waiting.length === 0) return ''
-  noteStep($, waiting.map(one => one.id), ASKED)
+  const ids = waiting.map(one => one.id)
+  const message = pushText(waiting)
+  noteStep($, ids, ASKED)
+  keepRequest({ message, ids })
 
-  return `\n\n${askText(pushText(waiting))}`
+  return `\n\n${askText(message)}`
 }
 
 /** Has the decisions that wait to be told seen to every few moments, for as long as there are any. */
@@ -3936,11 +3976,7 @@ export const register: Register = (on, options) => {
     // What is typed at the computer has shown in the prompt box already.
     if (e.origin?.kind === 'bridge' || e.origin?.kind === 'slack-ping') hasCome = true
     // Whoever writes here has seen what was asked before.
-    if (isFromPerson(e.origin)) {
-      timesHere++
-      if (untold.size > 0) noteStep($, [...untold.keys()], 'Called off: you wrote in the chat.')
-      untold.clear()
-    }
+    if (isFromPerson(e.origin)) callOff($, [...new Set([...untold.keys(), ...beingTold, ...(woken?.ids ?? [])])], 'you wrote in the chat')
     let context: string[] = []
     try {
       context = await promptContext($, e.text)
@@ -4011,13 +4047,15 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'PushNotification' }, async ($, e, next) => {
     // The plugin tries one itself, which reaches no phone.
     if (e.tool !== 'PushNotification' || dbPath === null || next.origin.plugin !== 'engine' || !isOurs(e.message)) return next(e)
-    // What is recorded while it is sent is not in it.
-    const ids = [...new Set([...untold.keys(), ...beingTold, ...(woken?.ids ?? [])])]
+    // What it was not asked to tell of still waits.
+    const ids = requestFor(requests, e.message)?.ids ?? []
+    // As it is now: a message while it is sent comes too late.
+    const isOff = ids.length > 0 && ids.every(id => calledOff.has(id))
     const own: { seenAt: number | null } = { seenAt: null }
     claudeSends = own
     try {
       const result = await next(e)
-      await noteSent($, ids, result).catch((error: unknown) => $.ui.log(`ledger-pane: noting a notification of Claude: ${String(error)}`, { to: 'debug' }))
+      await noteSent($, ids, isOff, result).catch((error: unknown) => $.ui.log(`ledger-pane: noting a notification of Claude: ${String(error)}`, { to: 'debug' }))
 
       return result
     } finally {

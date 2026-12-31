@@ -48,6 +48,8 @@ fn ask(site: &Site, what: &str, more: &Value) -> Result<Value, String> {
 	let mut asked = Command::new(env!("CARGO_BIN_EXE_foreman"))
 		.args(["plugin", what])
 		.env("HOME", site.home())
+		// These tests may run in a job of foreman's themselves.
+		.env_remove("FOREMAN_JOB")
 		.env_remove("CLAUDECODE")
 		// As where Claude Code gives it to what its plugins start.
 		.env("CLAUDE_CODE_SESSION_ID", session)
@@ -687,6 +689,7 @@ fn a_step_that_never_began_is_begun_anew() {
 		.args(["run", "--as", "quick", "--piece", "W-01", "--", "true"])
 		.current_dir(&site.tree)
 		.env("HOME", site.home())
+		.env_remove("FOREMAN_JOB")
 		.env_remove("CLAUDECODE")
 		.env_remove("CLAUDE_CODE_SESSION_ID")
 		.output()
