@@ -1,6 +1,6 @@
 # foreman: background workers that belong to the project
 
-Proposed on December 30, 2026. Not approved yet.
+Approved on December 30, 2026: the person left the choice to the session, which took what it had recommended.
 
 ## What it is for
 
@@ -58,11 +58,11 @@ stops it. The orchestrator is told once when a worker is done, fails, or waits f
 - It starts none above a share of the usage limits that you set, 90% unless you say otherwise.
 - It does not replace subagents: short work inside the chat stays there.
 
-## Decided by you
+## What a worker may do without asking
 
-What a worker may do without asking, since nobody watches it:
+Nobody watches it, so this was the choice to make. The first was taken:
 
-1. **As your chats do (recommended).** It has the permission mode and rules of your own settings. Where it has to ask, it waits, and the
+1. **As your chats do.** It has the permission mode and rules of your own settings. Where it has to ask, it waits, and the
    board says so. Nothing new to set up or to trust.
 2. **A mode set for workers alone** in foreman's settings, such as one that may edit files without asking. Fewer waits, and more happens
    unseen.
