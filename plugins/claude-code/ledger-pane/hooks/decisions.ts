@@ -172,7 +172,7 @@ export const typedNote = (typed: readonly (Typed & { taken: Taken })[], wasWorki
       const whose = isRaisedElsewhere(item)
         ? 'Another agent raised it: have them type /ledger decisions and answer from that.'
         : wasWorking
-          ? 'They wrote it while you worked, so before they read your last message. Ask them again, unless you showed them these before that.'
+          ? 'They wrote it while you worked, and may not have read what you wrote in that turn. Ask them again, unless you showed them these before that turn.'
           : 'If you showed them these since, take their answer as one to these, and settle it. If not, ask them again.'
 
       return [`${item.id}: it was reworded, and they may have read it as it was before, so their answer is not recorded. ${now} ${whose}`]

@@ -207,7 +207,7 @@ describe('an answer that is typed', () => {
     const other = [decision('D-AAAA', { sessionId: 'mcp:zed' })]
     expect(note('D-AAAA: 2', 'recorded', other)).toContain('leave it open')
     const reworded = typedAnswers('D-AAAA: 2', items, HERE).map(one => ({ ...one, taken: 'reworded' as const }))
-    expect(typedNote(reworded, true)).toContain('They wrote it while you worked')
+    expect(typedNote(reworded, true)).toContain('Ask them again, unless you showed them these before that turn.')
     expect(note('D-AAAA: 2', 'reworded', other)).toContain('have them type /ledger decisions')
   })
 })
