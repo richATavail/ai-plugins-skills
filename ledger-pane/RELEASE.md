@@ -1,5 +1,11 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.15.1**
+
+- **`/ledger notifications` says what became of the last one:** for which decision it was, when, and what Claude Code answered. In some chats the notifications of 3.15.0 never reach the phone. The cause is not known yet, and this is there to find it.
+
+After the update, type `/reload-plugins` in every open chat.
+
 **New in 3.15.0**
 
 - **Your open decisions in the chat, also on your phone:** `/ledger decisions` prints those of the chat's topic, each with its options by number and a line to copy. Send that line, such as `D-7KQ2: 1`, and it is your answer: the ledger records it, and Claude is told which option the number is. `/ledger decisions all` prints those of the whole project. Claude reads nothing of what is printed, so it costs no usage. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#on-your-phone).

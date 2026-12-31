@@ -5113,7 +5113,7 @@ describe('a notification on the phone', () => {
     isUnread = true
     await clock.advance(62_000)
     expect(pushed).toEqual([])
-    expect(came()).toEqual(['The ledger could not be read, so nothing was sent.'])
+    expect(came()).toEqual(['It waits for its minute, or for ten after the one before it.', 'The ledger could not be read, so nothing was sent.'])
     isUnread = false
     await clock.advance(62_000)
     expect(pushed.length).toBe(1)

@@ -3230,7 +3230,10 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
  */
 async function tellAway($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
-  for (const [id, since] of untold) if (since === null) untold.set(id, at)
+  const fresh = [...untold].filter(([, since]) => since === null).map(([id]) => id)
+  for (const id of fresh) untold.set(id, at)
+  // Not waited for, as nothing here may take another look's place. Of one that never comes, this says how far it got.
+  if (fresh.length > 0) void keepLastOne($, at, fresh, 'It waits for its minute, or for ten after the one before it.')
   const asked = new Map([...untold].map(([id, since]) => [id, since ?? at] as const))
   if (!isDue(at, Math.min(...asked.values()), lastTold)) return
   // Before anything is waited for, so that no other look sends it too.
@@ -3254,6 +3257,7 @@ async function tellAway($: EngineInterface): Promise<void> {
     const file = await inLedgerFolder($, NO_NOTIFICATIONS_FILE)
     if (file === null || (await $.fs.exists(file))) {
       lastTold = before
+      await keepLastOne($, at, [...asked.keys()], 'Nothing was sent: notifications were off.')
       return
     }
     if (!(await reload($))) {
@@ -3266,6 +3270,7 @@ async function tellAway($: EngineInterface): Promise<void> {
     const waiting = items.filter((item): item is DecisionItem => item.kind === 'decision' && item.project === project && asked.has(item.id) && isWaiting(item))
     if (waiting.length === 0 || timesHere !== seen) {
       lastTold = before
+      await keepLastOne($, at, [...asked.keys()], 'Nothing was sent: they were answered or settled, or you wrote meanwhile.')
       return
     }
     const answer: unknown = await $.tool.call({ tool: 'PushNotification', message: pushText(waiting), status: 'proactive' })
@@ -3292,12 +3297,16 @@ async function keepLastOne($: EngineInterface, at: number, decisions: readonly s
   }
 }
 
-/** What became of the last notification, in words. */
+/** What became of the last notification, in words; that it cannot be read is no reason to say nothing of the rest. */
 async function sayLastOne($: EngineInterface): Promise<string> {
-  const file = await inLedgerFolder($, LAST_NOTIFICATION_FILE)
-  const text = file !== null && (await $.fs.exists(file)) ? String(await $.fs.read(file)) : null
+  try {
+    const file = await inLedgerFolder($, LAST_NOTIFICATION_FILE)
+    const text = file !== null && (await $.fs.exists(file)) ? String(await $.fs.read(file)) : null
 
-  return lastOneWords(text === null ? null : readLastOne(text), await $.session.id())
+    return lastOneWords(text === null ? null : readLastOne(text), await $.session.id())
+  } catch (error) {
+    return `What became of the last one could not be read: ${plainReason(error instanceof Error ? error.message : String(error))}`
+  }
 }
 
 /** /ledger notifications: turns them on or off for good, in every chat at once, or says how it stands, and what became of the last one. */

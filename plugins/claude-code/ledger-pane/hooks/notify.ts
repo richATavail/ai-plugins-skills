@@ -60,12 +60,12 @@ export const answerWords = (answer: unknown): string => {
 
 /** That in words, for the person: `chat` is the one they ask in. */
 export const lastOneWords = (last: LastOne | null, chat: string): string => {
-  if (last === null) return 'None was tried yet.'
+  if (last === null) return 'None was due yet.'
   const when = new Date(last.at)
   const two = (part: number): string => String(part).padStart(2, '0')
   const day = `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}`
 
-  return `The last one was tried on ${day} at ${two(when.getHours())}:${two(when.getMinutes())}, ${last.chat === chat ? 'in this chat' : 'in another chat'}, for ${last.decisions.join(', ')}. What came of it: ${last.answer}`
+  return `The last word on one is of ${day} at ${two(when.getHours())}:${two(when.getMinutes())}, ${last.chat === chat ? 'in this chat' : 'in another chat'}, for ${last.decisions.join(', ')}: ${last.answer}`
 }
 
 /** What is answered to that, by how it stands now. */

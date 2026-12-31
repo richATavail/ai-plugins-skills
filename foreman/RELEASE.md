@@ -2,6 +2,12 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.1**
+
+- It comes with ledger-pane 3.15.1, where `/ledger notifications` says what became of the last notification. In some chats they never reach the phone; this is there to find out why.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew.
+
 **New in 0.14.0**
 
 - **For when you are away from the computer:** with ledger-pane 3.15.0, which comes with this, `/ledger decisions` prints the open decisions in the chat, and your phone tells you when one waits. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#on-your-phone).

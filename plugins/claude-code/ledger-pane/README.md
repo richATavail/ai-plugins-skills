@@ -376,8 +376,8 @@ and, in Claude Code's `/config`, "Push when Claude decides". Without Remote Cont
 - Claude is not held up by it, sees nothing of it and spends no usage on it.
 - Your phone shows the question itself, also on its lock screen if you let it.
 - `/ledger notifications off` turns them off for all your projects at once, `/ledger notifications on` turns them on again, and
-  `/ledger notifications` says how it stands, when the last one was tried, and what Claude Code answered. All three work from
-  the phone. With foreman, `/foreman notifications off` does the same.
+  `/ledger notifications` says how it stands, and what became of the last one. All three work from the phone. With foreman,
+  `/foreman notifications off` does the same.
 
 Questions that stop Claude until you answer are not told of by this: for those, Claude Code has "Push when actions required" in its `/config`.
 
