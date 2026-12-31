@@ -44,11 +44,13 @@ fn ask(site: &Site, what: &str, more: &Value) -> Result<Value, String> {
 	for (key, value) in more.as_object().expect("it is an object") {
 		given[key] = value.clone();
 	}
+	let session = given["session"].as_str().expect("it is text").to_owned();
 	let mut asked = Command::new(env!("CARGO_BIN_EXE_foreman"))
 		.args(["plugin", what])
 		.env("HOME", site.home())
 		.env_remove("CLAUDECODE")
-		.env_remove("CLAUDE_CODE_SESSION_ID")
+		// As where Claude Code gives it to what its plugins start.
+		.env("CLAUDE_CODE_SESSION_ID", session)
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped())
@@ -418,6 +420,36 @@ fn several_that_look_start_a_step_once() {
 	until(&site, "▶ look");
 	let calls = site.file("calls");
 	assert_eq!(calls.lines().filter(|it| it.starts_with("--bg")).count(), 2);
+}
+
+/// Whichever chat's look begins the next step, its job is not that chat's.
+#[test]
+fn a_step_is_not_of_the_chat_whose_look_began_it() {
+	let site = Site::new();
+	site.set(&STEPS.replace("test -e done.txt", "sleep 20"));
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	site.tool("two", "state", &json!({}))
+		.expect("it coordinates too");
+	let record = rusqlite::Connection::open(foreman::ask::record(&site.home()))
+		.expect("it opens");
+	let ordered = || {
+		let mut asked = record
+			.prepare("SELECT session FROM jobs WHERE kind = 'quick'")
+			.expect("it is asked");
+		let rows = asked.query_map([], |row| row.get(0)).expect("rows");
+		rows.map(|it| it.expect("a row"))
+			.collect::<Vec<Option<String>>>()
+	};
+	let begun = Instant::now();
+	while ordered().is_empty() {
+		assert!(begun.elapsed() < Duration::from_secs(20), "never begun");
+		ask(&site, "tick", &json!({"session": "two"})).expect("it looks");
+		thread::sleep(Duration::from_millis(100));
+	}
+	assert_eq!(ordered(), [None]);
+	piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+		.expect("it is stopped");
 }
 
 /// The board says how far it is, though nobody told foreman anything. The person

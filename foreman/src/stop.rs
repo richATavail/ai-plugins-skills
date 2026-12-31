@@ -28,7 +28,11 @@ pub(crate) fn owner(read: &Connection, job: &Job) -> Option<(String, String)> {
 
 /// Whether a job is a session's to stop: it coordinates the work that the job is
 /// for, ordered the job, or coordinates the worker that did.
-fn is_its(read: &Connection, job: &Job, session: &str) -> Result<bool> {
+pub(crate) fn is_its(
+	read: &Connection,
+	job: &Job,
+	session: &str,
+) -> Result<bool> {
 	if owner(read, job).is_some_and(|(_, own)| own == session) {
 		return Ok(true);
 	}

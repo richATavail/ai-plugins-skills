@@ -1041,7 +1041,9 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 			lasting(most.as_secs())
 		);
 	}
-	let id = place(&mut store, &plan, order, usual)?;
+	let session = env::var("CLAUDE_CODE_SESSION_ID").ok();
+	let session = session.as_deref();
+	let id = place(&mut store, &plan, order, usual, session)?;
 	if let Some(given) = &given {
 		let write = store.write()?;
 		let job = job::find(&write, id)?;
@@ -1087,7 +1089,8 @@ pub fn enlist(
 ) -> Result<i64> {
 	let plan = plan(home, store, here, order)?;
 	let usual = line::usual(store.read(), &plan.project, &plan.command, "")?;
-	let id = place(store, &plan, order, usual)?;
+	// By nobody: whichever session's look came by is not the one that wants it.
+	let id = place(store, &plan, order, usual, None)?;
 	// It is not to end with this process, which only ordered it.
 	let write = store.write()?;
 	write.execute("UPDATE jobs SET watcher = NULL WHERE id = ?1", [id])?;
@@ -1098,12 +1101,13 @@ pub fn enlist(
 }
 
 /// Gives a job its place in line, with what it may take by what was asked for
-/// and by what the same took the last time.
+/// and by what the same took the last time. `session` is the one that orders it.
 fn place(
 	store: &mut Store,
 	plan: &Plan,
 	order: &Order,
 	usual: Option<line::Usual>,
+	session: Option<&str>,
 ) -> Result<i64> {
 	let host = order.host.clone().unwrap_or_default();
 	// Of what runs in a container only its own command was measured.
@@ -1124,7 +1128,7 @@ fn place(
 		store,
 		plan,
 		order,
-		&host,
+		(&host, session),
 		[
 			signed(expects),
 			most_bytes.map_or(-1, signed),
@@ -1268,7 +1272,7 @@ fn join(
 	store: &mut Store,
 	plan: &Plan,
 	order: &Order,
-	host: &str,
+	(host, session): (&str, Option<&str>),
 	[expects, most_bytes, most_seconds, cores]: [i64; 4],
 ) -> Result<i64> {
 	let Some(runner) = processes::own() else {
@@ -1304,13 +1308,15 @@ fn join(
 		.map(|id| job::find(&write, id))
 		.collect::<Result<_>>()?;
 	let kept = line::left(&same).first().copied();
-	let others: Vec<String> = same
-		.iter()
-		.filter(|it| Some(it.id) != kept)
-		.map(|it| it.id.to_string())
-		.collect();
-	// Else nobody but the person could take a try back.
-	let session = env::var("CLAUDE_CODE_SESSION_ID").ok();
+	// Of those that this session cannot stop it is told nothing.
+	let mut others = Vec::new();
+	if let Some(session) = session {
+		for it in same.iter().filter(|it| Some(it.id) != kept) {
+			if crate::stop::is_its(&write, it, session)? {
+				others.push(it.id.to_string());
+			}
+		}
+	}
 	let id = if let Some(id) = kept {
 		write.execute(
 			"UPDATE jobs SET runner = ?2, folder = ?3, expects = ?4,

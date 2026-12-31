@@ -1091,6 +1091,34 @@ fn a_computer_is_tried_without_a_piece() {
 	until("it runs there", || {
 		yard.jobs().get(1).is_some_and(|it| it.began_at.is_some())
 	});
+	// Of the same command in line a session hears only what it could stop.
+	let same: Vec<_> = ["one", "three", "three"]
+		.into_iter()
+		.zip(3_usize..)
+		.map(|(session, count)| {
+			let child = yard
+				.foreman(&yard.tree, &words)
+				.env("CLAUDE_CODE_SESSION_ID", session)
+				.spawn()
+				.expect("it starts");
+			until("it waits", || yard.jobs().len() == count);
+			child
+		})
+		.collect();
+	for (session, ids) in [("one", &["3"][..]), ("three", &["4", "5"])] {
+		let words = [&["stop"], ids].concat();
+		let mut stop = yard.foreman(&yard.tree, &words);
+		let (code, text) = done(stop.env("CLAUDE_CODE_SESSION_ID", session));
+		assert_eq!(code, 0, "{text}");
+	}
+	let texts: Vec<String> = same.into_iter().map(|it| ends(it).1).collect();
+	assert!(!texts[0].contains("in line already"), "{}", texts[0]);
+	assert!(!texts[1].contains("in line already"), "{}", texts[1]);
+	assert!(
+		texts[2].contains("1 job in line already: 4."),
+		"{}",
+		texts[2]
+	);
 	let stop = |session| {
 		let mut stop = yard.foreman(&yard.tree, &["stop", "2"]);
 		done(stop.env("CLAUDE_CODE_SESSION_ID", session))
