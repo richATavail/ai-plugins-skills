@@ -5029,7 +5029,7 @@ describe('a notification on the phone', () => {
   const PRESENT = { result: { pushSent: false, localSent: false, disabledReason: 'user_present' } }
 
   /** A chat whose decisions are kept, by their titles; `answer` is what Claude Code says to a push, and `settled` holds the titles of those that wait no more. */
-  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set(), isUnread = () => false, machine: Partial<Machine> = {}) => {
+  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set(), isUnread: () => boolean | Promise<never> = () => false, machine: Partial<Machine> = {}, isInteractive = true) => {
     const clock = mock.clock(on)
     const pushed: string[] = []
     on('tool.call', { tool: 'PushNotification' }, (_$, e) => {
@@ -5043,11 +5043,12 @@ describe('a notification on the phone', () => {
       const opened = /"title":"([^"]*)".*?"id":"(D-[0-9A-Z]{4})"/.exec(sql)
       if (sql.includes('INSERT INTO items') && opened !== null) kept.push({ title: opened[1] ?? '', id: opened[2] ?? '' })
       if (!isItemsLoad(sql)) return unasked(sql)
-      if (isUnread()) return null
+      const unread = isUnread()
+      if (unread !== false) return unread === true ? null : unread
       const open = kept.filter(({ title }) => !settled.has(title))
       return JSON.stringify(open.map(({ id, title }) => ({ ...ticketRow('', id, { reported_at: null }), kind: 'decision', title, status: 'open' })))
     }, undefined, undefined, undefined, { files: {}, signs, ...machine })
-    await start($)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive })
     /** What was kept of each, step by step. */
     const came = () => {
       const [, text] = signs.filter(([path]) => /[\\/]notifications[\\/][\w-]+\.json$/.test(path)).at(-1) ?? ['', '[]']
@@ -5116,7 +5117,7 @@ describe('a notification on the phone', () => {
     isUnread = true
     await clock.advance(62_000)
     expect(pushed).toEqual([])
-    expect(came()).toEqual(['Recorded.', 'Waits for its minute, or for ten after the one before it.', 'Not sent: the ledger could not be read.'])
+    expect(came()).toEqual(['Recorded.', 'Waits for its minute, or for ten after the one before it.', 'Due.', 'Not sent: the ledger could not be read.'])
     isUnread = false
     await clock.advance(62_000)
     expect(pushed.length).toBe(1)
@@ -5148,6 +5149,7 @@ describe('a notification on the phone', () => {
     expect(steps.map(line => line.replace(/^.*?D-\w+: /, ''))).toEqual([
       'Recorded.',
       'Waits for its minute, or for ten after the one before it.',
+      'Due.',
       'Handed to Claude Code.',
       'Claude Code answered: Not sent: you are here.',
     ])
@@ -5163,6 +5165,62 @@ describe('a notification on the phone', () => {
     await clock.advance(2_000)
     expect(came().at(-1)).toBe('Called off: you wrote in the chat.')
     expect(came()).toContain('Handed to Claude Code.')
+  })
+
+  test('one of two that is settled is said to be, and tries that repeat push nothing out', async ($, on) => {
+    const settled = new Set<string>()
+    const { clock, came } = await asking($, on, () => PRESENT, settled)
+    await callLedger($, { action: 'open', title: 'a' })
+    await callLedger($, { action: 'open', title: 'b' })
+    settled.add('a')
+    await clock.advance(130_000)
+    expect(came()).toContain('Not sent: answered or settled meanwhile.')
+    const before = came().length
+    await clock.advance(30 * 60_000)
+    expect(came().length).toBe(before)
+    expect(came()[0]).toBe('Recorded.')
+  })
+
+  test('one that the person was present for is tried again, however long the answer took', async ($, on) => {
+    let say: (answer: unknown) => void = () => undefined
+    const { clock, pushed } = await asking($, on, () => new Promise(resolve => (say = resolve)))
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(80_000)
+    say(PRESENT)
+    await clock.advance(70_000)
+    expect(pushed.length).toBe(2)
+  })
+
+  test('one of a chat in the background is told of once somebody comes to it', async ($, on) => {
+    const { clock, pushed } = await asking($, on, () => AWAY, new Set(), () => false, {}, false)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(5 * 60_000)
+    expect(pushed).toEqual([])
+    await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
+    await clock.advance(70_000)
+    expect(pushed.length).toBe(1)
+  })
+
+  test('what a chat noted before the plugin was loaded again is said, and of another chat nothing', async ($, on) => {
+    const steps = JSON.stringify([{ at: 1, decisions: ['D-AAAA'], what: 'Handed to Claude Code.' }])
+    let id = 's1'
+    await asking($, on, () => AWAY, new Set(), () => false, { files: { '/home/pat/.claude/ledger-pane/notifications/s1.json': steps }, id: () => id })
+    expect(await said($)).toContain('D-AAAA: Handed to Claude Code.')
+    await callLedger($, { action: 'open', title: 'a' })
+    expect(await said($)).toMatch(/D-AAAA: Handed[^]*Recorded/)
+    await $.session.end({ sessionId: 's1', reason: 'resume' } as Parameters<Engine['session']['end']>[0])
+    id = 's2'
+    expect(await said($)).toContain('recorded no decision')
+  })
+
+  test('one is sent though the ledger never answers again', async ($, on) => {
+    let isHanging = false
+    const { clock, pushed, came } = await asking($, on, () => AWAY, new Set(), () => (isHanging ? new Promise<never>(() => undefined) : false))
+    await callLedger($, { action: 'open', title: 'a' })
+    isHanging = true
+    await clock.advance(90_000)
+    expect(pushed.length).toBe(1)
+    expect(came()).toContain('The ledger did not answer, so this goes by what was last read of it.')
   })
 
   // In a chat of days none ever came, while in each new one they did.

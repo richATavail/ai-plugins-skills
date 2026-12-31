@@ -171,6 +171,8 @@ const LOOKUP_TIMEOUT_MS = 2_000
 // How many of the person's status commands run at a time.
 const CHECKS_AT_ONCE = 4
 const DAY_MS = 86_400_000
+/** The longest a notification waits for one answer; the ledger's program is stopped before. */
+const LONGEST_WAIT_MS = 20_000
 /** How long a session goes between two looks for what other sessions and tools wrote. */
 const LOOK_MS = 2_000
 
@@ -383,6 +385,7 @@ let pushes: Timer | null = null
 // What became of each, step by step, the newest last; and the end of what was
 // last written of that. In a file too, since a plugin loaded again forgets.
 let steps: readonly Step[] = []
+let areStepsRead = false
 let noting: Promise<void> | null = null
 let lastTold: { at: number; restMs: number } | null = null
 // The decisions that were printed in this chat, with when each had last been
@@ -3035,6 +3038,8 @@ function leaveChat(): void {
   usedAt = quietSince = ownTopic = keepsSince = asked = null
   hasLed = isCompacted = false
   lost.clear()
+  steps = []
+  areStepsRead = false
 }
 
 /** Goes on from the sign that the plugin gave of this very chat before it was loaded again. */
@@ -3263,13 +3268,18 @@ async function tellAway($: EngineInterface): Promise<void> {
     keepTelling($)
   }
   try {
-    const file = await inLedgerFolder($, NO_NOTIFICATIONS_FILE)
-    if (file === null || (await $.fs.exists(file))) {
+    noteStep($, asked.keys(), 'Due.')
+    const isOff = await within($, areNotificationsOff($), null)
+    if (isOff === null) throw new Error('Claude Code did not say whether the file is there that turns them off')
+    if (isOff) {
       lastTold = before
       noteStep($, asked.keys(), 'Not sent: notifications are off.')
       return
     }
-    if (!(await reload($))) {
+    // Where the ledger never answers, what was last read of it does: better told once too often than not at all.
+    const isRead = await within($, reload($), null)
+    if (isRead === null) noteStep($, asked.keys(), 'The ledger did not answer, so this goes by what was last read of it.')
+    if (isRead === false) {
       failed()
       noteStep($, asked.keys(), 'Not sent: the ledger could not be read.')
       return
@@ -3283,6 +3293,8 @@ async function tellAway($: EngineInterface): Promise<void> {
       return
     }
     const ids = waiting.map(({ id }) => id)
+    const gone = [...asked.keys()].filter(id => !ids.includes(id))
+    if (gone.length > 0) noteStep($, gone, 'Not sent: answered or settled meanwhile.')
     noteStep($, ids, 'Handed to Claude Code.')
     const answer: unknown = await $.tool.call({ tool: 'PushNotification', message: pushText(waiting), status: 'proactive' })
     const sent = sentBy(answer)
@@ -3317,23 +3329,40 @@ async function stepsFile($: EngineInterface): Promise<string | null> {
   return inLedgerFolder($, `${STEPS_FOLDER}/${await $.session.id()}.json`)
 }
 
+/** What `asked` comes to, or `other` where it takes longer than anything here should: a call that never ends must not keep a notification. */
+async function within<T, O>($: EngineInterface, asked: Promise<T>, other: O): Promise<T | O> {
+  return Promise.race([asked, $.clock.sleep(LONGEST_WAIT_MS).then(() => other)])
+}
+
+/** Whether the person turned the notifications off. Where that file would be is not known without a home folder, so nothing is sent. */
+async function areNotificationsOff($: EngineInterface): Promise<boolean> {
+  const file = await inLedgerFolder($, NO_NOTIFICATIONS_FILE)
+
+  return file === null || (await $.fs.exists(file))
+}
+
 /**
  * Notes a step of these decisions' notifications, for `/ledger notifications`:
- * of one that never comes, the last says how far it got. Nobody waits for it,
- * and that it cannot be written changes nothing else.
+ * of one that never comes, the last says how far it got. It is known at once,
+ * and written with nobody waiting; that it cannot be written changes nothing
+ * else. One that comes again, as while the person is at the terminal, takes the
+ * place of the one before.
  */
 function noteStep($: EngineInterface, decisions: Iterable<string>, what: string): void {
   const about = [...decisions]
+  steps = [...steps.filter(one => one.what !== what || one.decisions.join() !== about.join()), { at: Date.now(), decisions: about, what }].slice(-STEPS_KEPT)
   noting = (noting ?? Promise.resolve())
     .then(async () => {
       const file = await stepsFile($)
-      const isFirst = steps.length === 0
-      const before = isFirst ? await stepsBefore($, file).catch(() => []) : steps
-      const at = await $.clock.now()
-      steps = [...before, { at, decisions: about, what }].slice(-STEPS_KEPT)
+      const isFirst = !areStepsRead
+      if (isFirst) {
+        const before = await stepsBefore($, file).catch(() => [])
+        areStepsRead = true
+        steps = [...before, ...steps].slice(-STEPS_KEPT)
+      }
       if (file === null) return
       await $.fs.write(file, JSON.stringify(steps))
-      if (isFirst) await dropOldSteps($, file, at)
+      if (isFirst) await dropOldSteps($, file)
     })
     .catch((error: unknown) => $.ui.log(`ledger-pane: noting a step of a notification: ${String(error)}`, { to: 'debug' }))
 }
@@ -3344,17 +3373,20 @@ async function stepsBefore($: EngineInterface, file: string | null): Promise<rea
 }
 
 /** Takes away the steps of chats that noted none for long. */
-async function dropOldSteps($: EngineInterface, own: string, at: number): Promise<void> {
+async function dropOldSteps($: EngineInterface, own: string): Promise<void> {
   const folder = own.slice(0, own.lastIndexOf('/'))
+  const at = await $.clock.now()
   for (const file of await $.fs.list(folder)) {
-    if (file.name.endsWith('.json') && file.kind === 'file' && at - file.mtimeMs > 7 * DAY_MS) await $.fs.remove(`${folder}/${file.name}`)
+    if (file.name.endsWith('.json') && file.kind === 'file' && !own.endsWith(`/${file.name}`) && at - file.mtimeMs > 7 * DAY_MS) await $.fs.remove(`${folder}/${file.name}`)
   }
 }
 
 /** What became of this chat's last notifications, in words. */
 async function sayLastSteps($: EngineInterface): Promise<string> {
   try {
-    return stepsWords(steps.length > 0 ? steps : await stepsBefore($, await stepsFile($)))
+    const before = areStepsRead ? [] : await within($, stepsFile($).then(file => stepsBefore($, file)), [])
+
+    return stepsWords([...before, ...steps])
   } catch (error) {
     return `What became of the last ones could not be read: ${plainReason(error instanceof Error ? error.message : String(error))}`
   }
