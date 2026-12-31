@@ -86,7 +86,7 @@ import {
   toolRequest,
 } from './model.ts'
 import type { PlacedAnswer } from './model.ts'
-import type { LastOne } from './notify.ts'
+import type { Step } from './notify.ts'
 import { isWholePath, windowsPath } from './paths.ts'
 import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
 import { goalsOf, labels } from './links.ts'
@@ -95,20 +95,21 @@ import { decisionsIn, decisionsText, isByNumber, typedAnswers, typedNote } from 
 import type { Asked, Taken, Typed } from './decisions.ts'
 import {
   GAP_MS,
-  LAST_NOTIFICATION_FILE,
   MOST_TRIES,
   NO_NOTIFICATIONS_FILE,
   WAIT_MS,
+  STEPS_FOLDER,
+  STEPS_KEPT,
   answerWords,
   isDue,
   isFromPerson,
   isWaiting,
-  lastOneWords,
   notificationsIn,
   notificationsWords,
   pushText,
-  readLastOne,
+  readSteps,
   sentBy,
+  stepsWords,
 } from './notify.ts'
 import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
 import * as store from './store.ts'
@@ -376,6 +377,13 @@ const untold = new Map<string, number | null>()
 let timesHere = 0
 // How many notifications failed in a row.
 let failedTries = 0
+// By what they are told: a timer of its own, so that nothing else the plugin
+// looks for can hold it up; it runs only while one is to be told.
+let pushes: Timer | null = null
+// What became of each, step by step, the newest last; and the end of what was
+// last written of that. In a file too, since a plugin loaded again forgets.
+let steps: readonly Step[] = []
+let noting: Promise<void> | null = null
 let lastTold: { at: number; restMs: number } | null = null
 // The decisions that were printed in this chat, with when each had last been
 // edited: the number of an option says nothing once the options are others.
@@ -1230,6 +1238,8 @@ async function serveTool(
         // Nothing more of it here: Claude goes on, and a look sees to the rest.
         untold.set(id, null)
         failedTries = 0
+        noteStep($, [id], 'Recorded.')
+        keepTelling($)
         return { result: `Opened ${id}. Resolve it with this id once the person answers.` }
       }
       case 'edit': {
@@ -1595,7 +1605,7 @@ async function listDecisions($: EngineInterface, asked: Asked): Promise<string> 
   // Whoever reads them here need not be told of them.
   for (const item of shown) {
     listed.set(item.id, item.editedAt)
-    untold.delete(item.id)
+    if (untold.delete(item.id)) noteStep($, [item.id], 'Called off: you had it printed.')
   }
 
   return text
@@ -3213,8 +3223,6 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
     await holdBack($)
     seeToAsked($, files)
     await giveSign($)
-    // Left to run: nobody waits for a notification, however long it takes.
-    if (untold.size > 0) void tellAway($).catch((error: unknown) => $.ui.log(`ledger-pane: sending a notification: ${String(error)}`, { to: 'debug' }))
   } catch (error) {
     $.ui.log(`ledger-pane: looking for changes to the ledger: ${String(error)}`, { to: 'debug' })
   } finally {
@@ -3232,8 +3240,7 @@ async function tellAway($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
   const fresh = [...untold].filter(([, since]) => since === null).map(([id]) => id)
   for (const id of fresh) untold.set(id, at)
-  // Not waited for, as nothing here may take another look's place. Of one that never comes, this says how far it got.
-  if (fresh.length > 0) void keepLastOne($, at, fresh, 'It waits for its minute, or for ten after the one before it.')
+  if (fresh.length > 0) noteStep($, fresh, 'Waits for its minute, or for ten after the one before it.')
   const asked = new Map([...untold].map(([id, since]) => [id, since ?? at] as const))
   if (!isDue(at, Math.min(...asked.values()), lastTold)) return
   // Before anything is waited for, so that no other look sends it too.
@@ -3251,18 +3258,20 @@ async function tellAway($: EngineInterface): Promise<void> {
   }
   const tryAgain = (ids: Iterable<string>): void => {
     lastTold = { at, restMs: WAIT_MS }
-    if (timesHere === seen) for (const id of ids) untold.set(id, asked.get(id) ?? at)
+    if (timesHere !== seen) return
+    for (const id of ids) untold.set(id, asked.get(id) ?? at)
+    keepTelling($)
   }
   try {
     const file = await inLedgerFolder($, NO_NOTIFICATIONS_FILE)
     if (file === null || (await $.fs.exists(file))) {
       lastTold = before
-      await keepLastOne($, at, [...asked.keys()], 'Nothing was sent: notifications were off.')
+      noteStep($, asked.keys(), 'Not sent: notifications are off.')
       return
     }
     if (!(await reload($))) {
       failed()
-      await keepLastOne($, at, [...asked.keys()], 'The ledger could not be read, so nothing was sent.')
+      noteStep($, asked.keys(), 'Not sent: the ledger could not be read.')
       return
     }
     const project = link?.key.project
@@ -3270,46 +3279,88 @@ async function tellAway($: EngineInterface): Promise<void> {
     const waiting = items.filter((item): item is DecisionItem => item.kind === 'decision' && item.project === project && asked.has(item.id) && isWaiting(item))
     if (waiting.length === 0 || timesHere !== seen) {
       lastTold = before
-      await keepLastOne($, at, [...asked.keys()], 'Nothing was sent: they were answered or settled, or you wrote meanwhile.')
+      noteStep($, asked.keys(), 'Not sent: answered or settled, or you wrote meanwhile.')
       return
     }
+    const ids = waiting.map(({ id }) => id)
+    noteStep($, ids, 'Handed to Claude Code.')
     const answer: unknown = await $.tool.call({ tool: 'PushNotification', message: pushText(waiting), status: 'proactive' })
     const sent = sentBy(answer)
     failedTries = 0
-    if (sent === 'later') tryAgain(waiting.map(({ id }) => id))
+    noteStep($, ids, `Claude Code answered: ${answerWords(answer)}`)
+    if (sent === 'later') tryAgain(ids)
     else if (sent === 'never') lastTold = before
-    await keepLastOne($, at, waiting.map(({ id }) => id), answerWords(answer))
   } catch (error) {
     failed()
-    await keepLastOne($, at, [...asked.keys()], `It failed: ${plainReason(error instanceof Error ? error.message : String(error))}`)
+    noteStep($, asked.keys(), `Failed: ${plainReason(error instanceof Error ? error.message : String(error))}`)
     throw error
   }
 }
 
-/** Keeps what became of the last notification, for `/ledger notifications`. That it cannot be kept changes nothing else. */
-async function keepLastOne($: EngineInterface, at: number, decisions: readonly string[], answer: string): Promise<void> {
-  try {
-    const file = await inLedgerFolder($, LAST_NOTIFICATION_FILE)
-    const last: LastOne = { at, chat: await $.session.id(), decisions, answer }
-    if (file !== null) await $.fs.write(file, JSON.stringify(last))
-  } catch (error) {
-    $.ui.log(`ledger-pane: keeping what became of a notification: ${String(error)}`, { to: 'debug' })
+/** Has the decisions that wait to be told seen to every few moments, for as long as there are any. */
+function keepTelling($: EngineInterface): void {
+  if (pushes !== null) return
+  const timer = $.clock.every(LOOK_MS, () => {
+    // Of what a chat in the background asks nobody is told, unless somebody comes to it.
+    if (untold.size === 0 || !isInteractive) {
+      timer.cancel()
+      if (pushes === timer) pushes = null
+      return
+    }
+    void tellAway($).catch((error: unknown) => $.ui.log(`ledger-pane: sending a notification: ${String(error)}`, { to: 'debug' }))
+  })
+  pushes = timer
+}
+
+/** Where the steps of this chat's notifications are kept, by themselves, so that no other chat writes over them. */
+async function stepsFile($: EngineInterface): Promise<string | null> {
+  return inLedgerFolder($, `${STEPS_FOLDER}/${await $.session.id()}.json`)
+}
+
+/**
+ * Notes a step of these decisions' notifications, for `/ledger notifications`:
+ * of one that never comes, the last says how far it got. Nobody waits for it,
+ * and that it cannot be written changes nothing else.
+ */
+function noteStep($: EngineInterface, decisions: Iterable<string>, what: string): void {
+  const about = [...decisions]
+  noting = (noting ?? Promise.resolve())
+    .then(async () => {
+      const file = await stepsFile($)
+      const isFirst = steps.length === 0
+      const before = isFirst ? await stepsBefore($, file).catch(() => []) : steps
+      const at = await $.clock.now()
+      steps = [...before, { at, decisions: about, what }].slice(-STEPS_KEPT)
+      if (file === null) return
+      await $.fs.write(file, JSON.stringify(steps))
+      if (isFirst) await dropOldSteps($, file, at)
+    })
+    .catch((error: unknown) => $.ui.log(`ledger-pane: noting a step of a notification: ${String(error)}`, { to: 'debug' }))
+}
+
+/** The steps that were kept before the plugin was loaded, none where there is no file; one that holds something else is an error. */
+async function stepsBefore($: EngineInterface, file: string | null): Promise<readonly Step[]> {
+  return file !== null && (await $.fs.exists(file)) ? readSteps(String(await $.fs.read(file))) : []
+}
+
+/** Takes away the steps of chats that noted none for long. */
+async function dropOldSteps($: EngineInterface, own: string, at: number): Promise<void> {
+  const folder = own.slice(0, own.lastIndexOf('/'))
+  for (const file of await $.fs.list(folder)) {
+    if (file.name.endsWith('.json') && file.kind === 'file' && at - file.mtimeMs > 7 * DAY_MS) await $.fs.remove(`${folder}/${file.name}`)
   }
 }
 
-/** What became of the last notification, in words; that it cannot be read is no reason to say nothing of the rest. */
-async function sayLastOne($: EngineInterface): Promise<string> {
+/** What became of this chat's last notifications, in words. */
+async function sayLastSteps($: EngineInterface): Promise<string> {
   try {
-    const file = await inLedgerFolder($, LAST_NOTIFICATION_FILE)
-    const text = file !== null && (await $.fs.exists(file)) ? String(await $.fs.read(file)) : null
-
-    return lastOneWords(text === null ? null : readLastOne(text), await $.session.id())
+    return stepsWords(steps.length > 0 ? steps : await stepsBefore($, await stepsFile($)))
   } catch (error) {
-    return `What became of the last one could not be read: ${plainReason(error instanceof Error ? error.message : String(error))}`
+    return `What became of the last ones could not be read: ${plainReason(error instanceof Error ? error.message : String(error))}`
   }
 }
 
-/** /ledger notifications: turns them on or off for good, in every chat at once, or says how it stands, and what became of the last one. */
+/** /ledger notifications: turns them on or off for good, in every chat at once, or says how it stands, and what became of the last ones. */
 async function turnNotifications($: EngineInterface, to: 'on' | 'off' | 'say'): Promise<string> {
   const file = await inLedgerFolder($, NO_NOTIFICATIONS_FILE)
   try {
@@ -3319,7 +3370,7 @@ async function turnNotifications($: EngineInterface, to: 'on' | 'off' | 'say'): 
     else if (to === 'on' && isOff) await $.fs.remove(file)
 
     const words = notificationsWords(to === 'say' ? !isOff : to === 'on')
-    return to === 'say' ? `${words}\n\n${await sayLastOne($)}` : words
+    return to === 'say' ? `${words}\n\n${await sayLastSteps($)}` : words
   } catch (error) {
     return `The notifications could not be changed: ${plainReason(error instanceof Error ? error.message : String(error))}`
   }
@@ -3518,6 +3569,7 @@ export const register: Register = (on, options) => {
     if (!isInteractive) void reload($).then(() => noteBatch($)).catch(() => undefined)
     isInteractive = true
     keepLooking($)
+    if (untold.size > 0) keepTelling($)
 
     return next(e)
   })
@@ -3619,6 +3671,7 @@ export const register: Register = (on, options) => {
     // Whoever writes here has seen what was asked before.
     if (isFromPerson(e.origin)) {
       timesHere++
+      if (untold.size > 0) noteStep($, [...untold.keys()], 'Called off: you wrote in the chat.')
       untold.clear()
     }
     let context: string[] = []

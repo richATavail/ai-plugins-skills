@@ -5029,7 +5029,7 @@ describe('a notification on the phone', () => {
   const PRESENT = { result: { pushSent: false, localSent: false, disabledReason: 'user_present' } }
 
   /** A chat whose decisions are kept, by their titles; `answer` is what Claude Code says to a push, and `settled` holds the titles of those that wait no more. */
-  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set(), isUnread = () => false) => {
+  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set(), isUnread = () => false, machine: Partial<Machine> = {}) => {
     const clock = mock.clock(on)
     const pushed: string[] = []
     on('tool.call', { tool: 'PushNotification' }, (_$, e) => {
@@ -5046,10 +5046,13 @@ describe('a notification on the phone', () => {
       if (isUnread()) return null
       const open = kept.filter(({ title }) => !settled.has(title))
       return JSON.stringify(open.map(({ id, title }) => ({ ...ticketRow('', id, { reported_at: null }), kind: 'decision', title, status: 'open' })))
-    }, undefined, undefined, undefined, { files: {}, signs })
+    }, undefined, undefined, undefined, { files: {}, signs, ...machine })
     await start($)
-    /** What was kept of each that was tried. */
-    const came = () => signs.filter(([path]) => path.endsWith('/last-notification.json')).map(([, text]) => (JSON.parse(text) as { answer: string }).answer)
+    /** What was kept of each, step by step. */
+    const came = () => {
+      const [, text] = signs.filter(([path]) => /[\\/]notifications[\\/][\w-]+\.json$/.test(path)).at(-1) ?? ['', '[]']
+      return (JSON.parse(text) as { what: string }[]).map(({ what }) => what)
+    }
     return { clock, pushed, came }
   }
 
@@ -5113,16 +5116,67 @@ describe('a notification on the phone', () => {
     isUnread = true
     await clock.advance(62_000)
     expect(pushed).toEqual([])
-    expect(came()).toEqual(['It waits for its minute, or for ten after the one before it.', 'The ledger could not be read, so nothing was sent.'])
+    expect(came()).toEqual(['Recorded.', 'Waits for its minute, or for ten after the one before it.', 'Not sent: the ledger could not be read.'])
     isUnread = false
     await clock.advance(62_000)
     expect(pushed.length).toBe(1)
-    expect(came().at(-1)).toMatch(/^It failed: /)
+    expect(came().at(-1)).toMatch(/^Failed: /)
     isFailing = false
     await clock.advance(62_000)
     expect(pushed.length).toBe(2)
     await clock.advance(30 * 60_000)
     expect(pushed.length).toBe(2)
+  })
+
+  /** Types `/ledger notifications`, and gives what is said. */
+  const said = async ($: Engine): Promise<string> => {
+    const { text } = await $.command.run({
+      command: 'ledger',
+      args: 'notifications',
+      origin: { kind: 'bridge' },
+      presentation: { isFullscreen: false, columns: 80 },
+    } as Parameters<Engine['command']['run']>[0])
+    return String(text)
+  }
+
+  test('the person is told step by step how far one got', async ($, on) => {
+    const { clock } = await asking($, on, () => ({ ...PRESENT, text: 'Not sent: you are here.' }))
+    expect(await said($)).toContain('recorded no decision')
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(62_000)
+    const steps = (await said($)).split('\n').filter(line => line.startsWith('- '))
+    expect(steps.map(line => line.replace(/^.*?D-\w+: /, ''))).toEqual([
+      'Recorded.',
+      'Waits for its minute, or for ten after the one before it.',
+      'Handed to Claude Code.',
+      'Claude Code answered: Not sent: you are here.',
+    ])
+  })
+
+  test('one that Claude Code never answers is seen to be with it, and one called off is said to be', async ($, on) => {
+    const { clock, came } = await asking($, on, () => new Promise(() => undefined))
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(62_000)
+    expect(came().at(-1)).toBe('Handed to Claude Code.')
+    await callLedger($, { action: 'open', title: 'b' })
+    await $.prompt.submit({ text: 'go on', origin: { kind: 'bridge' }, wait: true })
+    await clock.advance(2_000)
+    expect(came().at(-1)).toBe('Called off: you wrote in the chat.')
+    expect(came()).toContain('Handed to Claude Code.')
+  })
+
+  // In a chat of days none ever came, while in each new one they did.
+  test('one is sent though another look of the plugin never ends', async ($, on) => {
+    let isHanging = false
+    const stating = (): Promise<void> => (isHanging ? new Promise(() => undefined) : Promise.resolve())
+    const { clock, pushed } = await asking($, on, () => AWAY, new Set(), () => false, { stating })
+    await callLedger($, { action: 'open', title: 'a' })
+    // One look that never ends, and with it all that would come after it.
+    isHanging = true
+    await clock.advance(4_000)
+    isHanging = false
+    await clock.advance(70_000)
+    expect(pushed.length).toBe(1)
   })
 
   test('one that always fails is let go after a few tries', async ($, on) => {

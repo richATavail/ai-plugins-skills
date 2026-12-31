@@ -2,7 +2,8 @@ ledger-pane keeps the decisions and tickets waiting on you when you work with AI
 
 **New in 3.15.1**
 
-- **`/ledger notifications` says what became of the last one:** for which decision it was, when, and what Claude Code answered. In some chats the notifications of 3.15.0 never reach the phone. The cause is not known yet, and this is there to find it.
+- **In some chats the notifications of 3.15.0 never reached the phone.** They now have a timer of their own, so that nothing else the plugin does can hold them up. Whether that was the cause is not proven yet.
+- **`/ledger notifications` says step by step what became of the chat's last ones,** up to what Claude Code answered. If one does not reach you, look there.
 
 After the update, type `/reload-plugins` in every open chat.
 

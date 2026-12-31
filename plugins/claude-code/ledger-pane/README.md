@@ -373,10 +373,11 @@ and, in Claude Code's `/config`, "Push when Claude decides". Without Remote Cont
 
 - It comes a minute after the decision was recorded, if that still waits and you wrote nothing in the chat since. Several become one, and
   each chat sends at most one in ten minutes. While you are at the terminal none is sent; it follows if you leave without an answer.
+  Claude Code goes by whether the chat's window has the focus, so click on another window before you go.
 - Claude is not held up by it, sees nothing of it and spends no usage on it.
 - Your phone shows the question itself, also on its lock screen if you let it.
 - `/ledger notifications off` turns them off for all your projects at once, `/ledger notifications on` turns them on again, and
-  `/ledger notifications` says how it stands, and what became of the last one. All three work from the phone. With foreman,
+  `/ledger notifications` says how it stands, and what became of the chat's last ones. All three work from the phone. With foreman,
   `/foreman notifications off` does the same.
 
 Questions that stop Claude until you answer are not told of by this: for those, Claude Code has "Push when actions required" in its `/config`.

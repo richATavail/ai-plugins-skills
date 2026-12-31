@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { DecisionItem } from '../types'
-import { GAP_MS, WAIT_MS, isDue, isFromPerson, answerWords, isWaiting, lastOneWords, notificationsIn, notificationsWords, pushText, readLastOne, sentBy } from './notify.ts'
+import { GAP_MS, WAIT_MS, isDue, isFromPerson, answerWords, isWaiting, notificationsIn, notificationsWords, pushText, readSteps, sentBy, stepsWords } from './notify.ts'
 
 /** An open decision with this question. */
 const decision = (title: string, overrides: Partial<DecisionItem> = {}): DecisionItem =>
@@ -14,14 +14,13 @@ test('only words of its own are for the notifications', () => {
   expect(notificationsWords(false)).toContain('/ledger notifications on')
 })
 
-test('what became of the last one is kept, and said in words', () => {
-  const at = new Date(2026, 11, 31, 8, 59).getTime()
-  const last = { at, chat: 's1', decisions: ['D-AAAA', 'D-BBBB'], answer: 'Mobile push requested.' }
-  expect(readLastOne(JSON.stringify(last))).toEqual(last)
-  for (const other of ['', '{', 'null', '[]', '{"at":"x"}']) expect(readLastOne(other)).toBeNull()
-  expect(lastOneWords(last, 's1')).toBe('The last word on one is of 2026-12-31 at 08:59, in this chat, for D-AAAA, D-BBBB: Mobile push requested.')
-  expect(lastOneWords(last, 's2')).toContain('in another chat')
-  expect(lastOneWords(null, 's1')).toBe('None was due yet.')
+test('what became of the last ones is kept, and said in words', () => {
+  const at = new Date(2026, 11, 31, 8, 59, 7).getTime()
+  const steps = [{ at, decisions: ['D-AAAA', 'D-BBBB'], what: 'Handed to Claude Code.' }]
+  expect(readSteps(JSON.stringify(steps))).toEqual(steps)
+  for (const other of ['', '{', 'null', '{}', '[null]', '[{"at":"x"}]']) expect(() => readSteps(other)).toThrow()
+  expect(stepsWords(steps)).toBe('The last of this chat:\n- 12-31 08:59:07 D-AAAA, D-BBBB: Handed to Claude Code.')
+  expect(stepsWords([])).toContain('no decision')
   expect(answerWords({ result: {}, text: 'Not sent.' })).toBe('Not sent.')
   expect(answerWords({ deny: 'by a rule' })).toBe('Refused: by a rule')
   expect(answerWords(undefined)).toBe('nothing')

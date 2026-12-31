@@ -4,7 +4,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.14.1**
 
-- It comes with ledger-pane 3.15.1, where `/ledger notifications` says what became of the last notification. In some chats they never reach the phone; this is there to find out why.
+- It comes with ledger-pane 3.15.1. In some chats its notifications never reached the phone: they now have a timer of their own, and `/ledger notifications` says step by step what became of the last ones.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew.
 
