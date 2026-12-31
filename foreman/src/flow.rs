@@ -1991,6 +1991,32 @@ mod tests {
 		assert_eq!(makers(&[("review", None), ("last", None)]), "");
 	}
 
+	/// A step that changes the code each time does not have it go round for
+	/// ever.
+	#[test]
+	fn what_never_settles_stops() {
+		let passed = Some(Outcome::Passed);
+		let mut runs = vec![on("0", run(1, "build", None, passed))];
+		for round in 0..9_i64 {
+			let now = format!("tree {round}");
+			match next_on(&runs, &now) {
+				Next::Begin(step, None) => {
+					runs.push(on(&now, run(round + 2, &step, None, passed)));
+				}
+				Next::Stop(why) => {
+					assert!(
+						why.contains("the code changed after each"),
+						"{why}"
+					);
+					assert!(round < 5, "{round}");
+					return;
+				}
+				other => panic!("{other:?}"),
+			}
+		}
+		panic!("it goes on and on");
+	}
+
 	#[test]
 	fn the_board_says_which_step_it_is_at() {
 		let it = flow(vec![
