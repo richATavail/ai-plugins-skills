@@ -7,7 +7,11 @@
 //! care, and what else it says is ignored. A linked worktree goes by the files
 //! of the main checkout, since git copies no untracked one.
 
-use std::{collections::BTreeMap, io, path::Path};
+use std::{
+	collections::BTreeMap,
+	io,
+	path::{Path, PathBuf},
+};
 
 use toml::{Table, Value};
 use tool_screen::settings::{Given, Origin, change, flat};
@@ -50,6 +54,8 @@ pub struct Program {
 /// What is in force for a project.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
+	/// The top folder of the project that these are for.
+	pub root: PathBuf,
 	/// How much memory all jobs together may hold, in bytes; `None` for three
 	/// quarters of the computer's.
 	pub share: Option<u64>,
@@ -155,6 +161,7 @@ pub struct Settings {
 impl Default for Settings {
 	fn default() -> Self {
 		Self {
+			root: PathBuf::new(),
 			share: None,
 			cores: None,
 			wait_minutes: 10,
@@ -1082,7 +1089,10 @@ impl Settings {
 	/// person's own folder.
 	#[must_use]
 	pub fn of(home: &Path, root: &Path) -> Self {
-		let mut settings = Self::default();
+		let mut settings = Self {
+			root: root.to_path_buf(),
+			..Self::default()
+		};
 		let own = home.join(".claude/foreman.toml");
 		settings.take(&own, "~/.claude/foreman.toml", false);
 		// A project may be the home folder itself, whose file is the
@@ -1743,7 +1753,12 @@ mod tests {
 
 	#[test]
 	fn nothing_set_is_the_usual() {
-		assert_eq!(from("", "", ""), Settings::default());
+		let settings = from("", "", "");
+		let usual = Settings {
+			root: settings.root.clone(),
+			..Settings::default()
+		};
+		assert_eq!(settings, usual);
 	}
 
 	#[test]

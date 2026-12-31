@@ -585,10 +585,9 @@ CREATE INDEX flow_runs_of ON flow_runs (project, piece);
 CREATE INDEX flow_runs_by ON flow_runs (worker);
 PRAGMA user_version = 16;
 ",
-	// Whoever does not know these leaves them empty, which counts as not known.
+	// Whoever does not know this leaves it empty, which counts as not known.
 	"
 ALTER TABLE flow_runs ADD COLUMN began_tree TEXT;
-ALTER TABLE flow_runs ADD COLUMN has_changed INTEGER;
 PRAGMA user_version = 17;
 ",
 ];

@@ -44,7 +44,8 @@ W-14 Search           stopped: quick failed twice, the orchestrator has it
 - **Beginning.** The orchestrator starts the piece with a task and says that it goes by its workflow. That is all it has to say.
 - **Going on.** When a step passes, foreman starts the next. When one fails, the step named in `if_failed` gets what it found, and then the
   failed one is done again. If it fails a second time, the workflow stops and the orchestrator gets both results.
-  Whatever had passed on the code from before that mend is done again as well, so that "ready" is true of the code as it is.
+  Whatever had passed on other code than there is now is done again as well, so that "ready" is true of the code as it is. For that
+  foreman keeps with each run the code that it began with. To follow only the mends was tried first, and missed what is changed by hand.
 - **The result of a step** is read, not reported: a job's exit code; what adversarial-review recorded for a review; for any other agent a
   last line that says `passed` or `failed`. If that line is missing, the result is unknown, and unknown never counts as passed: the
   orchestrator gets it.

@@ -4,10 +4,11 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.13.1**
 
-- **Workers in the background start where `claude` is not on the search path,** as in a chat inside an editor that was opened from the Dock. In 0.13.0 such a start said only that Claude Code "did not say yet whether it began", nothing came of it, and the piece was not free any more. foreman now looks too where Claude Code is usually installed, and where a start fails it says why at once. One of which nothing can be learned for five minutes is told of, with the reason, and its piece is free.
-- **Ready to merge means that the code as it is passed every step.** In 0.13.0 only the step that had failed was done again after a mend, so a mend for the full checks was not reviewed. Now the checks and reviews that had passed before the mend are done again too, where it changed the code. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#pieces-that-go-by-themselves).
+- **Workers in the background start where Claude Code lies in your own folder,** as its installer has it in `~/.local/bin`. foreman 0.13.0 did not take it from there. In a chat of a terminal it found another way, and in a chat inside an editor it did not: such a start said only that Claude Code "did not say yet whether it began", nothing came of it, and the piece was not free any more. foreman now takes `claude` from the search path, and looks where it is usually installed too, since an app that is opened from the Dock has a short one.
+- **A start that fails says why at once.** One of which nothing can be learned for five minutes is told of, with the reason, and its piece is free.
+- **Ready to merge means that the code as it is passed every step.** In 0.13.0 only the step that had failed was done again after a mend, so a mend for the full checks was not reviewed. Now a check or a review is done again wherever the code is another than the one it saw, whoever changed it: a step that mends, a reviewer, or you by hand. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#pieces-that-go-by-themselves).
 
-A worker that hangs since 0.13.0 is told of soon after the update, and can be stopped with `x`. After the update, type `/reload-plugins` in every open chat, and open the view anew. The record gets two new columns.
+A worker that hangs since 0.13.0 is told of soon after the update, and can be stopped with `x`. After the update, type `/reload-plugins` in every open chat, and open the view anew. The record gets a new column.
 
 **New in 0.13.0**
 

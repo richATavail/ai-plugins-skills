@@ -231,13 +231,13 @@ fn installed(home: &Path) -> Option<PathBuf> {
 fn program(home: &Path, settings: &Settings) -> Result<PathBuf> {
 	let places = Places::here(Some(home.to_path_buf()));
 	let name = settings.background_program.as_deref().unwrap_or("claude");
-	match editor::program(home, name, &places) {
+	match editor::program(&settings.root, name, &places) {
 		Ok(path) => Ok(path),
 		// A chat says which program it runs itself.
 		Err(_) if settings.background_program.is_none() => {
 			let own = env::var_os("CLAUDE_CODE_EXECPATH").map(PathBuf::from);
 			let own = own.filter(|it| it.is_file());
-			installed(home).or(own).map_or_else(
+			own.or_else(|| installed(home)).map_or_else(
 				|| {
 					refused(
 						"Claude Code's program is not found: the person can \
@@ -633,6 +633,8 @@ pub fn launch(
 	let settings = &ready.settings;
 	let words: Vec<&str> = ready.words.iter().map(String::as_str).collect();
 	let said = claude(home, settings, &ready.folder, &words);
+	// It did as it was told, and may have begun one though it does not say so.
+	let is_heard = said.is_ok();
 	let said = said.and_then(|said| {
 		id_in(&said).map_or_else(
 			|| {
@@ -650,7 +652,7 @@ pub fn launch(
 		Err(why) => {
 			let is_late = why.to_string().contains(link::TOO_LONG);
 			let Ok(listed) = listed(home, settings) else {
-				if is_late {
+				if is_late || is_heard {
 					return Ok(false);
 				}
 				// It was refused, or there is no such program.
@@ -992,12 +994,13 @@ fn go_on(
 		}
 		Err(why) => {
 			// It may go on all the same, as where it took too long.
+			let is_late = why.to_string().contains(link::TOO_LONG);
 			let Ok(all) = listed(home, settings) else {
-				return Ok(());
+				return if is_late { Ok(()) } else { Err(why) };
 			};
 			let it = all.iter().find(|it| it.id == own.job);
 			if it.is_none_or(|it| it.does().is_over()) {
-				if why.to_string().contains(link::TOO_LONG) {
+				if is_late {
 					// It may still go on: a later look finds out.
 					return Ok(());
 				}
@@ -1103,16 +1106,21 @@ pub(super) fn update(
 		Ok(listed) => listed,
 		Err(why) => {
 			let is_lost = |it: &&mut Worker| {
-				it.is_between()
-					&& it.own.as_ref().is_some_and(|own| own.job.is_empty())
-					&& now.0 - it.seen_at.0 >= UNASKED_MS
+				it.is_between() && now.0 - it.seen_at.0 >= UNASKED_MS
 			};
 			for worker in all.iter_mut().filter(is_lost) {
-				if let Some(own) = &mut worker.own {
-					own.does = Does::Failed;
-				}
+				let Some(own) = &mut worker.own else { continue };
+				own.does = if own.does == Does::Ends {
+					Does::Stopped
+				} else {
+					Does::Failed
+				};
+				// What it was being told may not have reached it.
+				let before = worker.said.take();
+				let before =
+					before.map_or_else(String::new, |it| format!("{it} Then "));
 				worker.said = Some(format!(
-					"Claude Code cannot be asked whether it began: {why}. See \
+					"{before}Claude Code cannot be asked about it: {why}. See \
 					 with \"claude agents\" whether it is there"
 				));
 			}

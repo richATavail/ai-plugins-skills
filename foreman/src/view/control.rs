@@ -205,6 +205,8 @@ pub(crate) enum Act {
 	StopWorker(i64),
 	/// To have a piece not go on by itself, with what runs of it.
 	StopFlow(PieceId),
+	/// To ask whether it is to go on by itself, and with which step.
+	AskGoOn(PieceId),
 	/// To have it go on by itself.
 	GoOn(PieceId),
 	/// To end a standing approval.
@@ -971,11 +973,7 @@ impl Control {
 				let flow = found.state.flow(id)?;
 				match flow.state {
 					flow::State::Stopped => {
-						let question = format!(
-							"Have {id} go on by itself, with {}?",
-							flow.steps[flow.at() - 1]
-						);
-						self.ask(question, Act::GoOn(id));
+						return Some(Act::AskGoOn(id));
 					}
 					flow::State::Goes => {
 						self.say("It goes by itself. x stops that.", false)

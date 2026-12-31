@@ -7,7 +7,7 @@ use std::{
 	fs,
 	io::Write as _,
 	os::unix::fs::PermissionsExt as _,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	process::{Command, Stdio},
 	thread,
 	time::{Duration, Instant},
@@ -22,7 +22,7 @@ use crate::common::Ground;
 /// does, and says what the real one says. A file `slow.<word>` has it take that
 /// many seconds the next time that it is called so, `late` has a list arrive that
 /// many seconds after it was made, and `unreadable` has it give
-/// no list once.
+/// no list once, and `nameless` has it not say which session it started.
 const CLAUDE: &str = r#"#!/bin/sh
 at=$(dirname "$0")
 printf '%s\n' "$*" >>"$at/calls"
@@ -84,6 +84,7 @@ attach)
 	pwd >"$at/folder.$id"
 	printf '%s\n' "$@" >"$at/args.$id"
 	[ -z "$CLAUDE_CODE_CHILD_SESSION" ] || : >"$at/not-clean"
+	[ ! -e "$at/nameless" ] || { echo "started"; exit; }
 	echo "backgrounded · $id · it"
 	;;
 esac
@@ -199,16 +200,30 @@ impl Site {
 		)
 	}
 
-	/// Has the program itself call the tool `worker` as the session, with no more
-	/// on its `PATH` than an app has that was opened from the Dock.
-	pub fn with_short_path(&self, input: &Value) -> Result<String, String> {
+	/// Puts a `claude` into a folder that leads to the stand-in.
+	pub fn has_program(&self, folder: &Path) {
+		let program = folder.join("claude");
+		let real = self.claude().join("claude");
+		let script = format!("#!/bin/sh\nexec {real:?} \"$@\"\n");
+		fs::write(&program, script).expect("it is written");
+		let runs = fs::Permissions::from_mode(0o755);
+		fs::set_permissions(&program, runs).expect("it may run");
+	}
+
+	/// Has the program itself call the tool `worker` as the session, with this
+	/// `PATH` and nothing else around it.
+	pub fn with_path(
+		&self,
+		path: &str,
+		input: &Value,
+	) -> Result<String, String> {
 		let given = json!({"session": "one", "folder": self.ground.root,
 			"tool": "worker", "input": input});
 		let mut asked = Command::new(env!("CARGO_BIN_EXE_foreman"))
 			.args(["plugin", "tool"])
 			.env_clear()
 			.env("HOME", self.home())
-			.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+			.env("PATH", path)
 			.stdin(Stdio::piped())
 			.stdout(Stdio::piped())
 			.stderr(Stdio::piped())
@@ -276,6 +291,16 @@ impl Site {
 		asked.kill().expect("it is cut off");
 		asked.wait().expect("it is over");
 		waits(false);
+	}
+
+	/// Waits until the stand-in is at something that takes it a while, by the file
+	/// that it makes then: `under-way`, or `lated` for a late list.
+	pub fn waits_for(&self, file: &str) {
+		let begun = Instant::now();
+		while !self.claude().join(file).exists() {
+			assert!(begun.elapsed() < Duration::from_secs(20), "{file}");
+			thread::sleep(Duration::from_millis(20));
+		}
 	}
 
 	/// Has it be so long ago that somebody began something that they count as

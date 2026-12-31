@@ -1255,6 +1255,23 @@ impl Running {
 				self.attach(id, terminal)?;
 				return Ok(true);
 			}
+			Act::AskGoOn(id) => {
+				let at = (&*self.home, &*self.wanted.project);
+				let step = Store::open(&self.record)
+					.and_then(|it| flow::goes_on_with(it.read(), at, id));
+				match step {
+					Ok(Some(step)) => {
+						let question = format!(
+							"Have {id} go on by itself, with {}?",
+							line(&step)
+						);
+						self.control.ask(question, Act::GoOn(id));
+					}
+					Ok(None) => {}
+					Err(why) => self.control.say(why.to_string(), true),
+				}
+				return Ok(true);
+			}
 			Act::Reviews { ids, folder } => {
 				let to = To::Reviews { ids, folder };
 				self.tabs.come(At::Reviews, &to);

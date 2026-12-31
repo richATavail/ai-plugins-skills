@@ -160,41 +160,126 @@ fn a_piece_goes_through_its_steps_and_is_ready_to_merge() {
 	);
 }
 
-/// Ready means that the code as it is passed every step: a check that passed is
-/// done again where a mend came after it, and not where that changed nothing.
-#[test]
-fn what_a_later_mend_changed_is_checked_again() {
+/// Build, a check that counts how often it ran, and two that look at it.
+const FOUR: &str = "on = true
+[workflows.code]
+steps = [\"build\", \"quick\", \"look\", \"last\"]
+[steps.build]
+run = \"worker-120k\"
+[steps.quick]
+command = \"echo ran >> \\\"$HOME/.claude/checks\\\"\"
+if_failed = \"build\"
+[steps.look]
+run = \"my-reviewer\"
+if_failed = \"build\"
+[steps.last]
+run = \"my-reviewer\"
+if_failed = \"build\"
+";
+
+/// How often that check ran.
+fn checks(site: &Site) -> usize {
+	let ran = fs::read_to_string(site.home().join(".claude/checks"));
+	ran.unwrap_or_default().lines().count()
+}
+
+/// A piece with those steps that is built and checked, and is looked at.
+fn looked_at() -> Site {
 	let site = Site::new();
-	let count = "echo ran >> \\\"$HOME/.claude/checks\\\"";
-	site.set(&STEPS.replace("test -e done.txt", count));
-	let checks = || {
-		let ran = site.home().join(".claude/checks");
-		let ran = fs::read_to_string(ran).unwrap_or_default();
-		ran.lines().count()
-	};
+	site.set(FOUR);
 	go(&site).expect("it goes");
 	commit(&site.tree, "retry.txt", "once");
 	ends(&site, "a0", "passed");
 	until(&site, "▶ look");
-	assert_eq!(checks(), 1);
+	assert_eq!(checks(&site), 1);
+	site
+}
+
+/// Ready means that the code as it is passed every step: a check that passed is
+/// done again where a mend came after it, and not where that changed nothing.
+#[test]
+fn what_a_later_mend_changed_is_checked_again() {
+	let site = looked_at();
 	ends(&site, "a1", "It never ends.\nfailed");
 	until(&site, "build mends what look found");
 	commit(&site.tree, "retry.txt", "thrice");
 	ends(&site, "a2", "passed");
 	until(&site, "✓ quick  ▶ look");
-	assert_eq!(checks(), 2, "the mend was not checked");
+	assert_eq!(checks(&site), 2, "the mend was not checked");
 	ends(&site, "a3", "passed");
-	let told = until(&site, "ready to merge");
-	assert!(told.contains("✓ build  ✓ quick  ✓ look"), "{told}");
-	// A mend that changes nothing needs no other check.
-	let input = json!({"action": "go_on", "piece": "W-01", "step": "look"});
-	piece(&site, &input).expect("it goes on");
-	until(&site, "▶ look");
+	until(&site, "▶ last");
 	ends(&site, "a4", "Still not.\nfailed");
-	until(&site, "build mends what look found");
+	until(&site, "build mends what last found");
 	ends(&site, "a5", "It is right as it is.\npassed");
+	until(&site, "▶ last");
+	assert_eq!(checks(&site), 2, "nothing was changed");
+	ends(&site, "a6", "passed");
+	let told = until(&site, "ready to merge");
+	assert!(told.contains("✓ build  ✓ quick  ✓ look  ✓ last"), "{told}");
+}
+
+/// The same where whoever coordinates mended it by hand, and where the view asks
+/// with which step it goes on.
+#[test]
+fn what_was_changed_by_hand_is_checked_again() {
+	let site = looked_at();
+	ends(&site, "a1", "Bad.\nfailed");
+	until(&site, "build mends what look found");
+	let stop = json!({"action": "stop", "piece": "W-01"});
+	piece(&site, &stop).expect("it is stopped");
+	commit(&site.tree, "retry.txt", "by hand");
+	let mut shown = Shown::of(&site.ground, (128, 44), None);
+	shown.see("stopped");
+	shown.click("Retry it");
+	shown.click("stopped: taken over");
+	shown.press_for("\r", "Have W-01 go on by itself, with quick?");
+	// Whoever begins a step is not to leave in the middle of it.
+	shown.press_for("y", "by itself · step 3 of 4");
+	shown.quit();
 	until(&site, "✓ quick  ▶ look");
-	assert_eq!(checks(), 2, "nothing was changed");
+	assert_eq!(checks(&site), 2);
+}
+
+/// One that judges and changes something itself is asked again too: nobody
+/// looked at that.
+#[test]
+fn what_a_reviewer_changed_is_looked_at() {
+	let site = looked_at();
+	commit(&site.tree, "typo.txt", "by the reviewer");
+	ends(&site, "a1", "passed");
+	until(&site, "✓ quick  ▶ look");
+	assert_eq!(checks(&site), 2);
+	ends(&site, "a2", "passed");
+	until(&site, "✓ look  ▶ last");
+	ends(&site, "a3", "passed");
+	until(&site, "ready to merge");
+}
+
+/// A mend that a limit cut off may have changed something all the same.
+#[test]
+fn what_a_mend_changed_that_was_cut_off_is_checked_again() {
+	let site = looked_at();
+	ends(&site, "a1", "Bad.\nfailed");
+	until(&site, "build mends what look found");
+	commit(&site.tree, "retry.txt", "mended");
+	let limits = json!([{"kind": "seven_day", "percentUsed": 95,
+		"resetsAt": "2099-01-01T00:00:00Z"}]);
+	ask(&site, "tick", &json!({"limits": limits})).expect("it is heard");
+	ends(&site, "a2", "You have hit your limit.");
+	until(&site, "waits: no worker is started");
+	site.set(&FOUR.replacen("on = true", "on = true\nuntil_percent = 99", 1));
+	until(&site, "build mends what look found");
+	ends(&site, "a3", "It is mended already.\npassed");
+	let begun = Instant::now();
+	while site.file("args.a4").is_empty() {
+		assert!(
+			begun.elapsed() < Duration::from_secs(20),
+			"look never began"
+		);
+		news(&site);
+		thread::sleep(Duration::from_millis(100));
+	}
+	assert_eq!(checks(&site), 2);
 }
 
 /// What fails a second time is the session's, with what was found both times.
@@ -369,7 +454,7 @@ fn a_step_that_is_beginning_is_stopped_too() {
 	starts_slowly(&site, "3");
 	thread::scope(|scope| {
 		let goes = scope.spawn(|| go(&site));
-		thread::sleep(Duration::from_millis(1500));
+		site.waits_for("under-way");
 		let stop = json!({"action": "stop", "piece": "W-01"});
 		let said = piece(&site, &stop).expect("it is stopped");
 		assert!(said.contains("just beginning"), "{said}");
@@ -389,7 +474,7 @@ fn two_are_never_at_work_on_one_piece() {
 	starts_slowly(&site, "3");
 	thread::scope(|scope| {
 		let goes = scope.spawn(|| go(&site));
-		thread::sleep(Duration::from_millis(1500));
+		site.waits_for("under-way");
 		piece(&site, &json!({"action": "stop", "piece": "W-01"}))
 			.expect("it is stopped");
 		piece(&site, &json!({"action": "go_on", "piece": "W-01"}))
@@ -538,7 +623,7 @@ fn it_waits_for_a_worker_that_is_beginning() {
 	thread::scope(|scope| {
 		starts_slowly(&site, "2");
 		let hand = scope.spawn(|| site.start());
-		thread::sleep(Duration::from_millis(1000));
+		site.waits_for("under-way");
 		piece(&site, &on).expect("it goes on, and waits");
 		hand.join().expect("it ran").expect("it is started");
 	});
@@ -554,7 +639,7 @@ fn it_waits_for_a_worker_that_is_beginning() {
 		let tell = json!({"action": "tell", "worker": 2, "task": "More."});
 		let site = &site;
 		let hand = scope.spawn(move || site.tool("one", "worker", &tell));
-		thread::sleep(Duration::from_millis(1000));
+		site.waits_for("under-way");
 		piece(site, &on).expect("it goes on, and waits");
 		hand.join().expect("it ran").expect("it is told");
 	});

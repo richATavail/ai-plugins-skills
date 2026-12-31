@@ -143,8 +143,11 @@ pub struct Run {
 	pub outcome: Option<Outcome>,
 	/// What it said or found.
 	pub found: Option<String>,
-	/// Whether the code was another after it; `None` where nobody knows.
-	has_changed: Option<bool>,
+	/// The code that it began with; `None` where nobody knows.
+	began_tree: Option<String>,
+	/// Whether the code is another now, so that its result says nothing of it.
+	/// Only [`Flow::compare`] finds that out.
+	is_old: bool,
 }
 
 /// What a piece goes through by itself, as far as it is.
@@ -226,21 +229,73 @@ impl Flow {
 		self.of(step).next_back().and_then(|it| it.outcome)
 	}
 
-	/// Whether a step passed on code that a mend has changed since, so that it
-	/// says nothing of the code as it is. One whose own work is the code, as a
-	/// worker's that builds, is not done again for that: what mends stands in
-	/// for it.
+	/// Whether a step passed on code that is another now.
 	fn is_outdated(&self, step: &str) -> bool {
 		let last = self.of(step).next_back();
-		let Some(last) = last.filter(|it| it.outcome == Some(Outcome::Passed))
-		else {
-			return false;
+		last.is_some_and(|it| it.is_old && it.outcome == Some(Outcome::Passed))
+	}
+
+	/// Whether a step makes the code, and does not judge it: one that mends, or
+	/// an agent's before the first that judges. None of these is done again
+	/// since the code changed.
+	fn makes_it(&self, step: &str, settings: &Settings) -> bool {
+		let doing = |it: &str| settings.doings.get(it);
+		let is_agents = |it: &str| {
+			doing(it).is_some_and(|it| matches!(it.doer, Doer::Agent(_)))
 		};
-		let mut mends = self.runs.iter().filter(|it| it.mends.is_some());
-		let makes_it = last.worker.is_some() && last.has_changed == Some(true)
-			|| mends.clone().any(|it| it.step == step);
-		!makes_it
-			&& mends.any(|it| it.id > last.id && it.has_changed != Some(false))
+		let is_judge = |it: &str| {
+			doing(it).is_some_and(|it| it.if_failed.is_some())
+				|| is_review(it)
+				|| !is_agents(it)
+		};
+		let mends = |it: &String| {
+			let mends = doing(it).and_then(|it| it.if_failed.as_ref());
+			mends.is_some_and(|it| it == step)
+		};
+		let was_left = |it: &str| self.came_to(it) == Some(Outcome::Left);
+		self.steps.iter().any(mends)
+			|| self
+				.steps
+				.iter()
+				.take_while(|it| !is_judge(it) || was_left(it))
+				.any(|it| it == step && !is_judge(it))
+	}
+
+	/// Finds out which results are of other code than there is now, whoever
+	/// changed it. What the tracker writes is no code. Where nobody knows what a
+	/// step looked at, a later mend tells.
+	fn compare(&mut self, settings: &Settings, now: Option<&str>) {
+		let is_old = |it: &Run| match (it.began_tree.as_deref(), now) {
+			(Some(then), Some(now)) if then == now => false,
+			(Some(then), Some(now)) => {
+				let but = [":(top,exclude).beads".to_owned()];
+				git::differing(&settings.root, (then, now), &but)
+					.map_or(true, |files| !files.is_empty())
+			}
+			_ => {
+				let mut later = self.runs.iter().filter(|run| run.id > it.id);
+				later.any(|run| run.mends.is_some())
+			}
+		};
+		let old: Vec<i64> = self
+			.steps
+			.iter()
+			.filter(|step| !self.makes_it(step, settings))
+			.filter_map(|step| self.of(step).next_back())
+			.filter(|it| it.outcome == Some(Outcome::Passed) && is_old(it))
+			.map(|it| it.id)
+			.collect();
+		for run in &mut self.runs {
+			run.is_old = old.contains(&run.id);
+		}
+	}
+
+	/// The step to go on with where nobody names one: the first that is not done
+	/// on the code as it is.
+	fn first_open(&self) -> &str {
+		let mut steps = self.steps.iter();
+		let first = steps.find(|it| !is_settled(self, it));
+		first.unwrap_or(&self.steps[self.at() - 1])
 	}
 
 	/// The run that mended what a step found the last time.
@@ -294,6 +349,15 @@ impl Flow {
 		};
 		let step = &self.steps[at];
 		if can_begin {
+			// Once more than it was mended, for what somebody changed by hand.
+			let mends = self.runs.iter().filter(|it| it.mends.is_some());
+			let most = 2 + mends.count();
+			if self.is_outdated(step) && self.of(step).count() >= most {
+				return Next::Stop(format!(
+					"{step} was done {most} times, and the code changed after \
+					 each: see which step changes it"
+				));
+			}
 			return Next::Begin(step.clone(), None);
 		}
 		if self.came_to(step) != Some(Outcome::Failed) {
@@ -423,7 +487,7 @@ pub fn of(
 	};
 	let mut asked = read.prepare_cached(
 		"SELECT id, step, mends, worker, job, began_at, result, found,
-			has_changed FROM flow_runs WHERE project = ?1 AND piece = ?2 AND counts
+			began_tree FROM flow_runs WHERE project = ?1 AND piece = ?2 AND counts
 		 ORDER BY id",
 	)?;
 	let runs = asked.query_map(params![project, piece.0], |row| {
@@ -438,7 +502,8 @@ pub fn of(
 				.get::<_, Option<String>>(6)?
 				.map(|it| Outcome::stored(&it)),
 			found: row.get(7)?,
-			has_changed: row.get(8)?,
+			began_tree: row.get(8)?,
+			is_old: false,
 		})
 	})?;
 	flow.runs = runs.collect::<rusqlite::Result<_>>()?;
@@ -666,7 +731,7 @@ pub fn go_on(
 	(from, more): (Option<&str>, Option<&str>),
 	now: Moment,
 ) -> Result<String> {
-	let Some(flow) = of(write, project, id)? else {
+	let Some(mut flow) = of(write, project, id)? else {
 		return refused(format!(
 			"{id} never went through steps by itself: give task, what it is to \
 			 do"
@@ -676,7 +741,9 @@ pub fn go_on(
 		return refused(format!("{id} goes by itself already"));
 	}
 	let settings = Settings::of(home, Path::new(project));
-	settings.workflow_of(&piece::find(write, project, id)?.kind)?;
+	let piece = piece::find(write, project, id)?;
+	settings.workflow_of(&piece.kind)?;
+	flow.compare(&settings, tree_of(&piece).as_deref());
 	let from = match from {
 		Some(from) if flow.steps.iter().any(|it| it == from) => from.to_owned(),
 		Some(from) => {
@@ -686,12 +753,7 @@ pub fn go_on(
 				flow.steps.join(", ")
 			));
 		}
-		// What a mend changed is lost sight of with the step that it was for.
-		None => {
-			let mut steps = flow.steps.iter();
-			let first = steps.find(|it| !is_settled(&flow, it));
-			first.unwrap_or(&flow.steps[flow.at() - 1]).clone()
-		}
+		None => flow.first_open().to_owned(),
 	};
 	let at = flow.steps.iter().position(|it| *it == from).unwrap_or(0);
 	for step in &flow.steps[at..] {
@@ -724,6 +786,30 @@ pub fn go_on(
 	}
 	set(write, project, id, (State::Goes, None), true, now)?;
 	Ok(format!("{id} goes on by itself, with {from}"))
+}
+
+/// The step that a piece goes on with where nobody names one.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn goes_on_with(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	id: PieceId,
+) -> Result<Option<String>> {
+	let Some(mut flow) = of(read, project, id)? else {
+		return Ok(None);
+	};
+	let settings = Settings::of(home, Path::new(project));
+	let piece = piece::find(read, project, id)?;
+	flow.compare(&settings, tree_of(&piece).as_deref());
+	Ok(Some(flow.first_open().to_owned()))
+}
+
+/// Whether a step is a review, by its name.
+fn is_review(step: &str) -> bool {
+	Step::named(step)
+		.is_some_and(|it| matches!(it, Step::Review | Step::SecondReview))
 }
 
 /// Whether a step is done, and nothing was changed since that it looked at.
@@ -798,25 +884,6 @@ fn close(
 fn tree_of(piece: &Piece) -> Option<String> {
 	let folder = piece.worktree.as_deref().map(Path::new)?;
 	code::tree(folder).ok().map(|it| it.tree)
-}
-
-/// Keeps whether the code is another after a run than before it, where that
-/// decides what is done again: of whatever mends, and of workers.
-fn keep_change(store: &mut Store, piece: &Piece, run: &Run) -> Result<()> {
-	if run.mends.is_none() && run.worker.is_none() {
-		return Ok(());
-	}
-	// Git may take a while, and nobody has to wait for the record meanwhile.
-	let Some(tree) = tree_of(piece) else {
-		return Ok(());
-	};
-	let write = store.write()?;
-	write.execute(
-		"UPDATE flow_runs SET has_changed = began_tree <> ?2 WHERE id = ?1",
-		params![run.id, tree],
-	)?;
-	write.commit()?;
-	Ok(())
 }
 
 /// The end of a text that is too long to be handed on: what a check says last
@@ -1041,8 +1108,7 @@ impl Looked<'_> {
 			Ended::Done(report) => (true, report),
 			Ended::Failed(report) => (false, report),
 		};
-		let is_review = Step::named(&run.step)
-			.is_some_and(|it| matches!(it, Step::Review | Step::SecondReview));
+		let is_review = is_review(&run.step);
 		let mut outcome = verdict(&report);
 		let mut found = report;
 		// Whether it is known how it went, though not that it went well.
@@ -1471,12 +1537,29 @@ fn advance(
 			}
 		}
 		write.commit()?;
-		keep_change(store, &it.piece, &run)?;
 		let Some(again) = load(store.read())? else {
 			return Ok(());
 		};
 		it = again;
 	}
+	// While something holds up what comes next, the code need not be looked at
+	// each time, which takes git a while.
+	if it.flow.why.is_some()
+		&& let Next::Begin(step, _) = it.flow.next(&it.settings.doings)
+		&& let Some(doing) = it.settings.doings.get(&step)
+		&& let Some(why) = it.holds(store.read(), &doing.doer)?
+	{
+		let write = store.write()?;
+		write.execute(
+			"UPDATE flows SET why = ?3 WHERE project = ?1 AND piece = ?2
+				AND state = 'goes'",
+			params![project, id.0, why],
+		)?;
+		write.commit()?;
+		return Ok(());
+	}
+	let tree = tree_of(&it.piece);
+	it.flow.compare(&it.settings, tree.as_deref());
 	let (step, mends) = match it.flow.next(&it.settings.doings) {
 		Next::Wait => return Ok(()),
 		Next::Begin(step, mends) => (step, mends),
@@ -1500,7 +1583,6 @@ fn advance(
 	} else {
 		None
 	};
-	let tree = ready.as_ref().and_then(|_| tree_of(&it.piece));
 	let write = store.write()?;
 	// Somebody may have stopped it, or started a worker, since it was read.
 	if of(&write, project, id)?.is_none_or(|it| it.state != State::Goes) {
@@ -1689,7 +1771,8 @@ mod tests {
 			began_at: Moment(id),
 			outcome,
 			found: None,
-			has_changed: None,
+			began_tree: None,
+			is_old: false,
 		}
 	}
 
@@ -1756,65 +1839,102 @@ mod tests {
 		assert_eq!(next(all), Next::Done);
 	}
 
-	/// Ready says that the code as it is passed every step, so what passed
-	/// before a mend is done again after it.
+	/// The settings with those steps.
+	fn settings() -> Settings {
+		Settings {
+			doings: doings(),
+			..Settings::default()
+		}
+	}
+
+	/// What comes next where the code is this one now.
+	fn next_on(runs: &[Run], now: &str) -> Next {
+		let mut it = flow(runs.to_vec());
+		it.compare(&settings(), Some(now));
+		it.next(&doings())
+	}
+
+	/// A run that began with this code.
+	fn on(tree: &str, it: Run) -> Run {
+		Run {
+			began_tree: Some(tree.into()),
+			..it
+		}
+	}
+
+	/// Ready says that the code as it is passed every step, so what passed on
+	/// another is done again, whoever changed it.
 	#[test]
-	fn what_passed_before_a_mend_is_done_again() {
+	fn what_passed_on_other_code_is_done_again() {
 		use Outcome::{Failed, Left, Passed};
 		let begin = |step: &str| Next::Begin(step.into(), None);
-		let next = |runs: &[Run]| flow(runs.to_vec()).next(&doings());
 		let mut runs = vec![
+			on("0", run(1, "build", None, Some(Passed))),
+			on("a", run(2, "quick", None, Some(Passed))),
+			on("a", run(3, "review", None, Some(Failed))),
+			on("a", run(4, "build", Some("review"), Some(Passed))),
+		];
+		assert_eq!(next_on(&runs, "a"), begin("review"), "nothing changed");
+		assert_eq!(next_on(&runs, "b"), begin("quick"));
+		let mut left = runs.clone();
+		left[1].outcome = Some(Left);
+		assert_eq!(next_on(&left, "b"), begin("review"), "it was left out");
+		let mut not_mended = runs.clone();
+		not_mended[3].outcome = Some(Failed);
+		assert!(matches!(next_on(&not_mended, "b"), Next::Stop(_)));
+		assert_eq!(flow(not_mended).at(), 3, "that is where it stopped");
+		// It fails now, is mended, and all goes on from there.
+		runs.push(on("b", run(5, "quick", None, Some(Failed))));
+		let mends = Next::Begin("build".into(), Some("quick".into()));
+		assert_eq!(next_on(&runs, "b"), mends);
+		runs.push(on("b", run(6, "build", Some("quick"), Some(Passed))));
+		runs.push(on("c", run(7, "quick", None, Some(Passed))));
+		assert_eq!(next_on(&runs, "c"), begin("review"));
+		runs.push(on("c", run(8, "review", None, Some(Passed))));
+		assert_eq!(next_on(&runs, "c"), Next::Done);
+		// Somebody changed it by hand; whoever built it is not asked for that.
+		assert_eq!(next_on(&runs, "d"), begin("quick"));
+	}
+
+	/// Where a record does not say what code a step saw, a later mend tells.
+	#[test]
+	fn a_mend_tells_where_the_code_is_not_known() {
+		use Outcome::{Failed, Passed};
+		let runs = [
 			run(1, "build", None, Some(Passed)),
 			run(2, "quick", None, Some(Passed)),
 			run(3, "review", None, Some(Failed)),
 			run(4, "build", Some("review"), Some(Passed)),
 		];
-		assert_eq!(next(&runs), begin("quick"));
-		assert_eq!(flow(runs.clone()).at(), 2);
-		let mut same = runs.clone();
-		same[3].has_changed = Some(false);
-		assert_eq!(next(&same), begin("review"), "nothing was changed");
-		let mut left = runs.clone();
-		left[1].outcome = Some(Left);
-		assert_eq!(next(&left), begin("review"), "it was left out");
-		let mut not_mended = runs.clone();
-		not_mended[3].outcome = Some(Failed);
-		assert!(matches!(next(&not_mended), Next::Stop(_)));
-		assert_eq!(flow(not_mended).at(), 3, "that is where it stopped");
-		// It fails now, is mended, and all goes on from there.
-		runs.push(run(5, "quick", None, Some(Failed)));
-		let mends = Next::Begin("build".into(), Some("quick".into()));
-		assert_eq!(next(&runs), mends);
-		runs.push(run(6, "build", Some("quick"), Some(Passed)));
-		assert_eq!(next(&runs), begin("quick"));
-		runs.push(run(7, "quick", None, Some(Passed)));
-		assert_eq!(next(&runs), begin("review"));
-		runs.push(run(8, "review", None, Some(Passed)));
-		assert_eq!(next(&runs), Next::Done);
+		let begin = |step: &str| Next::Begin(step.into(), None);
+		assert_eq!(next_on(&runs[..2], "a"), begin("review"));
+		assert_eq!(next_on(&runs, "a"), begin("quick"));
 	}
 
-	/// A step of its own may mend. Who wrote the code is not asked for it anew,
-	/// and who only looked at it is.
+	/// A step that changes the code each time does not have it go round for
+	/// ever.
 	#[test]
-	fn a_step_that_made_the_code_is_not_done_again() {
-		use Outcome::Passed;
-		let by = |it: Run, has_changed: bool| Run {
-			worker: Some(it.id),
-			has_changed: Some(has_changed),
-			..it
-		};
-		let runs = |is_made: bool| {
-			vec![
-				by(run(1, "build", None, Some(Passed)), is_made),
-				run(2, "quick", None, Some(Passed)),
-				run(3, "review", None, Some(Outcome::Failed)),
-				by(run(4, "mend", Some("review"), Some(Passed)), true),
-				run(5, "quick", None, Some(Passed)),
-			]
-		};
-		let begin = |step: &str| Next::Begin(step.into(), None);
-		assert_eq!(flow(runs(true)).next(&doings()), begin("review"));
-		assert_eq!(flow(runs(false)).next(&doings()), begin("build"));
+	fn what_never_settles_stops() {
+		let passed = Some(Outcome::Passed);
+		let mut runs = vec![on("0", run(1, "build", None, passed))];
+		for round in 0..9_i64 {
+			let now = format!("tree {round}");
+			match next_on(&runs, &now) {
+				Next::Begin(step, None) => {
+					runs.push(on(&now, run(round + 2, &step, None, passed)));
+				}
+				Next::Stop(why) => {
+					assert!(
+						why.contains("the code changed after each"),
+						"{why}"
+					);
+					assert!(round < 5, "{round}");
+					return;
+				}
+				other => panic!("{other:?}"),
+			}
+		}
+		panic!("it goes on and on");
 	}
 
 	#[test]

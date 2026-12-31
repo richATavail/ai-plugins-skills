@@ -679,8 +679,10 @@ if_failed = "build"
 
 - **A step begins once the one before it passed.** If it fails, the step in `if_failed` gets what it found, and then it is done again. If
   it fails a second time, or no step is named, the piece stops, and the session gets what was found.
-- **Ready means that the code as it is passed every step.** Where a mend changed the code, the checks and reviews that had passed before it are
-  done again too, in their order. A review late in the list can so be done twice.
+- **Ready means that the code as it is passed every step.** Where the code is another than the one that a check or a review saw, that is
+  done again, in the order of the steps, whoever changed it: a step that mends, a reviewer, or you by hand. A review can so be done twice.
+  Steps that make the code are not done again: those that mend, and an agent's before the first check. Where a step changes the code each
+  time, the piece stops and says so. A file that git does not know yet is not seen by this; you are told of such at the end.
 - **Results are read.** A command passes with exit code 0. A step named `review` goes by what adversarial-review recorded: it passes with no
   finding open, where the reviewer found the change ready and looked at all of it. Of a pair of reviews both count. If
   adversarial-review has no review of the branch, or cannot be read, the step does not pass; call a step that another reviewer does something

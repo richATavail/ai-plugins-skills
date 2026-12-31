@@ -10,7 +10,7 @@ mod shown;
 #[path = "common/standin.rs"]
 mod standin;
 
-use std::{fs, os::unix::fs::PermissionsExt as _, thread, time::Duration};
+use std::{fs, thread, time::Duration};
 
 use serde_json::json;
 use shown::Shown;
@@ -239,7 +239,7 @@ fn a_text_kept_while_somebody_looks_is_not_lost() {
 	fs::write(site.claude().join("slow.agents"), "2").expect("it is written");
 	thread::scope(|scope| {
 		let looks = scope.spawn(|| site.news("one"));
-		thread::sleep(Duration::from_millis(700));
+		site.waits_for("under-way");
 		let said = site.tell("And mind the log.").expect("it is kept");
 		assert!(said.contains("once it is done"), "{said}");
 		site.does("a0", "done");
@@ -264,7 +264,7 @@ fn one_that_is_done_is_told_one_thing_at_a_time() {
 	fs::write(site.claude().join("slow.--resume"), "2").expect("it is written");
 	thread::scope(|scope| {
 		let first = scope.spawn(|| site.tell("One."));
-		thread::sleep(Duration::from_millis(900));
+		site.waits_for("under-way");
 		let said = site.tell("Two.").expect("it is kept");
 		assert!(said.contains("once it is done"), "{said}");
 		assert_eq!(site.news("one"), "");
@@ -289,7 +289,7 @@ fn a_text_that_comes_while_another_is_handed_over_waits() {
 	fs::write(site.claude().join("slow.--resume"), "3").expect("it is written");
 	thread::scope(|scope| {
 		let first = scope.spawn(|| site.news("one"));
-		thread::sleep(Duration::from_millis(1500));
+		site.waits_for("under-way");
 		site.tell("Two.").expect("it is kept");
 		assert_eq!(site.news("one"), "");
 		assert_eq!(calls(&site, "--resume"), 1);
@@ -307,7 +307,7 @@ fn a_late_answer_ends_none_that_goes_on() {
 	fs::write(site.claude().join("late"), "4").expect("it is written");
 	thread::scope(|scope| {
 		let late = scope.spawn(|| site.news("one"));
-		thread::sleep(Duration::from_millis(1000));
+		site.waits_for("lated");
 		site.does("a0", "working");
 		site.tell("More.").expect("it is kept");
 		site.does("a0", "done");
@@ -327,7 +327,7 @@ fn two_starts_at_once_are_one() {
 	fs::write(site.claude().join("slow.--bg"), "2").expect("it is written");
 	thread::scope(|scope| {
 		let first = scope.spawn(|| site.start());
-		thread::sleep(Duration::from_millis(900));
+		site.waits_for("under-way");
 		let no = site.start().expect_err("the first is on its way");
 		assert!(no.contains("at work on W-01"), "{no}");
 		first.join().expect("it ran").expect("it is started");
@@ -405,21 +405,77 @@ fn claude_code_is_found_though_the_path_is_short() {
 	fs::write(&settings, none).expect("it is written");
 	let input = json!({"action": "start", "piece": "W-01", "name": "Build it",
 		"task": "Build the retry."});
-	let start = || site.with_short_path(&input);
+	let path = "/usr/bin:/bin:/usr/sbin:/sbin";
+	let start = || site.with_path(path, &input);
 	let why = start().expect_err("there is none");
 	assert!(why.contains("there is no program no-such-claude"), "{why}");
 	assert_eq!(site.news("one"), "", "whoever started it knows");
 	let folder = site.home().join(".local/bin");
 	fs::create_dir_all(&folder).expect("it is made");
-	let program = folder.join("claude");
-	let real = site.claude().join("claude");
-	let script = format!("#!/bin/sh\nexec {real:?} \"$@\"\n");
-	fs::write(&program, script).expect("it is written");
-	let runs = fs::Permissions::from_mode(0o755);
-	fs::set_permissions(&program, runs).expect("it may run");
+	site.has_program(&folder);
 	fs::write(&settings, "[background]\non = true\n").expect("it is written");
 	let said = start().expect("the piece is free, and it is found");
 	assert!(said.contains("works on W-01"), "{said}");
+}
+
+/// Claude Code's own installer puts it into the person's folder, which is no
+/// project: it is found there by the `PATH`, before one that lies elsewhere.
+#[test]
+fn claude_code_is_found_in_the_persons_own_folder() {
+	let site = Site::new();
+	let settings = site.home().join(".claude/foreman.toml");
+	fs::write(&settings, "[background]\non = true\n").expect("it is written");
+	let folder = site.home().join(".own/bin");
+	fs::create_dir_all(&folder).expect("it is made");
+	site.has_program(&folder);
+	let input = json!({"action": "start", "piece": "W-01", "name": "Build it",
+		"task": "Build the retry."});
+	let path = format!("{}:/usr/bin:/bin", folder.display());
+	let said = site.with_path(&path, &input).expect("it is found");
+	assert!(said.contains("works on W-01"), "{said}");
+}
+
+/// One that began though Claude Code named no session is found by a later look,
+/// and no second one is started beside it.
+#[test]
+fn one_that_nobody_named_is_not_started_twice() {
+	let site = Site::new();
+	fs::write(site.claude().join("nameless"), "").expect("it is written");
+	fs::write(site.claude().join("unreadable"), "").expect("it is written");
+	let said = site.start().expect("it may have begun");
+	assert!(said.contains("did not say yet"), "{said}");
+	assert!(site.start().is_err(), "it may be at work");
+	assert_eq!(site.at_work(), 1);
+	site.waits_long_enough();
+	site.news("one");
+	site.does("a0", "done");
+	assert!(site.news("one").contains("is done after "));
+}
+
+/// What one is told while there is no Claude Code is refused with the reason,
+/// and keeps the piece from nobody.
+#[test]
+fn one_is_told_nothing_without_claude_code() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.does("a0", "done");
+	site.news("one");
+	let program = site.claude().join("claude");
+	let away = site.claude().join("away");
+	fs::rename(&program, &away).expect("it is away");
+	let why = site.tell("More.").expect_err("nobody hears it");
+	assert!(why.contains("there is no program"), "{why}");
+	fs::rename(&away, &program).expect("it is back");
+	site.start().expect("the piece is free");
+	// One that was cut off while it was told something, and then for long
+	// nobody can be asked.
+	site.sql("UPDATE workers SET state = 'begins', said = 'It began.'");
+	fs::rename(&program, &away).expect("it is away");
+	for _ in 0..3 {
+		site.waits_long_enough();
+	}
+	let news = site.news("one");
+	assert!(news.contains("It began. Then Claude Code cannot"), "{news}");
 }
 
 /// Where Claude Code cannot be asked for long whether one began, that is told
@@ -454,7 +510,7 @@ fn one_is_stopped_while_it_begins() {
 	fs::write(site.claude().join("slow.--bg"), "2").expect("it is written");
 	thread::scope(|scope| {
 		let first = scope.spawn(|| site.start());
-		thread::sleep(Duration::from_millis(900));
+		site.waits_for("under-way");
 		let stop = json!({"action": "stop", "worker": 1});
 		let said = site.tool("one", "worker", &stop).expect("it is heard");
 		assert!(said.contains("just beginning"), "{said}");
@@ -563,7 +619,7 @@ fn a_kept_text_outlives_a_telling_that_failed() {
 	fs::write(site.claude().join("slow.--resume"), "2").expect("it is written");
 	thread::scope(|scope| {
 		let first = scope.spawn(|| site.tell("One."));
-		thread::sleep(Duration::from_millis(900));
+		site.waits_for("under-way");
 		site.tell("Two.").expect("it is kept");
 		// It has a process again, so Claude Code would start a copy.
 		fs::write(site.claude().join("there.a0"), "").expect("it is there");
@@ -608,7 +664,7 @@ fn one_that_was_found_first_goes_on() {
 	fs::write(site.claude().join("slow.agents"), "3").expect("it is written");
 	thread::scope(|scope| {
 		let first = scope.spawn(|| site.start());
-		thread::sleep(Duration::from_millis(1200));
+		site.waits_for("under-way");
 		site.waits_long_enough();
 		site.news("one");
 		first.join().expect("it ran").expect("it is started");

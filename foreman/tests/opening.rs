@@ -154,8 +154,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		} else {
 			""
 		};
-		let seventeenth = "ALTER TABLE flow_runs DROP COLUMN began_tree;
-			 ALTER TABLE flow_runs DROP COLUMN has_changed;";
+		let seventeenth = "ALTER TABLE flow_runs DROP COLUMN began_tree;";
 		let before = if version < 16 {
 			format!(
 				"ALTER TABLE sessions DROP COLUMN waits_since; {own}
