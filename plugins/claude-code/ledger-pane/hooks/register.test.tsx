@@ -5038,6 +5038,7 @@ describe('a notification on the phone', () => {
     })
     on('prompt.submit', (_$, e) => ({ text: e.text }))
     const kept: { id: string; title: string }[] = []
+    const signs: [string, string][] = []
     world(on, sql => {
       const opened = /"title":"([^"]*)".*?"id":"(D-[0-9A-Z]{4})"/.exec(sql)
       if (sql.includes('INSERT INTO items') && opened !== null) kept.push({ title: opened[1] ?? '', id: opened[2] ?? '' })
@@ -5045,9 +5046,11 @@ describe('a notification on the phone', () => {
       if (isUnread()) return null
       const open = kept.filter(({ title }) => !settled.has(title))
       return JSON.stringify(open.map(({ id, title }) => ({ ...ticketRow('', id, { reported_at: null }), kind: 'decision', title, status: 'open' })))
-    })
+    }, undefined, undefined, undefined, { files: {}, signs })
     await start($)
-    return { clock, pushed }
+    /** What was kept of each that was tried. */
+    const came = () => signs.filter(([path]) => path.endsWith('/last-notification.json')).map(([, text]) => (JSON.parse(text) as { answer: string }).answer)
+    return { clock, pushed, came }
   }
 
   test('several decisions are one notification, a while after the first, and not again', async ($, on) => {
@@ -5105,14 +5108,16 @@ describe('a notification on the phone', () => {
       if (isFailing) throw new Error('no answer')
       return AWAY
     }
-    const { clock, pushed } = await asking($, on, answer, new Set(), () => isUnread)
+    const { clock, pushed, came } = await asking($, on, answer, new Set(), () => isUnread)
     await callLedger($, { action: 'open', title: 'a' })
     isUnread = true
     await clock.advance(62_000)
     expect(pushed).toEqual([])
+    expect(came()).toEqual(['The ledger could not be read, so nothing was sent.'])
     isUnread = false
     await clock.advance(62_000)
     expect(pushed.length).toBe(1)
+    expect(came().at(-1)).toMatch(/^It failed: /)
     isFailing = false
     await clock.advance(62_000)
     expect(pushed.length).toBe(2)

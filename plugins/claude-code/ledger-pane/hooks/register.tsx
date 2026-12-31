@@ -86,13 +86,30 @@ import {
   toolRequest,
 } from './model.ts'
 import type { PlacedAnswer } from './model.ts'
+import type { LastOne } from './notify.ts'
 import { isWholePath, windowsPath } from './paths.ts'
 import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
 import { goalsOf, labels } from './links.ts'
 import type { Program } from './program.ts'
 import { decisionsIn, decisionsText, isByNumber, typedAnswers, typedNote } from './decisions.ts'
 import type { Asked, Taken, Typed } from './decisions.ts'
-import { GAP_MS, MOST_TRIES, NO_NOTIFICATIONS_FILE, WAIT_MS, isDue, isFromPerson, isWaiting, notificationsIn, notificationsWords, pushText, sentBy } from './notify.ts'
+import {
+  GAP_MS,
+  LAST_NOTIFICATION_FILE,
+  MOST_TRIES,
+  NO_NOTIFICATIONS_FILE,
+  WAIT_MS,
+  answerWords,
+  isDue,
+  isFromPerson,
+  isWaiting,
+  lastOneWords,
+  notificationsIn,
+  notificationsWords,
+  pushText,
+  readLastOne,
+  sentBy,
+} from './notify.ts'
 import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
 import * as store from './store.ts'
 import type { Ledger, Runner, TicketState } from './store.ts'
@@ -3241,6 +3258,7 @@ async function tellAway($: EngineInterface): Promise<void> {
     }
     if (!(await reload($))) {
       failed()
+      await keepLastOne($, at, [...asked.keys()], 'The ledger could not be read, so nothing was sent.')
       return
     }
     const project = link?.key.project
@@ -3250,17 +3268,39 @@ async function tellAway($: EngineInterface): Promise<void> {
       lastTold = before
       return
     }
-    const sent = sentBy(await $.tool.call({ tool: 'PushNotification', message: pushText(waiting), status: 'proactive' }))
+    const answer: unknown = await $.tool.call({ tool: 'PushNotification', message: pushText(waiting), status: 'proactive' })
+    const sent = sentBy(answer)
     failedTries = 0
     if (sent === 'later') tryAgain(waiting.map(({ id }) => id))
     else if (sent === 'never') lastTold = before
+    await keepLastOne($, at, waiting.map(({ id }) => id), answerWords(answer))
   } catch (error) {
     failed()
+    await keepLastOne($, at, [...asked.keys()], `It failed: ${plainReason(error instanceof Error ? error.message : String(error))}`)
     throw error
   }
 }
 
-/** /ledger notifications: turns them on or off for good, in every chat at once, or says how it stands. */
+/** Keeps what became of the last notification, for `/ledger notifications`. That it cannot be kept changes nothing else. */
+async function keepLastOne($: EngineInterface, at: number, decisions: readonly string[], answer: string): Promise<void> {
+  try {
+    const file = await inLedgerFolder($, LAST_NOTIFICATION_FILE)
+    const last: LastOne = { at, chat: await $.session.id(), decisions, answer }
+    if (file !== null) await $.fs.write(file, JSON.stringify(last))
+  } catch (error) {
+    $.ui.log(`ledger-pane: keeping what became of a notification: ${String(error)}`, { to: 'debug' })
+  }
+}
+
+/** What became of the last notification, in words. */
+async function sayLastOne($: EngineInterface): Promise<string> {
+  const file = await inLedgerFolder($, LAST_NOTIFICATION_FILE)
+  const text = file !== null && (await $.fs.exists(file)) ? String(await $.fs.read(file)) : null
+
+  return lastOneWords(text === null ? null : readLastOne(text), await $.session.id())
+}
+
+/** /ledger notifications: turns them on or off for good, in every chat at once, or says how it stands, and what became of the last one. */
 async function turnNotifications($: EngineInterface, to: 'on' | 'off' | 'say'): Promise<string> {
   const file = await inLedgerFolder($, NO_NOTIFICATIONS_FILE)
   try {
@@ -3269,7 +3309,8 @@ async function turnNotifications($: EngineInterface, to: 'on' | 'off' | 'say'): 
     if (to === 'off') await $.fs.write(file, '')
     else if (to === 'on' && isOff) await $.fs.remove(file)
 
-    return notificationsWords(to === 'say' ? !isOff : to === 'on')
+    const words = notificationsWords(to === 'say' ? !isOff : to === 'on')
+    return to === 'say' ? `${words}\n\n${await sayLastOne($)}` : words
   } catch (error) {
     return `The notifications could not be changed: ${plainReason(error instanceof Error ? error.message : String(error))}`
   }

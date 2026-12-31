@@ -11,6 +11,9 @@ import { clip, isHeld } from './model.ts'
 /** The file, in the ledger's folder, that is there while the person wants none. foreman reads and sets the same one. */
 export const NO_NOTIFICATIONS_FILE = 'no-notifications'
 
+/** The file, in the ledger's folder, that holds what became of the last one, in whichever chat: the person is shown nothing otherwise when none comes. */
+export const LAST_NOTIFICATION_FILE = 'last-notification.json'
+
 /** How long a decision waits before the person is told: they may be there and answer, and more may follow it. */
 export const WAIT_MS = 60_000
 
@@ -30,6 +33,39 @@ export const notificationsIn = (args: string): 'on' | 'off' | 'say' | null => {
   if (to === undefined) return 'say'
 
   return to === 'on' || to === 'off' ? to : null
+}
+
+/** What became of the last one: when it was tried, in which chat, for which decisions, and what Claude Code answered, or why it was not asked. */
+export type LastOne = { at: number; chat: string; decisions: readonly string[]; answer: string }
+
+/** Reads that from its file; null where it holds something else. */
+export const readLastOne = (text: string): LastOne | null => {
+  try {
+    const { at, chat, decisions, answer } = JSON.parse(text) as Partial<Record<keyof LastOne, unknown>>
+    if (typeof at !== 'number' || typeof chat !== 'string' || typeof answer !== 'string' || !Array.isArray(decisions)) return null
+
+    return { at, chat, decisions: decisions.filter(one => typeof one === 'string'), answer }
+  } catch {
+    return null
+  }
+}
+
+/** What Claude Code answered, in its own words where it gave any. */
+export const answerWords = (answer: unknown): string => {
+  const { text, deny } = (answer ?? {}) as { text?: unknown; deny?: unknown }
+  const said = typeof text === 'string' ? text : typeof deny === 'string' ? `Refused: ${deny}` : (JSON.stringify(answer) ?? 'nothing')
+
+  return clip(said.replace(/\s+/g, ' ').trim(), 300)
+}
+
+/** That in words, for the person: `chat` is the one they ask in. */
+export const lastOneWords = (last: LastOne | null, chat: string): string => {
+  if (last === null) return 'None was tried yet.'
+  const when = new Date(last.at)
+  const two = (part: number): string => String(part).padStart(2, '0')
+  const day = `${when.getFullYear()}-${two(when.getMonth() + 1)}-${two(when.getDate())}`
+
+  return `The last one was tried on ${day} at ${two(when.getHours())}:${two(when.getMinutes())}, ${last.chat === chat ? 'in this chat' : 'in another chat'}, for ${last.decisions.join(', ')}. What came of it: ${last.answer}`
 }
 
 /** What is answered to that, by how it stands now. */

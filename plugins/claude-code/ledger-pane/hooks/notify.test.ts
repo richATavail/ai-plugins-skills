@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { DecisionItem } from '../types'
-import { GAP_MS, WAIT_MS, isDue, isFromPerson, isWaiting, notificationsIn, notificationsWords, pushText, sentBy } from './notify.ts'
+import { GAP_MS, WAIT_MS, isDue, isFromPerson, answerWords, isWaiting, lastOneWords, notificationsIn, notificationsWords, pushText, readLastOne, sentBy } from './notify.ts'
 
 /** An open decision with this question. */
 const decision = (title: string, overrides: Partial<DecisionItem> = {}): DecisionItem =>
@@ -12,6 +12,20 @@ test('only words of its own are for the notifications', () => {
   for (const other of ['', 'on', 'off', 'notifications now', 'notifications off please']) expect(notificationsIn(other)).toBeNull()
   expect(notificationsWords(true)).toContain('/ledger notifications off')
   expect(notificationsWords(false)).toContain('/ledger notifications on')
+})
+
+test('what became of the last one is kept, and said in words', () => {
+  const at = new Date(2026, 11, 31, 8, 59).getTime()
+  const last = { at, chat: 's1', decisions: ['D-AAAA', 'D-BBBB'], answer: 'Mobile push requested.' }
+  expect(readLastOne(JSON.stringify(last))).toEqual(last)
+  for (const other of ['', '{', 'null', '[]', '{"at":"x"}']) expect(readLastOne(other)).toBeNull()
+  expect(lastOneWords(last, 's1')).toBe('The last one was tried on 2026-12-31 at 08:59, in this chat, for D-AAAA, D-BBBB. What came of it: Mobile push requested.')
+  expect(lastOneWords(last, 's2')).toContain('in another chat')
+  expect(lastOneWords(null, 's1')).toBe('None was tried yet.')
+  expect(answerWords({ result: {}, text: 'Not sent.' })).toBe('Not sent.')
+  expect(answerWords({ deny: 'by a rule' })).toBe('Refused: by a rule')
+  expect(answerWords(undefined)).toBe('nothing')
+  expect(answerWords({ result: { pushSent: true } })).toContain('pushSent')
 })
 
 test('one is due after a while, and the next long after it', () => {
