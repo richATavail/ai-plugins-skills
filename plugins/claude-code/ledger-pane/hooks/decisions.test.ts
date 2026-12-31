@@ -203,8 +203,9 @@ describe('an answer that is typed', () => {
   })
 
   test('one that was reworded since is asked again, and one of another agent is left to that', () => {
-    expect(note('D-AAAA: 2', 'reworded')).toContain('Ask them again')
+    expect(note('D-AAAA: 2', 'reworded')).toContain('Its options now: 1 is "Up", 2 is "Down". If you showed them these since')
     const other = [decision('D-AAAA', { sessionId: 'mcp:zed' })]
     expect(note('D-AAAA: 2', 'recorded', other)).toContain('leave it open')
+    expect(note('D-AAAA: 2', 'reworded', other)).toContain('have them type /ledger decisions')
   })
 })

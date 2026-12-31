@@ -360,7 +360,8 @@ D-7KQ2: 1
 
 Send that line with the number you want, or with your own words after the colon. Several go into one message, a line for each. The
 answer is recorded in the ledger, and Claude is told which option the number is. What you write below a number, on lines of its own, is
-for Claude and no part of the answer. If the decision was reworded after it was printed, Claude asks you again.
+for Claude and no part of the answer. If the decision was reworded after it was printed, the number may stand for another option, so
+nothing is recorded by itself: Claude looks at what you were shown, and asks you again where that is not clear.
 
 `/ledger decisions all` prints those of the whole project. Claude reads nothing of what is printed, so it costs no usage; your answer
 is a message like any other. While Claude works, the command waits for the end of its turn. It works in the terminal too.

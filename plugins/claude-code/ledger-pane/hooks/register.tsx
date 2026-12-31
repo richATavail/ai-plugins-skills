@@ -363,9 +363,6 @@ let lastTold: { at: number; restMs: number } | null = null
 // The decisions that were printed in this chat, with when each had last been
 // edited: the number of an option says nothing once the options are others.
 const listed = new Map<string, string | null>()
-// Those that Claude is to ask again since they were reworded, likewise: once it
-// has named one as it ended a turn, the person was shown that wording.
-const toAskAgain = new Map<string, string | null>()
 // The message that is held back, as the person is changing it, and since when;
 // and the end of what was last done about that.
 let heldMessage: { key: QuestionKey; before: string; at: number } | null = null
@@ -1536,7 +1533,8 @@ async function recordDraftedReply($: EngineInterface, prompt: string, origin: Pr
  * tells them to, and gives what Claude is to know of it: which option a number
  * is. One that was reworded since they were shown it is not recorded; nor is a
  * number for one that was ever reworded, where this process did not list it and
- * so cannot know which options they saw. Claude is then to ask them again. Null where there is nothing to say.
+ * so cannot know which options they saw. What Claude showed them is not known here
+ * either, so it judges by the chat. Null where there is nothing to say.
  */
 async function takeTypedAnswers($: EngineInterface, prompt: string, origin: PromptOrigin | undefined): Promise<string | null> {
   const project = link?.key.project
@@ -1560,7 +1558,6 @@ async function takeTypedAnswers($: EngineInterface, prompt: string, origin: Prom
       taken.push({ ...one, taken: 'failed' })
     }
   }
-  for (const { item, taken: what } of taken) if (what === 'reworded') toAskAgain.set(item.id, item.editedAt)
   await reload($)
 
   return typedNote(taken)
@@ -3537,11 +3534,6 @@ export const register: Register = (on, options) => {
       foundNone = null
       quietSince = await $.clock.now()
       const { answer } = e
-      for (const [id, editedAt] of toAskAgain) {
-        if (e.reason !== 'answer' || !answer.includes(id)) continue
-        listed.set(id, editedAt)
-        toAskAgain.delete(id)
-      }
       if (toSettle !== null && e.reason === 'answer') toSettle = { decisions: toSettle.decisions.filter(({ id }) => !answer.includes(id)), isTurnOver: true }
       // Of one stopped, or that failed, Claude may not have come to the rest.
       else if (toSettle?.isTurnOver === false) toSettle = null

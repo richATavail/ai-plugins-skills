@@ -165,7 +165,13 @@ export const isByNumber = (said: SentAnswer): boolean => said.kind === 'option' 
 export const typedNote = (typed: readonly (Typed & { taken: Taken })[]): string | null => {
   const lines = typed.flatMap(({ item, said, taken }) => {
     if (taken === 'reworded') {
-      return [`${item.id}: it was reworded, and they may have read it as it was before, so their answer is not recorded. Ask them again, with its ID and its options as they are now.`]
+      const options = item.options.map((option, at) => `${at + 1} is ${JSON.stringify(option)}`).join(', ')
+      const now = options === '' ? 'It has no options now.' : `Its options now: ${options}.`
+      const whose = isRaisedElsewhere(item)
+        ? 'Another agent raised it: have them type /ledger decisions and answer from that.'
+        : 'If you showed them these since, take their answer as one to these, and settle it. If not, ask them again.'
+
+      return [`${item.id}: it was reworded, and they may have read it as it was before, so their answer is not recorded. ${now} ${whose}`]
     }
     if (taken === 'refused') {
       return [`${item.id}: their answer is not recorded, since it was settled or reworded just now. Look at it with query_ledger, and ask them again if it is open.`]

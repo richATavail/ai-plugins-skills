@@ -4147,20 +4147,14 @@ describe('answering a decision from the pane', () => {
       submitted.push((e.context ?? []).join('\n'))
       return { text: e.text }
     })
-    mock.clock(on)
-    on('turn.complete', (_$, e) => ({ text: e.answer }))
     await start($)
     await $.prompt.submit({ text: 'D-A9Z6: 2 but keep the old one', origin: { kind: 'bridge' }, wait: true })
     expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
-    expect(submitted.join()).toContain('Ask them again')
-    expect(submitted.join()).not.toContain('(b) Down')
-    // Claude has not asked them again yet.
-    const ends = (answer: string) => $.turn.complete({ turnId: 't1', answer, durationMs: 1, isAborted: false, reason: 'answer' } as Parameters<Engine['turn']['complete']>[0])
-    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
-    await ends('Something else.')
+    expect(submitted.join()).toContain('2 is "(b) Down". If you showed them these since')
+    // However often, until the options of now are printed: what Claude showed them meanwhile is not known.
     await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
     expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
-    await ends('D-A9Z6 was reworded: which way now?')
+    await typed($, 'decisions')
     await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
     expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(true)
   })
@@ -4178,7 +4172,7 @@ describe('answering a decision from the pane', () => {
     editedAt = '2026-12-31T12:00:00.000Z'
     await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
     expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
-    expect(submitted.join()).toContain('Ask them again')
+    expect(submitted.join()).toContain('ask them again')
   })
 })
 
