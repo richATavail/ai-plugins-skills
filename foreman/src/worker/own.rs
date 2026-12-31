@@ -45,6 +45,9 @@ const FIRST_PATIENCE: Duration = Duration::from_secs(12);
 /// For how long after its beginning one may be missing in Claude Code's list.
 const APPEARS_MS: i64 = 15 * 1000;
 
+/// The same, for whoever waits for it.
+const APPEARS: u128 = 15 * 1000;
+
 /// For how long whoever starts one, or has it go on, is waited for: longer than
 /// all that they ask Claude Code may take. After that they are taken for gone,
 /// and Claude Code's list says what came of it.
@@ -651,25 +654,32 @@ pub fn launch(
 		// It may have begun all the same, as where it took too long.
 		Err(why) => {
 			let is_late = why.to_string().contains(link::TOO_LONG);
-			let Ok(listed) = listed(home, settings) else {
-				if is_late || is_heard {
-					return Ok(false);
-				}
-				// It was refused, or there is no such program.
-				give_up(store, id, now)?;
-				return Err(why);
-			};
 			let name = called(ready.piece.id, &ready.name);
 			let whose = (&*ready.folder, &*name, now);
-			let Some(it) = unnoted(store.read(), &listed, whose)? else {
+			let begun = Instant::now();
+			loop {
+				let Ok(listed) = listed(home, settings) else {
+					if is_late || is_heard {
+						return Ok(false);
+					}
+					// It was refused, or there is no such program.
+					give_up(store, id, now)?;
+					return Err(why);
+				};
+				if let Some(it) = unnoted(store.read(), &listed, whose)? {
+					break it.id.clone();
+				}
 				if is_late {
 					// It may still come.
 					return Ok(false);
 				}
-				give_up(store, id, now)?;
-				return Err(why);
-			};
-			it.id.clone()
+				// One that began is in the list a moment later at times.
+				if !is_heard || begun.elapsed().as_millis() > APPEARS {
+					give_up(store, id, now)?;
+					return Err(why);
+				}
+				thread::sleep(Duration::from_millis(500));
+			}
 		}
 	};
 	let write = store.write()?;
@@ -979,33 +989,30 @@ fn go_on(
 	let _ = claude(home, settings, folder, &["stop", &own.job]);
 	// Options would do so too: it has those that it began with.
 	let words = ["--resume", session, "--bg", "--", text];
-	match claude(home, settings, folder, &words) {
-		Ok(said) => {
-			let job = id_in(&said).unwrap_or_default();
-			if job != own.job {
-				if !job.is_empty() {
-					let _ = claude(home, settings, folder, &["stop", &job]);
-				}
-				return refused(format!(
-					"Claude Code did not go on with the same conversation: {}",
-					clip(&line(&said), 300)
-				));
-			}
-		}
-		Err(why) => {
-			// It may go on all the same, as where it took too long.
-			let is_late = why.to_string().contains(link::TOO_LONG);
-			let Ok(all) = listed(home, settings) else {
-				return if is_late { Ok(()) } else { Err(why) };
-			};
+	let said = claude(home, settings, folder, &words);
+	let named = said.as_ref().ok().and_then(|said| id_in(said));
+	if let Some(job) = named.filter(|it| *it != own.job) {
+		let _ = claude(home, settings, folder, &["stop", &job]);
+		return refused(format!(
+			"Claude Code did not go on with the same conversation: {}",
+			clip(&line(&said.unwrap_or_default()), 300)
+		));
+	}
+	let is_named = said.as_ref().is_ok_and(|said| id_in(said).is_some());
+	if !is_named {
+		// It may go on all the same, as where it took too long, or where it did
+		// as it was told and named no session.
+		let is_open = said
+			.as_ref()
+			.err()
+			.is_none_or(|why| why.to_string().contains(link::TOO_LONG));
+		let goes_on = listed(home, settings).is_ok_and(|all| {
 			let it = all.iter().find(|it| it.id == own.job);
-			if it.is_none_or(|it| it.does().is_over()) {
-				if is_late {
-					// It may still go on: a later look finds out.
-					return Ok(());
-				}
-				return Err(why);
-			}
+			it.is_some_and(|it| !it.does().is_over())
+		});
+		if !goes_on {
+			// Where it may still go on, a later look finds out.
+			return if is_open { Ok(()) } else { said.map(|_| ()) };
 		}
 	}
 	settle(store, home, settings, (worker.id, &own.job, None), notice)?;

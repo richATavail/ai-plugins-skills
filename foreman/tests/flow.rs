@@ -255,6 +255,63 @@ fn what_a_reviewer_changed_is_looked_at() {
 	until(&site, "ready to merge");
 }
 
+/// A reviewer that has no step to mend what it finds is one all the same, and a
+/// build that has one is not done twice.
+#[test]
+fn a_reviewer_is_told_from_a_builder_by_what_it_did() {
+	let site = Site::new();
+	site.set(
+		"on = true
+[workflows.code]
+steps = [\"build\", \"look\", \"last\"]
+[steps.build]
+run = \"worker-120k\"
+if_failed = \"fix\"
+[steps.look]
+run = \"my-reviewer\"
+[steps.last]
+run = \"my-reviewer\"
+if_failed = \"fix\"
+[steps.fix]
+run = \"worker-120k\"
+",
+	);
+	go(&site).expect("it goes");
+	commit(&site.tree, "retry.txt", "once");
+	ends(&site, "a0", "passed");
+	until(&site, "✓ build  ▶ look");
+	ends(&site, "a1", "passed");
+	until(&site, "✓ look  ▶ last");
+	ends(&site, "a2", "Bad.\nfailed");
+	until(&site, "fix mends what last found");
+	commit(&site.tree, "retry.txt", "twice");
+	ends(&site, "a3", "passed");
+	until(&site, "✓ build  ▶ look");
+	ends(&site, "a4", "passed");
+	until(&site, "✓ look  ▶ last");
+	ends(&site, "a5", "passed");
+	until(&site, "ready to merge");
+}
+
+/// Two reviewers that each mend a trifle themselves are no endless round.
+#[test]
+fn two_that_change_something_once_come_to_an_end() {
+	let site = looked_at();
+	commit(&site.tree, "typo.txt", "by the first");
+	ends(&site, "a1", "passed");
+	until(&site, "✓ quick  ▶ look");
+	ends(&site, "a2", "passed");
+	until(&site, "▶ last");
+	commit(&site.tree, "typo.txt", "by the second");
+	ends(&site, "a3", "passed");
+	until(&site, "✓ quick  ▶ look");
+	ends(&site, "a4", "passed");
+	until(&site, "▶ last");
+	ends(&site, "a5", "passed");
+	until(&site, "ready to merge");
+	assert_eq!(checks(&site), 3);
+}
+
 /// A mend that a limit cut off may have changed something all the same.
 #[test]
 fn what_a_mend_changed_that_was_cut_off_is_checked_again() {

@@ -664,7 +664,8 @@ pub fn look(
 					waits_told_at = CASE WHEN ?6 IS needs THEN waits_told_at
 						END, claude = COALESCE(claude, ?7),
 					job = COALESCE(?8, job), said = CASE WHEN ?9 IS ?10
-						THEN said ELSE ?9 END
+						THEN said ELSE ?9 END,
+					told_at = CASE WHEN ?9 IS ?10 THEN told_at END
 				 WHERE id = ?1 AND ended_at IS NULL AND turn = ?11
 					AND (?2 IS NULL OR to_say IS NULL)",
 				params![

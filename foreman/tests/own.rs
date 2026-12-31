@@ -452,6 +452,44 @@ fn one_that_nobody_named_is_not_started_twice() {
 	assert!(site.news("one").contains("is done after "));
 }
 
+/// So it is where the list has it only a moment later, and where one that is
+/// done is told more.
+#[test]
+fn one_that_nobody_named_is_known_all_the_same() {
+	let site = Site::new();
+	fs::write(site.claude().join("nameless"), "").expect("it is written");
+	fs::write(site.claude().join("behind"), "").expect("it is written");
+	let said = site.start().expect("it began");
+	assert!(said.contains("works on W-01"), "{said}");
+	site.does("a0", "done");
+	site.news("one");
+	let said = site.tell("More.").expect("it goes on");
+	assert!(said.contains("goes on with that"), "{said}");
+	assert_eq!(site.file("told.a0"), "More.");
+	assert!(site.start().is_err(), "it is at work");
+	assert_eq!(site.at_work(), 1);
+}
+
+/// One that was stopped as it began, and of which nothing can be learned since,
+/// may be at work all the same: whoever stopped it is told so.
+#[test]
+fn one_that_was_stopped_unseen_is_told_of() {
+	let site = Site::new();
+	fs::write(site.claude().join("slow.--bg"), "1").expect("it is written");
+	let input = json!({"action": "start", "piece": "W-01", "name": "Build it",
+		"task": "Build the retry."});
+	site.cut_off("tool", &json!({"tool": "worker", "input": input}));
+	let stop = json!({"action": "stop", "worker": 1});
+	site.tool("one", "worker", &stop).expect("it is heard");
+	let program = site.claude().join("claude");
+	fs::rename(&program, site.claude().join("away")).expect("it is away");
+	for _ in 0..3 {
+		site.waits_long_enough();
+	}
+	let news = site.news("one");
+	assert!(news.contains("cannot be asked about it"), "{news}");
+}
+
 /// What one is told while there is no Claude Code is refused with the reason,
 /// and keeps the piece from nobody.
 #[test]

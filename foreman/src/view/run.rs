@@ -1132,9 +1132,15 @@ impl Running {
 				})
 			}
 			Act::GoOn(id) => {
-				let home = self.home.clone();
-				self.change(|write, project, now| {
-					flow::go_on(write, (&home, project), id, (None, None), now)
+				let at = (&*self.home, &*self.wanted.project);
+				let now = Moment::now();
+				Store::open(&self.record).and_then(|mut store| {
+					let old = flow::outdated(store.read(), at, id)?;
+					let write = store.write()?;
+					let from = (None, None);
+					let said = flow::go_on(&write, at, id, from, &old, now)?;
+					write.commit()?;
+					Ok(said)
 				})
 			}
 			Act::End(id) => self.change(|write, project, now| {

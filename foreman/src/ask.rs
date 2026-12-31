@@ -929,6 +929,7 @@ impl Asking {
 				let at = (&*self.home, &*project);
 				let task = call.task.as_deref();
 				let prompt = call.prompt.as_deref().unwrap_or_default();
+				let old = flow::outdated(self.store.read(), at, id)?;
 				let write = self.store.write()?;
 				let said = if let Some(task) = task
 					&& flow::of(&write, &project, id)?.is_none()
@@ -936,7 +937,7 @@ impl Asking {
 					flow::begin(&write, at, id, (task, prompt), now)?
 				} else {
 					let from = (call.step.as_deref(), task);
-					flow::go_on(&write, at, id, from, now)?
+					flow::go_on(&write, at, id, from, &old, now)?
 				};
 				write.commit()?;
 				self.first_step(id)?;

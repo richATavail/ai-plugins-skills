@@ -21,8 +21,8 @@ use crate::common::Ground;
 /// What stands in for Claude Code. It keeps a file for each session with how it
 /// does, and says what the real one says. A file `slow.<word>` has it take that
 /// many seconds the next time that it is called so, `late` has a list arrive that
-/// many seconds after it was made, and `unreadable` has it give
-/// no list once, and `nameless` has it not say which session it started.
+/// many seconds after it was made, `unreadable` has it give no list once and
+/// `behind` an empty one, and `nameless` has it not say which session it means.
 const CLAUDE: &str = r#"#!/bin/sh
 at=$(dirname "$0")
 printf '%s\n' "$*" >>"$at/calls"
@@ -37,6 +37,7 @@ fi
 case "$1" in
 agents)
 	if mv "$at/unreadable" "$at/unread" 2>/dev/null; then echo "?"; exit; fi
+	if mv "$at/behind" "$at/caught-up" 2>/dev/null; then echo "[]"; exit; fi
 	echo '['
 	sep=
 	for file in "$at"/state.*; do
@@ -72,6 +73,7 @@ attach)
 	echo working >"$at/state.$id"
 	: >"$at/there.$id"
 	printf '%s' "$text" >"$at/told.$id"
+	[ ! -e "$at/nameless" ] || { echo "resumed"; exit; }
 	echo "backgrounded · $id · it"
 	;;
 --bg)
