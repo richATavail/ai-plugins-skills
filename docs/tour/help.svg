@@ -15,10 +15,10 @@
 <text x="877.2" y="43.0" textLength="16.8" fill="#98c379" font-weight="bold">to</text>
 <text x="902.4" y="43.0" textLength="92.4" fill="#98c379" font-weight="bold">acknowledge</text>
 <text x="28.8" y="61.0" textLength="58.8" fill="#d4d7dd" opacity=".6">foreman</text>
-<text x="96.0" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">0.11.0</text>
+<text x="96.0" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">0.12.0</text>
 <text x="154.8" y="61.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
 <text x="171.6" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">ledger</text>
-<text x="230.4" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">3.12.0</text>
+<text x="230.4" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">3.13.0</text>
 <text x="289.2" y="61.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
 <text x="306.0" y="61.0" textLength="58.8" fill="#d4d7dd" opacity=".6">reviews</text>
 <text x="373.2" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">0.25.1</text>
@@ -756,11 +756,14 @@
 <text x="482.4" y="601.0" textLength="16.8" fill="#d4d7dd">it</text>
 <text x="507.6" y="601.0" textLength="67.2" fill="#d4d7dd">started,</text>
 <text x="583.2" y="601.0" textLength="8.4" fill="#d4d7dd">a</text>
-<text x="600.0" y="601.0" textLength="84.0" fill="#d4d7dd">follow-up,</text>
-<text x="692.4" y="601.0" textLength="16.8" fill="#d4d7dd">or</text>
-<text x="717.6" y="601.0" textLength="8.4" fill="#d4d7dd">a</text>
-<text x="734.4" y="601.0" textLength="67.2" fill="#d4d7dd">standing</text>
-<text x="810.0" y="601.0" textLength="67.2" fill="#d4d7dd">approval</text>
+<text x="600.0" y="601.0" textLength="58.8" fill="#d4d7dd">worker,</text>
+<text x="667.2" y="601.0" textLength="42.0" fill="#d4d7dd">steps</text>
+<text x="717.6" y="601.0" textLength="33.6" fill="#d4d7dd">that</text>
+<text x="759.6" y="601.0" textLength="16.8" fill="#d4d7dd">go</text>
+<text x="784.8" y="601.0" textLength="16.8" fill="#d4d7dd">by</text>
+<text x="810.0" y="601.0" textLength="92.4" fill="#d4d7dd">themselves,</text>
+<text x="910.8" y="601.0" textLength="8.4" fill="#d4d7dd">a</text>
+<text x="927.6" y="601.0" textLength="58.8" fill="#d4d7dd">follow…</text>
 <path transform="translate(994.8 588.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 606.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="28.8" y="619.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">h</text>
@@ -868,78 +871,90 @@
 <text x="566.4" y="727.0" textLength="42.0" fill="#d4d7dd">plans</text>
 <path transform="translate(994.8 714.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 732.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="745.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">T</text>
-<text x="163.2" y="745.0" textLength="42.0" fill="#d4d7dd">picks</text>
-<text x="213.6" y="745.0" textLength="33.6" fill="#d4d7dd">what</text>
-<text x="255.6" y="745.0" textLength="25.2" fill="#d4d7dd">the</text>
-<text x="289.2" y="745.0" textLength="42.0" fill="#d4d7dd">board</text>
-<text x="339.6" y="745.0" textLength="50.4" fill="#d4d7dd">shows:</text>
-<text x="398.4" y="745.0" textLength="25.2" fill="#d4d7dd">all</text>
-<text x="432.0" y="745.0" textLength="50.4" fill="#d4d7dd">chats,</text>
-<text x="490.8" y="745.0" textLength="33.6" fill="#d4d7dd">one,</text>
-<text x="532.8" y="745.0" textLength="16.8" fill="#d4d7dd">or</text>
-<text x="558.0" y="745.0" textLength="8.4" fill="#d4d7dd">a</text>
-<text x="574.8" y="745.0" textLength="42.0" fill="#d4d7dd">topic</text>
-<text x="625.2" y="745.0" textLength="16.8" fill="#d4d7dd">of</text>
-<text x="650.4" y="745.0" textLength="25.2" fill="#d4d7dd">the</text>
-<text x="684.0" y="745.0" textLength="58.8" fill="#d4d7dd">ledger;</text>
-<text x="751.2" y="745.0" textLength="25.2" fill="#d4d7dd">Esc</text>
-<text x="784.8" y="745.0" textLength="42.0" fill="#d4d7dd">shows</text>
-<text x="835.2" y="745.0" textLength="25.2" fill="#d4d7dd">all</text>
+<text x="28.8" y="745.0" textLength="16.8" fill="#d4d7dd" font-weight="bold">t,</text>
+<text x="54.0" y="745.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">c</text>
+<text x="163.2" y="745.0" textLength="16.8" fill="#d4d7dd">on</text>
+<text x="188.4" y="745.0" textLength="8.4" fill="#d4d7dd">a</text>
+<text x="205.2" y="745.0" textLength="25.2" fill="#d4d7dd">row</text>
+<text x="238.8" y="745.0" textLength="16.8" fill="#d4d7dd">of</text>
+<text x="264.0" y="745.0" textLength="25.2" fill="#d4d7dd">the</text>
+<text x="297.6" y="745.0" textLength="33.6" fill="#d4d7dd">plan</text>
+<text x="339.6" y="745.0" textLength="8.4" fill="#d4d7dd">t</text>
+<text x="356.4" y="745.0" textLength="33.6" fill="#d4d7dd">puts</text>
+<text x="398.4" y="745.0" textLength="16.8" fill="#d4d7dd">it</text>
+<text x="423.6" y="745.0" textLength="33.6" fill="#d4d7dd">into</text>
+<text x="465.6" y="745.0" textLength="8.4" fill="#d4d7dd">a</text>
+<text x="482.4" y="745.0" textLength="67.2" fill="#d4d7dd">release;</text>
+<text x="558.0" y="745.0" textLength="16.8" fill="#d4d7dd">in</text>
+<text x="583.2" y="745.0" textLength="8.4" fill="#d4d7dd">a</text>
+<text x="600.0" y="745.0" textLength="58.8" fill="#d4d7dd">release</text>
+<text x="667.2" y="745.0" textLength="8.4" fill="#d4d7dd">c</text>
+<text x="684.0" y="745.0" textLength="50.4" fill="#d4d7dd">closes</text>
+<text x="742.8" y="745.0" textLength="25.2" fill="#d4d7dd">its</text>
+<text x="776.4" y="745.0" textLength="42.0" fill="#d4d7dd">list,</text>
+<text x="826.8" y="745.0" textLength="42.0" fill="#d4d7dd">which</text>
+<text x="877.2" y="745.0" textLength="8.4" fill="#d4d7dd">a</text>
+<text x="894.0" y="745.0" textLength="58.8" fill="#d4d7dd">session</text>
+<text x="961.2" y="745.0" textLength="25.2" fill="#d4d7dd">ma…</text>
 <path transform="translate(994.8 732.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 750.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="763.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">v</text>
-<text x="163.2" y="763.0" textLength="42.0" fill="#d4d7dd">boxes</text>
-<text x="213.6" y="763.0" textLength="33.6" fill="#d4d7dd">side</text>
-<text x="255.6" y="763.0" textLength="16.8" fill="#d4d7dd">by</text>
-<text x="280.8" y="763.0" textLength="42.0" fill="#d4d7dd">side,</text>
-<text x="331.2" y="763.0" textLength="16.8" fill="#d4d7dd">or</text>
-<text x="356.4" y="763.0" textLength="25.2" fill="#d4d7dd">one</text>
-<text x="390.0" y="763.0" textLength="42.0" fill="#d4d7dd">above</text>
-<text x="440.4" y="763.0" textLength="25.2" fill="#d4d7dd">the</text>
-<text x="474.0" y="763.0" textLength="42.0" fill="#d4d7dd">other</text>
+<text x="28.8" y="763.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">T</text>
+<text x="163.2" y="763.0" textLength="42.0" fill="#d4d7dd">picks</text>
+<text x="213.6" y="763.0" textLength="33.6" fill="#d4d7dd">what</text>
+<text x="255.6" y="763.0" textLength="25.2" fill="#d4d7dd">the</text>
+<text x="289.2" y="763.0" textLength="42.0" fill="#d4d7dd">board</text>
+<text x="339.6" y="763.0" textLength="50.4" fill="#d4d7dd">shows:</text>
+<text x="398.4" y="763.0" textLength="25.2" fill="#d4d7dd">all</text>
+<text x="432.0" y="763.0" textLength="50.4" fill="#d4d7dd">chats,</text>
+<text x="490.8" y="763.0" textLength="33.6" fill="#d4d7dd">one,</text>
+<text x="532.8" y="763.0" textLength="16.8" fill="#d4d7dd">or</text>
+<text x="558.0" y="763.0" textLength="8.4" fill="#d4d7dd">a</text>
+<text x="574.8" y="763.0" textLength="42.0" fill="#d4d7dd">topic</text>
+<text x="625.2" y="763.0" textLength="16.8" fill="#d4d7dd">of</text>
+<text x="650.4" y="763.0" textLength="25.2" fill="#d4d7dd">the</text>
+<text x="684.0" y="763.0" textLength="58.8" fill="#d4d7dd">ledger;</text>
+<text x="751.2" y="763.0" textLength="25.2" fill="#d4d7dd">Esc</text>
+<text x="784.8" y="763.0" textLength="42.0" fill="#d4d7dd">shows</text>
+<text x="835.2" y="763.0" textLength="25.2" fill="#d4d7dd">all</text>
 <path transform="translate(994.8 750.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 768.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="781.0" textLength="16.8" fill="#d4d7dd" font-weight="bold">],</text>
-<text x="54.0" y="781.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">[</text>
-<text x="163.2" y="781.0" textLength="25.2" fill="#d4d7dd">the</text>
-<text x="196.8" y="781.0" textLength="33.6" fill="#d4d7dd">next</text>
-<text x="238.8" y="781.0" textLength="16.8" fill="#d4d7dd">of</text>
-<text x="264.0" y="781.0" textLength="25.2" fill="#d4d7dd">the</text>
-<text x="297.6" y="781.0" textLength="33.6" fill="#d4d7dd">tabs</text>
-<text x="339.6" y="781.0" textLength="16.8" fill="#d4d7dd">at</text>
-<text x="364.8" y="781.0" textLength="25.2" fill="#d4d7dd">the</text>
-<text x="398.4" y="781.0" textLength="33.6" fill="#d4d7dd">top,</text>
-<text x="440.4" y="781.0" textLength="25.2" fill="#d4d7dd">and</text>
-<text x="474.0" y="781.0" textLength="25.2" fill="#d4d7dd">the</text>
-<text x="507.6" y="781.0" textLength="25.2" fill="#d4d7dd">one</text>
-<text x="541.2" y="781.0" textLength="58.8" fill="#d4d7dd">before;</text>
-<text x="608.4" y="781.0" textLength="8.4" fill="#d4d7dd">a</text>
-<text x="625.2" y="781.0" textLength="42.0" fill="#d4d7dd">click</text>
-<text x="675.6" y="781.0" textLength="33.6" fill="#d4d7dd">goes</text>
-<text x="717.6" y="781.0" textLength="16.8" fill="#d4d7dd">to</text>
-<text x="742.8" y="781.0" textLength="25.2" fill="#d4d7dd">one</text>
+<text x="28.8" y="781.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">v</text>
+<text x="163.2" y="781.0" textLength="42.0" fill="#d4d7dd">boxes</text>
+<text x="213.6" y="781.0" textLength="33.6" fill="#d4d7dd">side</text>
+<text x="255.6" y="781.0" textLength="16.8" fill="#d4d7dd">by</text>
+<text x="280.8" y="781.0" textLength="42.0" fill="#d4d7dd">side,</text>
+<text x="331.2" y="781.0" textLength="16.8" fill="#d4d7dd">or</text>
+<text x="356.4" y="781.0" textLength="25.2" fill="#d4d7dd">one</text>
+<text x="390.0" y="781.0" textLength="42.0" fill="#d4d7dd">above</text>
+<text x="440.4" y="781.0" textLength="25.2" fill="#d4d7dd">the</text>
+<text x="474.0" y="781.0" textLength="42.0" fill="#d4d7dd">other</text>
 <path transform="translate(994.8 768.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 786.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="799.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">q</text>
-<text x="163.2" y="799.0" textLength="42.0" fill="#d4d7dd">quits</text>
+<text x="28.8" y="799.0" textLength="16.8" fill="#d4d7dd" font-weight="bold">],</text>
+<text x="54.0" y="799.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">[</text>
+<text x="163.2" y="799.0" textLength="25.2" fill="#d4d7dd">the</text>
+<text x="196.8" y="799.0" textLength="33.6" fill="#d4d7dd">next</text>
+<text x="238.8" y="799.0" textLength="16.8" fill="#d4d7dd">of</text>
+<text x="264.0" y="799.0" textLength="25.2" fill="#d4d7dd">the</text>
+<text x="297.6" y="799.0" textLength="33.6" fill="#d4d7dd">tabs</text>
+<text x="339.6" y="799.0" textLength="16.8" fill="#d4d7dd">at</text>
+<text x="364.8" y="799.0" textLength="25.2" fill="#d4d7dd">the</text>
+<text x="398.4" y="799.0" textLength="33.6" fill="#d4d7dd">top,</text>
+<text x="440.4" y="799.0" textLength="25.2" fill="#d4d7dd">and</text>
+<text x="474.0" y="799.0" textLength="25.2" fill="#d4d7dd">the</text>
+<text x="507.6" y="799.0" textLength="25.2" fill="#d4d7dd">one</text>
+<text x="541.2" y="799.0" textLength="58.8" fill="#d4d7dd">before;</text>
+<text x="608.4" y="799.0" textLength="8.4" fill="#d4d7dd">a</text>
+<text x="625.2" y="799.0" textLength="42.0" fill="#d4d7dd">click</text>
+<text x="675.6" y="799.0" textLength="33.6" fill="#d4d7dd">goes</text>
+<text x="717.6" y="799.0" textLength="16.8" fill="#d4d7dd">to</text>
+<text x="742.8" y="799.0" textLength="25.2" fill="#d4d7dd">one</text>
 <path transform="translate(994.8 786.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 804.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
+<text x="28.8" y="817.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">q</text>
+<text x="163.2" y="817.0" textLength="42.0" fill="#d4d7dd">quits</text>
 <path transform="translate(994.8 804.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 822.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="835.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">✓</text>
-<text x="45.6" y="835.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">◑</text>
-<text x="62.4" y="835.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">▸</text>
-<text x="163.2" y="835.0" textLength="8.4" fill="#d4d7dd">a</text>
-<text x="180.0" y="835.0" textLength="33.6" fill="#d4d7dd">step</text>
-<text x="222.0" y="835.0" textLength="16.8" fill="#d4d7dd">is</text>
-<text x="247.2" y="835.0" textLength="42.0" fill="#d4d7dd">done,</text>
-<text x="297.6" y="835.0" textLength="33.6" fill="#d4d7dd">done</text>
-<text x="339.6" y="835.0" textLength="16.8" fill="#d4d7dd">on</text>
-<text x="364.8" y="835.0" textLength="42.0" fill="#d4d7dd">older</text>
-<text x="415.2" y="835.0" textLength="42.0" fill="#d4d7dd">code,</text>
-<text x="465.6" y="835.0" textLength="42.0" fill="#d4d7dd">under</text>
-<text x="516.0" y="835.0" textLength="25.2" fill="#d4d7dd">way</text>
 <path transform="translate(994.8 822.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 840.0)" d="M4.2 0Q4.2 9 8.4 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(20.4 840.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
@@ -1053,7 +1068,7 @@
 <path transform="translate(927.6 840.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(936.0 840.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="952.8" y="853.0" textLength="8.4" fill="#d4d7dd" opacity=".6">▾</text>
-<text x="969.6" y="853.0" textLength="8.4" fill="#d4d7dd" opacity=".6">2</text>
+<text x="969.6" y="853.0" textLength="8.4" fill="#d4d7dd" opacity=".6">3</text>
 <path transform="translate(986.4 840.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(994.8 840.0)" d="M4.2 0Q4.2 9 0 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="20.4" y="871.0" textLength="25.2" fill="#d4d7dd" opacity=".6">Esc</text>

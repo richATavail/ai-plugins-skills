@@ -12,8 +12,11 @@
 <text x="171.6" y="43.0" textLength="25.2" fill="#d4d7dd" font-weight="bold">the</text>
 <text x="205.2" y="43.0" textLength="42.0" fill="#d4d7dd" font-weight="bold">board</text>
 <text x="255.6" y="43.0" textLength="42.0" fill="#d4d7dd" font-weight="bold">shows</text>
-<text x="919.2" y="43.0" textLength="8.4" fill="#e5c07b" font-weight="bold">1</text>
-<text x="936.0" y="43.0" textLength="58.8" fill="#e5c07b" font-weight="bold">waiting</text>
+<text x="759.6" y="43.0" textLength="8.4" fill="#e5c07b" font-weight="bold">1</text>
+<text x="776.4" y="43.0" textLength="58.8" fill="#e5c07b" font-weight="bold">waiting</text>
+<text x="860.4" y="43.0" textLength="8.4" fill="#98c379" font-weight="bold">2</text>
+<text x="877.2" y="43.0" textLength="16.8" fill="#98c379" font-weight="bold">to</text>
+<text x="902.4" y="43.0" textLength="92.4" fill="#98c379" font-weight="bold">acknowledge</text>
 <path transform="translate(12.0 48.0)" d="M4.2 18Q4.2 9 8.4 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(20.4 48.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="37.2" y="61.0" textLength="33.6" fill="#d4d7dd" font-weight="bold">What</text>

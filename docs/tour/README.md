@@ -10,6 +10,7 @@ named at the bottom can be clicked.
 |---|---|
 | What is going on, and whether anything waits for me | [The board](#the-board) |
 | Why one piece of work is not done yet | [A piece](#a-piece) |
+| How far a piece is that goes by itself | [By itself](#by-itself) |
 | What a check printed | [A log](#a-log) |
 | How far the whole project is | [The plan](#the-plan) |
 | What Claude wants me to decide | [A question](#a-question) |
@@ -65,6 +66,18 @@ file that is named, in your editor.
 
 Where a row has no room for its text, Enter shows all of it over the whole window. The same goes for what happened, what is to be done,
 and your approvals.
+
+### By itself
+
+If you wrote [a workflow](../../plugins/claude-code/foreman/README.md#pieces-that-go-by-themselves) for its kind, foreman takes a piece from
+one step to the next, and nobody has to report anything:
+
+![A piece in the third of four steps: format and quick are done, a reviewer works in the background, and the full checks come next](itself.svg)
+
+The first line of "Now" says which step it is at, or why it stopped. The marks beneath it are the steps: `✓` passed, `▶` under way, `✗`
+failed, `?` nobody knows how it ended, `·` still to come.
+
+**Keys:** on that line `x` stops it with what runs, and Enter has one that stopped go on. On the worker Enter opens it, and `x` stops it.
 
 ## A log
 

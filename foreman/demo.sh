@@ -5,7 +5,8 @@
 #   demo.sh            builds what it needs, and opens the view
 #   demo.sh --colors   the same with other colors, from a view.toml
 #   demo.sh --pictures <folder>   saves the screens there as pictures instead,
-#                      for the tour; names after the folder choose some
+#                      for the tour; names after the folder choose some, and
+#                      itself, which is not among the rest, needs that
 set -euo pipefail
 pictures=
 if [ "${1-}" = --pictures ]; then
@@ -270,16 +271,60 @@ spending() {
 	ask cost '"cost":{"usd":0.01,"since":0,"run":1}'
 }
 
+# A piece that goes through its steps by itself. What stands in for Claude Code
+# only says that a worker is there: nothing of the person's is started.
+by_itself() {
+	local claude="$demo/claude" said="$HOME/.claude/projects/some"
+	# The job that runs alone would hold up the checks of this one.
+	kill "${started[0]}" 2>/dev/null || true
+	cat >"$claude" <<'T'
+#!/bin/sh
+case "$1" in
+agents) echo '[{"id":"a1b2c3","sessionId":"made-up","pid":1,"state":"working"}]' ;;
+--bg) echo 'backgrounded · a1b2c3 · it' ;;
+esac
+T
+	chmod +x "$claude"
+	mkdir -p "$said"
+	echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I read how a receipt is sent when an order is changed later."}]}}' >"$said/made-up.jsonl"
+	cat >>"$HOME/.claude/foreman.toml" <<T
+
+[background]
+on = true
+program = "$claude"
+[workflows.code]
+steps = ["format", "quick", "review", "full"]
+[steps.format]
+command = "true"
+[steps.quick]
+command = "true"
+[steps.review]
+run = "receipts-reviewer"
+[steps.full]
+command = "true"
+T
+	piece "Receipt emails" receipts 2
+	tool piece '{"action":"go_on","piece":"W-06","task":"Send a receipt for every order."}'
+	for ((at = 0; at < 40; at++)); do
+		ask tick '"is_start":false'
+		! "$foreman" worker | grep -q review || break
+		sleep 0.5
+	done
+}
+
 export HOME
 cd "$app"
 if [ -n "$pictures" ]; then
 	# Those with two chats come after the others, which have one.
 	# That with costs is the last: the others have none.
-	of_one=() of_two=() of_cost=()
+	# That of a piece that goes by itself is taken only where it is named, and
+	# alone: it would be on the others too.
+	of_one=() of_two=() of_cost=() of_itself=()
 	for one in "$@"; do
 		case "$one" in
 		chats | pick) of_two+=("$one") ;;
 		spending) of_cost=("$one") ;;
+		itself) of_itself=("$one") ;;
 		*) of_one+=("$one") ;;
 		esac
 	done
@@ -293,6 +338,10 @@ if [ -n "$pictures" ]; then
 	if [ ${#of_cost[@]} -gt 0 ]; then
 		spending
 		take "${of_cost[@]}"
+	fi
+	if [ ${#of_itself[@]} -gt 0 ]; then
+		by_itself
+		take "${of_itself[@]}"
 	fi
 else
 	second_chat
