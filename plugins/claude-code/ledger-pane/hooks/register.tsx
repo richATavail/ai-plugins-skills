@@ -97,6 +97,8 @@ import {
   GAP_MS,
   MOST_TRIES,
   NO_NOTIFICATIONS_FILE,
+  RECORDED,
+  WAITS,
   WAIT_MS,
   STEPS_FOLDER,
   STEPS_KEPT,
@@ -384,8 +386,10 @@ let failedTries = 0
 let pushes: Timer | null = null
 // What became of each, step by step, the newest last; and the end of what was
 // last written of that. In a file too, since a plugin loaded again forgets.
-let steps: readonly Step[] = []
-let areStepsRead = false
+// By the chat it was in, as another may go on in this process.
+const stepsOf = new Map<string, { steps: readonly Step[]; isRead: boolean }>()
+// The question and the chat of each decision that was to be told, so that it can be though the ledger does not answer.
+const recorded = new Map<string, { title: string; chat: string }>()
 let noting: Promise<void> | null = null
 let lastTold: { at: number; restMs: number } | null = null
 // The decisions that were printed in this chat, with when each had last been
@@ -1237,12 +1241,13 @@ async function serveTool(
           'agent',
           now(),
         )
-        await reload($)
-        // Nothing more of it here: Claude goes on, and a look sees to the rest.
+        // Nothing more of it here: Claude goes on. Before the ledger is read again, which may take long.
+        recorded.set(id, { title: request.title, chat: sessionId })
         untold.set(id, null)
         failedTries = 0
-        noteStep($, [id], 'Recorded.')
+        noteStep($, [id], RECORDED)
         keepTelling($)
+        await reload($)
         return { result: `Opened ${id}. Resolve it with this id once the person answers.` }
       }
       case 'edit': {
@@ -3038,8 +3043,6 @@ function leaveChat(): void {
   usedAt = quietSince = ownTopic = keepsSince = asked = null
   hasLed = isCompacted = false
   lost.clear()
-  steps = []
-  areStepsRead = false
 }
 
 /** Goes on from the sign that the plugin gave of this very chat before it was loaded again. */
@@ -3245,7 +3248,7 @@ async function tellAway($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
   const fresh = [...untold].filter(([, since]) => since === null).map(([id]) => id)
   for (const id of fresh) untold.set(id, at)
-  if (fresh.length > 0) noteStep($, fresh, 'Waits for its minute, or for ten after the one before it.')
+  if (fresh.length > 0) noteStep($, fresh, WAITS)
   const asked = new Map([...untold].map(([id, since]) => [id, since ?? at] as const))
   if (!isDue(at, Math.min(...asked.values()), lastTold)) return
   // Before anything is waited for, so that no other look sends it too.
@@ -3276,17 +3279,17 @@ async function tellAway($: EngineInterface): Promise<void> {
       noteStep($, asked.keys(), 'Not sent: notifications are off.')
       return
     }
-    // Where the ledger never answers, what was last read of it does: better told once too often than not at all.
-    const isRead = await within($, reload($), null)
-    if (isRead === null) noteStep($, asked.keys(), 'The ledger did not answer, so this goes by what was last read of it.')
-    if (isRead === false) {
-      failed()
-      noteStep($, asked.keys(), 'Not sent: the ledger could not be read.')
-      return
-    }
-    const project = link?.key.project
+    // Where the ledger does not answer, what is known of them does: better told once too often than not at all.
+    const isRead = (await within($, reload($), false)) === true
+    if (!isRead) noteStep($, asked.keys(), 'The ledger did not answer, so this goes by what is known of it.')
     const items = await read($, itemsAtom)
-    const waiting = items.filter((item): item is DecisionItem => item.kind === 'decision' && item.project === project && asked.has(item.id) && isWaiting(item))
+    const waiting = [...asked.keys()].flatMap((id): { id: string; title: string }[] => {
+      const item = items.find((one): one is DecisionItem => one.kind === 'decision' && one.id === id && one.project === link?.key.project)
+      if (item !== undefined) return isWaiting(item) ? [item] : []
+      const known = recorded.get(id)
+
+      return isRead || known === undefined ? [] : [{ id, title: known.title }]
+    })
     if (waiting.length === 0 || timesHere !== seen) {
       lastTold = before
       noteStep($, asked.keys(), 'Not sent: answered or settled, or you wrote meanwhile.')
@@ -3324,10 +3327,8 @@ function keepTelling($: EngineInterface): void {
   pushes = timer
 }
 
-/** Where the steps of this chat's notifications are kept, by themselves, so that no other chat writes over them. */
-async function stepsFile($: EngineInterface): Promise<string | null> {
-  return inLedgerFolder($, `${STEPS_FOLDER}/${await $.session.id()}.json`)
-}
+/** Where the steps of a chat's notifications are kept, by themselves, so that no other chat writes over them. */
+const stepsFile = ($: EngineInterface, chat: string): Promise<string | null> => inLedgerFolder($, `${STEPS_FOLDER}/${chat}.json`)
 
 /** What `asked` comes to, or `other` where it takes longer than anything here should: a call that never ends must not keep a notification. */
 async function within<T, O>($: EngineInterface, asked: Promise<T>, other: O): Promise<T | O> {
@@ -3350,18 +3351,21 @@ async function areNotificationsOff($: EngineInterface): Promise<boolean> {
  */
 function noteStep($: EngineInterface, decisions: Iterable<string>, what: string): void {
   const about = [...decisions]
-  steps = [...steps.filter(one => one.what !== what || one.decisions.join() !== about.join()), { at: Date.now(), decisions: about, what }].slice(-STEPS_KEPT)
+  const chat = recorded.get(about[0] ?? '')?.chat ?? sessionId
+  const own = stepsOf.get(chat) ?? { steps: [], isRead: false }
+  stepsOf.set(chat, own)
+  own.steps = [...own.steps.filter(one => one.what !== what || one.decisions.join() !== about.join()), { at: Date.now(), decisions: about, what }].slice(-STEPS_KEPT)
   noting = (noting ?? Promise.resolve())
     .then(async () => {
-      const file = await stepsFile($)
-      const isFirst = !areStepsRead
+      const file = await stepsFile($, chat)
+      const isFirst = !own.isRead
       if (isFirst) {
         const before = await stepsBefore($, file).catch(() => [])
-        areStepsRead = true
-        steps = [...before, ...steps].slice(-STEPS_KEPT)
+        own.isRead = true
+        own.steps = [...before, ...own.steps].slice(-STEPS_KEPT)
       }
       if (file === null) return
-      await $.fs.write(file, JSON.stringify(steps))
+      await $.fs.write(file, JSON.stringify(own.steps))
       if (isFirst) await dropOldSteps($, file)
     })
     .catch((error: unknown) => $.ui.log(`ledger-pane: noting a step of a notification: ${String(error)}`, { to: 'debug' }))
@@ -3384,9 +3388,15 @@ async function dropOldSteps($: EngineInterface, own: string): Promise<void> {
 /** What became of this chat's last notifications, in words. */
 async function sayLastSteps($: EngineInterface): Promise<string> {
   try {
-    const before = areStepsRead ? [] : await within($, stepsFile($).then(file => stepsBefore($, file)), [])
+    const chat = await $.session.id()
+    const own = stepsOf.get(chat) ?? { steps: [], isRead: false }
+    const before = own.isRead ? [] : await within($, stepsFile($, chat).then(file => stepsBefore($, file)), [])
+    const steps = [...before, ...own.steps]
+    // Of what waited as the plugin was loaded again nobody is told any more.
+    const last = new Map(steps.flatMap(({ decisions, what }) => decisions.map(id => [id, what] as const)))
+    const lost = [...last].filter(([id, what]) => (what === RECORDED || what === WAITS) && !untold.has(id)).map(([id]) => id)
 
-    return stepsWords([...before, ...steps])
+    return stepsWords(steps) + (lost.length === 0 ? '' : `\n- No longer waiting: ${lost.join(', ')}. The plugin was loaded again meanwhile.`)
   } catch (error) {
     return `What became of the last ones could not be read: ${plainReason(error instanceof Error ? error.message : String(error))}`
   }

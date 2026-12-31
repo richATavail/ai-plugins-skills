@@ -88,6 +88,8 @@ type Machine = {
   // What the host says it runs on; without this, a Mac.
   machine?: { sysname: string; machine: string }
   // What the ledger's program says of a folder's project, which is asked on Windows.
+  // Waited on before a file is written, or it is said whether one is there.
+  touching?: (path: string, doing: 'write' | 'exists') => Promise<void>
   projectOf?: (folder: string) => { root: string; remote: string | null } | null
   // Whether the ledger can be copied; without this, it can.
   isCopied?: boolean
@@ -170,7 +172,10 @@ function world(
     calls.offered.push(e.name)
     return { value: { tool: TOOL } }
   })
-  on('fs.exists', (_$, e) => ({ value: e.path in machine.files || files.has(e.path) }))
+  on('fs.exists', async (_$, e) => {
+    await machine.touching?.(e.path, 'exists')
+    return { value: e.path in machine.files || files.has(e.path) }
+  })
   on('fs.stat', async (_$, e) => {
     const name = e.path.slice(e.path.lastIndexOf('/') + 1)
     if (name === 'ledger.db') {
@@ -185,7 +190,8 @@ function world(
       path.startsWith(`${e.path}/`) ? [{ name: path.slice(e.path.length + 1), kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false }] : [],
     ),
   }))
-  on('fs.write', (_$, e) => {
+  on('fs.write', async (_$, e) => {
+    await machine.touching?.(e.path, 'write')
     machine.signs?.push([e.path, String(e.text)])
     files.add(e.path)
     return { value: undefined }
@@ -5029,8 +5035,8 @@ describe('a notification on the phone', () => {
   const PRESENT = { result: { pushSent: false, localSent: false, disabledReason: 'user_present' } }
 
   /** A chat whose decisions are kept, by their titles; `answer` is what Claude Code says to a push, and `settled` holds the titles of those that wait no more. */
-  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set(), isUnread: () => boolean | Promise<never> = () => false, machine: Partial<Machine> = {}, isInteractive = true) => {
-    const clock = mock.clock(on)
+  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set(), isUnread: () => boolean | Promise<never> = () => false, machine: Partial<Machine> = {}, isInteractive = true, now = 0) => {
+    const clock = mock.clock(on, { now })
     const pushed: string[] = []
     on('tool.call', { tool: 'PushNotification' }, (_$, e) => {
       pushed.push((e as unknown as { message: string }).message)
@@ -5105,7 +5111,7 @@ describe('a notification on the phone', () => {
     expect(pushed.length).toBe(1)
   })
 
-  test('one is sent later where the ledger could not be read, or sending failed', async ($, on) => {
+  test('one is sent though the ledger cannot be read, and again later where sending failed', async ($, on) => {
     let isUnread = false
     let isFailing = true
     const answer = () => {
@@ -5113,15 +5119,13 @@ describe('a notification on the phone', () => {
       return AWAY
     }
     const { clock, pushed, came } = await asking($, on, answer, new Set(), () => isUnread)
-    await callLedger($, { action: 'open', title: 'a' })
     isUnread = true
+    await callLedger($, { action: 'open', title: 'a' })
     await clock.advance(62_000)
-    expect(pushed).toEqual([])
-    expect(came()).toEqual(['Recorded.', 'Waits for its minute, or for ten after the one before it.', 'Due.', 'Not sent: the ledger could not be read.'])
-    isUnread = false
-    await clock.advance(62_000)
-    expect(pushed.length).toBe(1)
+    expect(pushed).toEqual(['A decision waits for you: a · Type /ledger decisions'])
+    expect(came()).toContain('The ledger did not answer, so this goes by what is known of it.')
     expect(came().at(-1)).toMatch(/^Failed: /)
+    isUnread = false
     isFailing = false
     await clock.advance(62_000)
     expect(pushed.length).toBe(2)
@@ -5220,7 +5224,54 @@ describe('a notification on the phone', () => {
     isHanging = true
     await clock.advance(90_000)
     expect(pushed.length).toBe(1)
-    expect(came()).toContain('The ledger did not answer, so this goes by what was last read of it.')
+    expect(came()).toContain('The ledger did not answer, so this goes by what is known of it.')
+  })
+
+  test('a file that is never written, or never found, keeps neither a later step nor the notification', async ($, on) => {
+    let hanging: 'write' | 'exists' | null = null
+    const touching = (path: string, doing: 'write' | 'exists'): Promise<void> =>
+      doing === hanging && /notifications/.test(path) ? new Promise(() => undefined) : Promise.resolve()
+    const { clock, pushed } = await asking($, on, () => AWAY, new Set(), () => false, { touching })
+    await callLedger($, { action: 'open', title: 'a' })
+    hanging = 'exists'
+    await clock.advance(82_000)
+    hanging = 'write'
+    await clock.advance(90_000)
+    expect(pushed.length).toBe(1)
+    expect(await said($)).toContain('Claude Code answered')
+  })
+
+  test('what waited as the plugin was loaded again is said to wait no more', async ($, on) => {
+    const steps = JSON.stringify([{ at: 1, decisions: ['D-AAAA'], what: 'Recorded.' }])
+    await asking($, on, () => AWAY, new Set(), () => false, { files: { '/home/pat/.claude/ledger-pane/notifications/s1.json': steps } })
+    expect(await said($)).toContain('No longer waiting: D-AAAA')
+  })
+
+  test('one goes on under the chat it was recorded in, and what other chats noted stays', async ($, on) => {
+    let id = 's1'
+    const signs: [string, string][] = []
+    const old = '/home/pat/.claude/ledger-pane/notifications/s0.json'
+    const { clock } = await asking($, on, () => PRESENT, new Set(), () => false, { id: () => id, signs, files: { [old]: JSON.stringify([{ at: 1, decisions: ['D-AAAA'], what: 'Due.' }]) } })
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(62_000)
+    await $.session.end({ sessionId: 's1', reason: 'resume' } as Parameters<Engine['session']['end']>[0])
+    id = 's2'
+    await clock.advance(5 * 60_000)
+    expect(signs.some(([path]) => path.endsWith('/notifications/s2.json'))).toBe(false)
+    expect(await said($)).toContain('recorded no decision')
+    id = 's0'
+    expect(await said($)).toContain('D-AAAA: Due.')
+  })
+
+  test('the steps of a chat that noted none for a week go', async ($, on) => {
+    let id = 's1'
+    const old = '/home/pat/.claude/ledger-pane/notifications/s0.json'
+    const files = { [old]: JSON.stringify([{ at: 1, decisions: ['D-AAAA'], what: 'Due.' }]) }
+    const { clock } = await asking($, on, () => AWAY, new Set(), () => false, { id: () => id, files }, true, 8 * 24 * 60 * 60_000)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(4_000)
+    id = 's0'
+    expect(await said($)).toContain('recorded no decision')
   })
 
   // In a chat of days none ever came, while in each new one they did.

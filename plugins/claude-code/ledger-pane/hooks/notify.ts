@@ -55,6 +55,10 @@ export const readSteps = (text: string): readonly Step[] => {
   })
 }
 
+/** The steps before one is due. */
+export const RECORDED = 'Recorded.'
+export const WAITS = 'Waits for its minute, or for ten after the one before it.'
+
 /** What Claude Code answered, in its own words where it gave any. */
 export const answerWords = (answer: unknown): string => {
   const { text, deny } = (answer ?? {}) as { text?: unknown; deny?: unknown }
@@ -99,7 +103,7 @@ export const isFromPerson = (origin: PromptOrigin | undefined): boolean =>
 export const isWaiting = (item: DecisionItem): boolean => item.status === 'open' && item.answer === null && !isHeld(item)
 
 /** What the phone shows: the question of one, and of several how many. */
-export const pushText = (waiting: readonly DecisionItem[]): string => {
+export const pushText = (waiting: readonly { title: string }[]): string => {
   const [only, ...others] = waiting
   const how = 'Type /ledger decisions'
   if (only === undefined || others.length > 0) return `${waiting.length} decisions wait for you. ${how}`
