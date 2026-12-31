@@ -7,6 +7,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+# Set in a job of foreman, whose tests start jobs of their own and would take
+# themselves for a part of this one.
+unset FOREMAN_JOB
 
 base=$(git merge-base HEAD "${1:-main}")
 changed=$({
