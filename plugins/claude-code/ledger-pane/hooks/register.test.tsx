@@ -4969,6 +4969,94 @@ describe('the terminal view', () => {
   })
 })
 
+describe('a notification on the phone', () => {
+  const AWAY = { result: { pushSent: true, localSent: false } }
+  const PRESENT = { result: { pushSent: false, localSent: false, disabledReason: 'user_present' } }
+
+  /** A chat whose decisions are kept, by their titles; `answer` is what Claude Code says to a push, and `settled` holds the titles of those that wait no more. */
+  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set()) => {
+    const clock = mock.clock(on)
+    const pushed: string[] = []
+    on('tool.call', { tool: 'PushNotification' }, (_$, e) => {
+      pushed.push((e as unknown as { message: string }).message)
+      return answer() as never
+    })
+    on('prompt.submit', (_$, e) => ({ text: e.text }))
+    const kept: { id: string; title: string }[] = []
+    world(on, sql => {
+      const opened = /"title":"([^"]*)".*?"id":"(D-[0-9A-Z]{4})"/.exec(sql)
+      if (sql.includes('INSERT INTO items') && opened !== null) kept.push({ title: opened[1] ?? '', id: opened[2] ?? '' })
+      if (!isItemsLoad(sql)) return unasked(sql)
+      const open = kept.filter(({ title }) => !settled.has(title))
+      return JSON.stringify(open.map(({ id, title }) => ({ ...ticketRow('', id, { reported_at: null }), kind: 'decision', title, status: 'open' })))
+    })
+    await start($)
+    return { clock, pushed }
+  }
+
+  test('several decisions are one notification, a while after the first, and not again', async ($, on) => {
+    const { clock, pushed } = await asking($, on, () => AWAY)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(10_000)
+    await callLedger($, { action: 'open', title: 'b' })
+    await clock.advance(40_000)
+    expect(pushed).toEqual([])
+    await clock.advance(20_000)
+    expect(pushed).toEqual(['2 decisions wait for you. Type /ledger decisions'])
+    await clock.advance(30 * 60_000)
+    expect(pushed.length).toBe(1)
+  })
+
+  // The person's own condition: sending one must never hold Claude up.
+  test('Claude goes on while one is never answered', async ($, on) => {
+    const { clock, pushed } = await asking($, on, () => new Promise(() => undefined))
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(62_000)
+    expect(pushed.length).toBe(1)
+    expect((await callLedger($, { action: 'open', title: 'b' })).result).toMatch(/^Opened/)
+    await clock.advance(5 * 60_000)
+    expect(pushed.length).toBe(1)
+    expect((await callQuery($, { kind: 'decision' })).result).toMatch(/2 open/)
+  })
+
+  test('one who is at the terminal is told once they leave', async ($, on) => {
+    let answer: unknown = PRESENT
+    const { clock, pushed } = await asking($, on, () => answer)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(62_000)
+    expect(pushed.length).toBe(1)
+    answer = AWAY
+    await clock.advance(62_000)
+    expect(pushed.length).toBe(2)
+    await clock.advance(30 * 60_000)
+    expect(pushed.length).toBe(2)
+  })
+
+  test('nobody is told who wrote since, of what is settled, or who turned them off', async ($, on) => {
+    const { clock, pushed } = await asking($, on, () => AWAY, new Set(['b']))
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(10_000)
+    await $.prompt.submit({ text: 'go on', origin: { kind: 'composer' }, wait: true })
+    await clock.advance(70_000)
+    expect(pushed).toEqual([])
+    await callLedger($, { action: 'open', title: 'b' })
+    await clock.advance(70_000)
+    expect(pushed).toEqual([])
+    const typed = async (args: string) =>
+      (await $.command.run({ command: 'ledger', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as Parameters<Engine['command']['run']>[0])).text
+    expect(await typed('notifications')).toContain('Notifications are on')
+    expect(await typed('notifications off')).toContain('Notifications are off')
+    expect(await typed('notifications')).toContain('Notifications are off')
+    await callLedger($, { action: 'open', title: 'c' })
+    await clock.advance(70_000)
+    expect(pushed).toEqual([])
+    expect(await typed('notifications on')).toContain('Notifications are on')
+    await callLedger($, { action: 'open', title: 'd' })
+    await clock.advance(70_000)
+    expect(pushed.length).toBe(1)
+  })
+})
+
 describe('turned off', () => {
   const SWITCH = '/home/pat/.claude/ledger-pane/off'
   const typed = async ($: Engine, args: string): Promise<string> => {

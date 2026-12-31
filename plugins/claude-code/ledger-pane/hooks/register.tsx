@@ -92,6 +92,7 @@ import { goalsOf, labels } from './links.ts'
 import type { Program } from './program.ts'
 import { decisionsIn, decisionsText, typedAnswers, typedNote } from './decisions.ts'
 import type { Asked } from './decisions.ts'
+import { GAP_MS, NO_NOTIFICATIONS_FILE, WAIT_MS, isDue, isWaiting, notificationsIn, notificationsWords, pushText, sentBy } from './notify.ts'
 import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
 import * as store from './store.ts'
 import type { Ledger, Runner, TicketState } from './store.ts'
@@ -350,6 +351,10 @@ let foundNone: string | null = null
 const beingMade = new Set<string>()
 // What is typed in the field of a question, as `typedReply` is for a reply.
 let typedAsking = ''
+// The decisions of this chat that the person is to be told of on their phone, with
+// when each was first seen by a look, null before; and when that was last done or tried.
+const untold = new Map<string, number | null>()
+let lastTold: { at: number; restMs: number } | null = null
 // The decisions that were printed in this chat, with when each had last been
 // edited: the number of an option says nothing once the options are others.
 const listed = new Map<string, string | null>()
@@ -1200,6 +1205,8 @@ async function serveTool(
           now(),
         )
         await reload($)
+        // Nothing more of it here: Claude goes on, and a look sees to the rest.
+        untold.set(id, null)
         return { result: `Opened ${id}. Resolve it with this id once the person answers.` }
       }
       case 'edit': {
@@ -3165,10 +3172,59 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
     await holdBack($)
     seeToAsked($, files)
     await giveSign($)
+    // Left to run: nobody waits for a notification, however long it takes.
+    if (untold.size > 0) void tellAway($).catch((error: unknown) => $.ui.log(`ledger-pane: sending a notification: ${String(error)}`, { to: 'debug' }))
   } catch (error) {
     $.ui.log(`ledger-pane: looking for changes to the ledger: ${String(error)}`, { to: 'debug' })
   } finally {
     isLooking = false
+  }
+}
+
+/**
+ * Tells the person on their phone, once it is due, which of this chat's new
+ * decisions still wait for them. Claude Code sends it, and knows whether they are
+ * at the terminal: then it is tried again, in case they leave without an answer.
+ */
+async function tellAway($: EngineInterface): Promise<void> {
+  const at = await $.clock.now()
+  for (const [id, since] of untold) if (since === null) untold.set(id, at)
+  const asked = new Map([...untold].map(([id, since]) => [id, since ?? at] as const))
+  if (!isDue(at, Math.min(...asked.values()), lastTold)) return
+  // Before anything is waited for, so that no other look sends it too.
+  untold.clear()
+  const before = lastTold
+  lastTold = { at, restMs: GAP_MS }
+  const file = await inLedgerFolder($, NO_NOTIFICATIONS_FILE)
+  if (file === null || (await $.fs.exists(file)) || !(await reload($))) {
+    lastTold = before
+    return
+  }
+  const project = link?.key.project
+  const items = await read($, itemsAtom)
+  const waiting = items.filter((item): item is DecisionItem => item.kind === 'decision' && item.project === project && asked.has(item.id) && isWaiting(item))
+  if (waiting.length === 0) {
+    lastTold = before
+    return
+  }
+  const sent = sentBy(await $.tool.call({ tool: 'PushNotification', message: pushText(waiting), status: 'proactive' }))
+  if (sent === 'sent') return
+  lastTold = sent === 'later' ? { at, restMs: WAIT_MS } : before
+  if (sent === 'later') for (const { id } of waiting) untold.set(id, asked.get(id) ?? at)
+}
+
+/** /ledger notifications: turns them on or off for good, in every chat at once, or says how it stands. */
+async function turnNotifications($: EngineInterface, to: 'on' | 'off' | 'say'): Promise<string> {
+  const file = await inLedgerFolder($, NO_NOTIFICATIONS_FILE)
+  try {
+    if (file === null) throw new Error('your home folder is not known')
+    const isOff = await $.fs.exists(file)
+    if (to === 'off') await $.fs.write(file, '')
+    else if (to === 'on' && isOff) await $.fs.remove(file)
+
+    return notificationsWords(to === 'say' ? !isOff : to === 'on')
+  } catch (error) {
+    return `The notifications could not be changed: ${plainReason(error instanceof Error ? error.message : String(error))}`
   }
 }
 
@@ -3223,11 +3279,14 @@ async function personsHome($: EngineInterface, isOnWindows: boolean): Promise<st
 }
 
 /** The file that is there while the ledger is turned off; null where nobody can tell where it would be. */
-async function switchFile($: EngineInterface): Promise<string | null> {
+const switchFile = ($: EngineInterface): Promise<string | null> => inLedgerFolder($, SWITCH_FILE)
+
+/** A file of that name in the ledger's folder; null where the person's home folder is not known. */
+async function inLedgerFolder($: EngineInterface, name: string): Promise<string | null> {
   try {
     const home = await personsHome($, isWindows(await $.session.machine()))
 
-    return home === undefined ? null : `${home}/${DB_FOLDER}/${SWITCH_FILE}`
+    return home === undefined ? null : `${home}/${DB_FOLDER}/${name}`
   } catch {
     return null
   }
@@ -3299,7 +3358,7 @@ export const register: Register = (on, options) => {
     }
     // A desktop app or a phone may have been attached since before the plugin was loaded again.
     isInteractive = e.isInteractive || (await isAdapterChat($)) || (await $.session.surfaces()).length > 0
-    await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session, print the open decisions here (decisions, decisions all), or turn it off or on (off, on)' })
+    await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session, print the open decisions here (decisions, decisions all), be told on your phone when one waits (notifications on, off), or turn it off or on (off, on)' })
     await $.command.register({ name: 'ledger-background', description: 'Switch the ledger pane between an opaque and a transparent background for this session' })
     await $.command.register({ name: 'ledger-terminal', description: 'Put the ledger’s terminal view on this computer and show how to start it' })
     await $.tool.register({
@@ -3393,6 +3452,8 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'ledger' }, async ($, e) => {
     const to = switchIn(e.args)
     if (to !== null) return { text: await turn($, to) }
+    const notifications = notificationsIn(e.args)
+    if (notifications !== null && !isTurnedOff) return { text: await turnNotifications($, notifications) }
     const asked = decisionsIn(e.args)
     // Of no use to Claude, which has them, and it would pay for them with each turn.
     if (asked !== null && !isTurnedOff) return { text: await listDecisions($, asked), isTextDisplayOnly: true }
@@ -3458,6 +3519,8 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => {
     if (dbPath === null) return next(e)
+    // Whoever writes here has seen what was asked before.
+    if (e.origin?.kind !== 'plugin') untold.clear()
     let context: string[] = []
     try {
       context = await promptContext($, e.text)

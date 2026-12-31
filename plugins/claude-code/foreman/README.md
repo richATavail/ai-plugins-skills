@@ -82,6 +82,7 @@ wake-ups are held back, and it gets the state page after each compaction. To hav
 | `/foreman take` | This session takes over the work of another one, lost or not |
 | `/foreman on`, `/foreman off` | Has a session count as coordinating before its first piece, or no longer |
 | `/foreman ledger off`, `/foreman reviews off` | Turns that tool [off altogether](#turning-the-ledger-or-the-reviews-off); with `on`, on again |
+| `/foreman notifications off` | Your phone [does not tell you](../ledger-pane/README.md#being-told-on-your-phone) any more that a decision waits; with `on`, it does again |
 
 ## Where a piece stands
 

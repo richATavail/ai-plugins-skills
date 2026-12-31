@@ -747,6 +747,7 @@ test('the person turns the ledger or the reviews off and on', async ($, on) => {
   await start($)
   expect(await typed($, 'foreman', 'ledger off')).toEqual({ text: 'ledger false' })
   expect(await typed($, 'foreman', ' reviews  on')).toEqual({ text: 'reviews true' })
+  expect(await typed($, 'foreman', 'notifications off')).toEqual({ text: 'notifications false' })
   // Without saying which way, nothing is turned.
   const asked = it.asks.length
   expect(((await typed($, 'foreman', 'reviews')) as { text: string }).text).toContain('/foreman reviews off')

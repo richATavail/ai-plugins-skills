@@ -7,6 +7,10 @@
 //!
 //! That is more than `[links]` in the settings, by which only this program
 //! leaves one out.
+//!
+//! A third switch, in the ledger's folder too, is for the notifications by which
+//! the ledger's plugin tells the person on their phone that a decision waits. It
+//! holds at once, in every chat.
 
 use std::{
 	fs, io,
@@ -20,6 +24,8 @@ pub enum Tool {
 	Ledger,
 	/// The reviews.
 	Reviews,
+	/// The ledger's notifications.
+	Notifications,
 }
 
 impl Tool {
@@ -29,6 +35,7 @@ impl Tool {
 		match name {
 			"ledger" => Some(Self::Ledger),
 			"reviews" | "review" => Some(Self::Reviews),
+			"notifications" | "notification" => Some(Self::Notifications),
 			_ => None,
 		}
 	}
@@ -36,7 +43,7 @@ impl Tool {
 	/// The name of its plugin.
 	const fn plugin(self) -> &'static str {
 		match self {
-			Self::Ledger => "ledger-pane",
+			Self::Ledger | Self::Notifications => "ledger-pane",
 			Self::Reviews => "adversarial-review",
 		}
 	}
@@ -46,6 +53,7 @@ impl Tool {
 		match self {
 			Self::Ledger => "The ledger is",
 			Self::Reviews => "The reviews are",
+			Self::Notifications => "The notifications are",
 		}
 	}
 
@@ -60,12 +68,21 @@ impl Tool {
 				"the person turned the reviews off, so no work needs one \
 				 (/review-pane on turns them on)"
 			}
+			Self::Notifications => {
+				"you turned the notifications off, so your phone does not tell \
+				 you of a decision that waits (/foreman notifications on turns \
+				 them on)"
+			}
 		}
 	}
 
 	/// Its switch.
 	fn file(self, home: &Path) -> PathBuf {
-		home.join(".claude").join(self.plugin()).join("off")
+		let name = match self {
+			Self::Ledger | Self::Reviews => "off",
+			Self::Notifications => "no-notifications",
+		};
+		home.join(".claude").join(self.plugin()).join(name)
 	}
 
 	/// Whether the person turned it off.
@@ -81,7 +98,12 @@ impl Tool {
 	pub fn turn(self, home: &Path, is_on: bool) -> io::Result<String> {
 		let (it, switch) = (self.is(), self.file(home));
 		if !crate::link::has_plugin(home, self.plugin()) {
-			return Ok(format!("{it} not installed."));
+			return Ok(if self == Self::Notifications {
+				"The notifications are the ledger's, which is not installed."
+					.into()
+			} else {
+				format!("{it} not installed.")
+			});
 		}
 		let was_on = !switch.exists();
 		if is_on {
@@ -98,6 +120,18 @@ impl Tool {
 		let to = if is_on { "on" } else { "off" };
 		if was_on == is_on {
 			return Ok(format!("{it} {to} already."));
+		}
+		if self == Self::Notifications {
+			return Ok(if is_on {
+				"The notifications are on: when a decision waits and you are \
+				 away, your phone tells you once, where Remote Control is \
+				 connected and \"Push when Claude decides\" is on in Claude \
+				 Code's /config."
+					.into()
+			} else {
+				"The notifications are off, in all your projects and at once."
+					.into()
+			});
 		}
 		let kept = if is_on {
 			"What happened while it was off was not recorded."
@@ -141,5 +175,24 @@ mod tests {
 			assert_eq!(kept.expect("it is there"), "kept");
 		}
 		assert_eq!(Tool::named("foreman"), None);
+	}
+
+	#[test]
+	fn the_notifications_have_a_switch_beside_that_of_the_ledger() {
+		let home = TempDir::new().expect("a folder is made");
+		let home = home.path();
+		let it = Tool::named("notifications").expect("it has a switch");
+		let turn = |is_on| it.turn(home, is_on).expect("it is turned");
+		assert!(turn(false).contains("which is not installed"));
+		let folder = home.join(".claude/ledger-pane");
+		fs::create_dir_all(&folder).expect("it is made");
+		fs::write(folder.join("kept"), "kept").expect("it is written");
+		assert!(turn(true).ends_with("on already."));
+		assert!(turn(false).contains("off, in all your projects"));
+		// The ledger's plugin looks for this very file.
+		assert!(folder.join("no-notifications").is_file());
+		assert!(it.is_off(home) && !Tool::Ledger.is_off(home));
+		assert!(turn(true).contains("when a decision waits"));
+		assert!(!it.is_off(home));
 	}
 }

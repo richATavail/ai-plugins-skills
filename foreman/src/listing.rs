@@ -361,6 +361,10 @@ pub fn all(home: &Path, root: &Path) -> Vec<Listing> {
 			listing.mistakes.insert(0, tool.words().to_owned());
 		}
 	}
+	// Said where the person would look for why nothing reaches them.
+	if Tool::Notifications.is_off(home) {
+		ledger.mistakes.push(Tool::Notifications.words().to_owned());
+	}
 	let mut all = vec![own(home, root), ledger, reviews];
 	// The person knows where they are, and their own folder.
 	let begins = |folder: &Path| {
