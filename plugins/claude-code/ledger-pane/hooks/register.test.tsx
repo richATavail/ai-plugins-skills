@@ -5034,15 +5034,23 @@ describe('a notification on the phone', () => {
   const AWAY = { result: { pushSent: true, localSent: false } }
   const PRESENT = { result: { pushSent: false, localSent: false, disabledReason: 'user_present' } }
 
-  /** A chat whose decisions are kept, by their titles; `answer` is what Claude Code says to a push, and `settled` holds the titles of those that wait no more. */
-  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set(), isUnread: () => boolean | Promise<never> = () => false, machine: Partial<Machine> = {}, isInteractive = true, now = 0) => {
+  /** A chat whose decisions are kept, by their titles; `answer` is what Claude Code says to a push, the plugin's or Claude's, and `settled` holds the titles of those that wait no more. */
+  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set(), isUnread: () => boolean | Promise<never> = () => false, machine: Partial<Machine> = {}, isInteractive = true, now = 0, drop?: string) => {
     const clock = mock.clock(on, { now })
     const pushed: string[] = []
     on('tool.call', { tool: 'PushNotification' }, (_$, e) => {
       pushed.push((e as unknown as { message: string }).message)
       return answer() as never
     })
-    on('prompt.submit', (_$, e) => ({ text: e.text }))
+    on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+    on('turn.complete', (_$, e) => ({ text: e.answer }))
+    // What the plugin wakes Claude with; `drop` is why Claude Code takes none.
+    const woken: string[] = []
+    on('prompt.submit', (_$, e) => {
+      if (e.origin?.kind !== 'plugin') return { text: e.text }
+      woken.push(e.text)
+      return drop === undefined ? { text: e.text } : { drop }
+    })
     const kept: { id: string; title: string }[] = []
     const signs: [string, string][] = []
     world(on, sql => {
@@ -5060,7 +5068,7 @@ describe('a notification on the phone', () => {
       const [, text] = signs.filter(([path]) => /[\\/]notifications[\\/][\w-]+\.json$/.test(path)).at(-1) ?? ['', '[]']
       return (JSON.parse(text) as { what: string }[]).map(({ what }) => what)
     }
-    return { clock, pushed, came }
+    return { clock, pushed, woken, came }
   }
 
   test('several decisions are one notification, a while after the first, and not again', async ($, on) => {
@@ -5144,6 +5152,303 @@ describe('a notification on the phone', () => {
     return String(text)
   }
 
+  /** One that Claude sends, or an agent of its, as the plugin's hooks hear it. */
+  const claudeSends = ($: Engine, message: string, agentId?: string) =>
+    $.tool.call({ tool: 'PushNotification', message, status: 'proactive', ...(agentId === undefined ? {} : { agentId }) } as Parameters<Engine['tool']['call']>[0])
+  const MESSAGE_A = 'A decision waits for you: a · Type /ledger decisions'
+  const OFF_FILE = '/home/pat/.claude/ledger-pane/no-notifications'
+
+  test('Claude is asked to send one as it records a decision, with the message of all that wait', async ($, on) => {
+    const { clock, came } = await asking($, on, () => AWAY)
+    const first = String((await callLedger($, { action: 'open', title: 'a' })).result)
+    expect(first).toMatch(/^Opened D-\w+\. Resolve it with this id once the person answers\.\n/)
+    for (const part of ['PushNotification once', '"proactive"', 'load it first', `\n${MESSAGE_A}\n`, 'after the last', 'go on with your work']) expect(first).toContain(part)
+    expect((await callLedger($, { action: 'open', title: 'b' })).result).toContain('\n2 decisions wait for you. Type /ledger decisions\n')
+    await clock.advance(2_000)
+    expect(came()).toContain('Claude was asked to send it.')
+  })
+
+  test('Claude is not asked in the background, for an agent, or where they are off', async ($, on) => {
+    const files: Record<string, string> = {}
+    const { woken, clock } = await asking($, on, () => AWAY, new Set(), () => false, { files }, false)
+    const open = async (more: object = {}) => String((await callLedger($, { action: 'open', title: 'a', ...more })).result)
+    expect(await open()).toMatch(/answers\.$/)
+    await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
+    expect(await open()).toContain('PushNotification')
+    expect(await open({ agentId: 'a1' })).toMatch(/answers\.$/)
+    files[OFF_FILE] = ''
+    expect(await open()).toMatch(/answers\.$/)
+    await clock.advance(5 * 60_000)
+    expect(woken).toEqual([])
+  })
+
+  test('one that an agent recorded is sent by Claude all the same, a minute later', async ($, on) => {
+    const { clock, woken } = await asking($, on, () => AWAY)
+    await callLedger($, { action: 'open', title: 'a', agentId: 'a1' })
+    await clock.advance(64_000)
+    expect(woken.length).toBe(1)
+  })
+
+  test('recording answers in time where nobody says whether they are off, and Claude is woken once that is known', async ($, on) => {
+    let isHanging = true
+    const touching = (path: string, doing: 'write' | 'exists'): Promise<void> => (isHanging && doing === 'exists' && path === OFF_FILE ? new Promise(() => undefined) : Promise.resolve())
+    const { clock, woken } = await asking($, on, () => AWAY, new Set(), () => false, { touching })
+    let result = ''
+    void callLedger($, { action: 'open', title: 'a' }).then(answer => (result = String(answer.result)))
+    await clock.advance(5_000)
+    expect(result).toMatch(/^Opened .*answers\.$/)
+    isHanging = false
+    await clock.advance(64_000)
+    expect(woken.length).toBe(1)
+  })
+
+  test('one that Claude sent is not sent again, and the next comes ten minutes later', async ($, on) => {
+    const { clock, pushed, woken, came } = await asking($, on, () => ({ ...AWAY, text: 'Mobile push requested.' }))
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(10_000)
+    // In words of its own, but for the end; what Claude is answered is what Claude Code answered.
+    expect(await claudeSends($, 'Is it a? · Type /ledger decisions')).toEqual({ ...AWAY, text: 'Mobile push requested.' } as never)
+    await clock.advance(2_000)
+    expect(came().at(-1)).toBe('Sent by Claude. Claude Code answered: Mobile push requested.')
+    expect((await callLedger($, { action: 'open', title: 'b' })).result).toMatch(/answers\.$/)
+    await clock.advance(9 * 60_000)
+    expect(pushed.length).toBe(1)
+    expect(woken).toEqual([])
+    await clock.advance(70_000)
+    expect(woken.length).toBe(1)
+    expect(woken[0]).toContain('A decision waits for you: b · ')
+  })
+
+  test('a notification of Claude or an agent about something else, or one that did not go out, tells of nothing', async ($, on) => {
+    let answer: unknown = AWAY
+    const { clock, woken, came } = await asking($, on, () => answer)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(2_000)
+    await claudeSends($, 'The build is done')
+    await claudeSends($, 'Type /ledger decisions, said the agent', 'a1')
+    answer = { deny: 'by a rule' }
+    await claudeSends($, MESSAGE_A)
+    await clock.settle()
+    expect(came()).toContain('Claude tried to send it. Claude Code answered: Refused: by a rule')
+    expect(came().some(what => what.startsWith('Sent by Claude'))).toBe(false)
+    // It is still to be told, and said to be so after the plugin was loaded again.
+    expect(came().at(-1)).toBe('Waits for its minute, or for ten after the one before it.')
+    answer = AWAY
+    expect((await callLedger($, { action: 'open', title: 'b' })).result).toContain('2 decisions wait')
+    await clock.advance(64_000)
+    expect(woken.length).toBe(1)
+  })
+
+  test('one recorded while Claude sends another is not taken for told', async ($, on) => {
+    let say: (answer: unknown) => void = () => undefined
+    let isSlow = true
+    const { clock, woken } = await asking($, on, () => (isSlow ? new Promise(resolve => (say = resolve)) : AWAY))
+    await callLedger($, { action: 'open', title: 'a' })
+    const sending = claudeSends($, MESSAGE_A)
+    await clock.advance(2_000)
+    expect((await callLedger($, { action: 'open', title: 'b' })).result).toMatch(/answers\.$/)
+    say(AWAY)
+    await sending
+    isSlow = false
+    await clock.advance(11 * 60_000)
+    expect(woken.length).toBe(1)
+    expect(woken[0]).toContain('A decision waits for you: b · ')
+  })
+
+  test('Claude is not woken while it is sending one, but for one that never ends', async ($, on) => {
+    let isSlow = true
+    let say: (answer: unknown) => void = () => undefined
+    const { clock, pushed, woken } = await asking($, on, () => (isSlow ? new Promise(resolve => (say = resolve)) : AWAY))
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(56_000)
+    const sending = claudeSends($, MESSAGE_A)
+    await clock.advance(16_000)
+    expect(pushed.length).toBe(1)
+    say(AWAY)
+    await sending
+    await clock.advance(11 * 60_000)
+    expect([pushed.length, woken.length]).toEqual([1, 0])
+    await callLedger($, { action: 'open', title: 'b' })
+    // It ends with the test.
+    claudeSends($, MESSAGE_A).catch(() => undefined)
+    await clock.settle()
+    isSlow = false
+    await clock.advance(90_000)
+    expect(woken.length).toBe(1)
+  })
+
+  test('Claude is not woken where it begins to send one while the plugin tries', async ($, on) => {
+    const answers: ((answer: unknown) => void)[] = []
+    const { clock, woken } = await asking($, on, () => new Promise(resolve => answers.push(resolve)))
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(62_000)
+    const sending = claudeSends($, MESSAGE_A)
+    await clock.settle()
+    expect(answers.length).toBe(2)
+    answers[0]?.(AWAY)
+    await clock.advance(4_000)
+    answers[1]?.(AWAY)
+    await sending
+    await clock.advance(30 * 60_000)
+    expect(woken).toEqual([])
+  })
+
+  test('Claude is woken once where it sent none, and that it did not then either is said', async ($, on) => {
+    const { clock, woken, came } = await asking($, on, () => AWAY)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(50_000)
+    expect(woken).toEqual([])
+    await clock.advance(14_000)
+    expect(woken.length).toBe(1)
+    for (const part of ['PushNotification once', '"proactive"', 'load it first', `\n${MESSAGE_A}\n`, 'Nothing else is to be done']) expect(woken[0]).toContain(part)
+    expect(came().at(-1)).toBe('Claude is woken to send it.')
+    expect(await said($)).not.toContain('No longer waiting')
+    await $.turn.start({ turnId: 't', text: '' } as never)
+    await $.turn.complete({ turnId: 'a', agentId: 'a1', reason: 'answer', answer: '' } as never)
+    await clock.advance(2_000)
+    expect(came().at(-1)).toBe('Claude is woken to send it.')
+    await $.turn.complete({ turnId: 't', reason: 'answer', answer: '' } as never)
+    await clock.advance(30 * 60_000)
+    expect(came().at(-1)).toBe('Let go: it was not sent, though Claude was woken for it.')
+    expect(woken.length).toBe(1)
+  })
+
+  test('one that Claude sends once it is woken is not let go, and the ten minutes begin with it', async ($, on) => {
+    const { clock, woken, came } = await asking($, on, () => AWAY)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(64_000)
+    await $.turn.start({ turnId: 't', text: '' } as never)
+    await clock.advance(5 * 60_000)
+    await claudeSends($, MESSAGE_A)
+    await $.turn.complete({ turnId: 't', reason: 'answer', answer: '' } as never)
+    await callLedger($, { action: 'open', title: 'b' })
+    await clock.advance(9 * 60_000)
+    expect(came().some(what => what.startsWith('Sent by Claude'))).toBe(true)
+    expect(came().some(what => what.startsWith('Let go'))).toBe(false)
+    expect(woken.length).toBe(1)
+    await clock.advance(70_000)
+    expect(woken.length).toBe(2)
+  })
+
+  test('one that Claude did not send in a turn that goes on is let go as it is woken for the next', async ($, on) => {
+    const { clock, woken, came } = await asking($, on, () => AWAY)
+    await $.turn.start({ turnId: 't', text: '' } as never)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(64_000)
+    await callLedger($, { action: 'open', title: 'b' })
+    await clock.advance(11 * 60_000)
+    expect(woken.length).toBe(2)
+    expect(came()).toContain('Let go: it was not sent, though Claude was woken for it.')
+    expect(await said($)).not.toContain('No longer waiting')
+  })
+
+  // Whether a prompt is to enter the turn no hook is shown here, only that it does not wait for the end.
+  test('Claude is woken in the middle of a long turn', async ($, on) => {
+    const { clock, woken } = await asking($, on, () => AWAY)
+    await $.turn.start({ turnId: 't', text: '' } as never)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(64_000)
+    expect(woken.length).toBe(1)
+  })
+
+  test('nobody is woken while the person is at the terminal, and Claude once when they leave', async ($, on) => {
+    let answer: unknown = PRESENT
+    const { clock, pushed, woken } = await asking($, on, () => answer)
+    await callLedger($, { action: 'open', title: 'a' })
+    await claudeSends($, MESSAGE_A)
+    await clock.advance(5 * 60_000)
+    expect(pushed.length).toBeGreaterThan(4)
+    expect(woken).toEqual([])
+    answer = AWAY
+    await clock.advance(30 * 60_000)
+    expect(woken.length).toBe(1)
+  })
+
+  test('nobody is woken where nothing can send one', async ($, on) => {
+    let disabledReason = 'config_off'
+    const { clock, pushed, woken, came } = await asking($, on, () => ({ result: { pushSent: false, disabledReason } }))
+    for (const title of ['a', 'b']) {
+      await callLedger($, { action: 'open', title })
+      await clock.advance(5 * 60_000)
+      disabledReason = 'no_transport'
+    }
+    expect(pushed.length).toBe(2)
+    expect(woken).toEqual([])
+    expect(came().at(-1)).toBe('Let go: Claude Code can send none here.')
+  })
+
+  test('Claude is woken where the plugin’s own try is never answered', async ($, on) => {
+    const { clock, pushed, woken, came } = await asking($, on, () => new Promise(() => undefined))
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(90_000)
+    expect([pushed.length, woken.length]).toEqual([1, 1])
+    expect(came()).toContain('Claude Code did not answer.')
+  })
+
+  test('a message of the person calls off the waking too, before Claude is asked and while the plugin tries', async ($, on) => {
+    let say: (answer: unknown) => void = () => undefined
+    let write: (() => Promise<unknown>) | null = null
+    const { clock, pushed, woken } = await asking($, on, () => new Promise(resolve => (say = resolve)), new Set(), () => {
+      const writing = write
+      write = null
+      void writing?.()
+      return false
+    })
+    const writes = () => $.prompt.submit({ text: 'go on', origin: { kind: 'bridge' }, wait: true })
+    write = writes
+    expect((await callLedger($, { action: 'open', title: 'a' })).result).toMatch(/answers\.$/)
+    expect((await callLedger($, { action: 'open', title: 'b' })).result).toContain('A decision waits for you: b · ')
+    await writes()
+    await clock.advance(5 * 60_000)
+    expect(pushed).toEqual([])
+    await callLedger($, { action: 'open', title: 'c' })
+    await clock.advance(62_000)
+    expect(pushed.length).toBe(1)
+    await writes()
+    say(AWAY)
+    await clock.advance(30 * 60_000)
+    expect(woken).toEqual([])
+  })
+
+  test('Claude is not woken for what was settled, printed, sent or turned off while the plugin tried', async ($, on) => {
+    let say: (answer: unknown) => void = () => undefined
+    let isSlow = true
+    const settled = new Set<string>()
+    const files: Record<string, string> = {}
+    const { clock, pushed, woken } = await asking($, on, () => (isSlow ? new Promise(resolve => (say = resolve)) : AWAY), settled, () => false, { files })
+    const meanwhile: Record<string, () => unknown> = {
+      a: () => settled.add('a'),
+      b: () => $.command.run({ command: 'ledger', args: 'decisions all', origin: { kind: 'bridge' }, presentation: { isFullscreen: false, columns: 80 } } as Parameters<Engine['command']['run']>[0]),
+      c: async () => {
+        const answered = say
+        isSlow = false
+        await claudeSends($, MESSAGE_A)
+        isSlow = true
+        say = answered
+      },
+      d: () => (files[OFF_FILE] = ''),
+    }
+    for (const [title, happens] of Object.entries(meanwhile)) {
+      const before = pushed.length
+      await callLedger($, { action: 'open', title })
+      await clock.advance(62_000)
+      expect([title, pushed.length]).toEqual([title, before + 1])
+      await happens()
+      say(AWAY)
+      await clock.advance(11 * 60_000)
+      expect([title, woken.length]).toEqual([title, 0])
+      settled.add(title)
+    }
+  })
+
+  test('a prompt that is not taken is let go, and said to be', async ($, on) => {
+    const { clock, woken, came } = await asking($, on, () => AWAY, new Set(), () => false, {}, true, 0, 'a hook of theirs')
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(30 * 60_000)
+    expect(woken.length).toBe(1)
+    expect(came().at(-1)).toBe('Let go: Claude could not be woken: a hook of theirs')
+  })
+
   test('the person is told step by step how far one got', async ($, on) => {
     const { clock } = await asking($, on, () => ({ ...PRESENT, text: 'Not sent: you are here.' }))
     expect(await said($)).toContain('recorded no decision')
@@ -5152,9 +5457,10 @@ describe('a notification on the phone', () => {
     const steps = (await said($)).split('\n').filter(line => line.startsWith('- '))
     expect(steps.map(line => line.replace(/^.*?D-\w+: /, ''))).toEqual([
       'Recorded.',
+      'Claude was asked to send it.',
       'Waits for its minute, or for ten after the one before it.',
       'Due.',
-      'Handed to Claude Code.',
+      'Tried by the plugin, to see whether you are at the terminal.',
       'Claude Code answered: Not sent: you are here.',
       'Is tried again in a minute.',
     ])
@@ -5164,12 +5470,12 @@ describe('a notification on the phone', () => {
     const { clock, came } = await asking($, on, () => new Promise(() => undefined))
     await callLedger($, { action: 'open', title: 'a' })
     await clock.advance(62_000)
-    expect(came().at(-1)).toBe('Handed to Claude Code.')
+    expect(came().at(-1)).toBe('Tried by the plugin, to see whether you are at the terminal.')
     await callLedger($, { action: 'open', title: 'b' })
     await $.prompt.submit({ text: 'go on', origin: { kind: 'bridge' }, wait: true })
     await clock.advance(2_000)
     expect(came().at(-1)).toBe('Called off: you wrote in the chat.')
-    expect(came()).toContain('Handed to Claude Code.')
+    expect(came()).toContain('Tried by the plugin, to see whether you are at the terminal.')
   })
 
   test('one of two that is settled is said to be, and tries that repeat push nothing out', async ($, on) => {
@@ -5248,11 +5554,14 @@ describe('a notification on the phone', () => {
       ['D-BBBB', 'Recorded.'],
       ['D-CCCC', 'Waits for its minute, or for ten after the one before it.'],
       ['D-DDDD', 'Due.'],
+      ['D-FFFF', 'Claude was asked to send it.'],
+      ['D-GGGG', 'Tried by the plugin, to see whether you are at the terminal.'],
+      ['D-HHHH', 'Claude is woken to send it.'],
       ['D-EEEE', 'Handed to Claude Code.'],
     ]
     const steps = JSON.stringify(waited.map(([id, what]) => ({ at: 1, decisions: [id], what })))
     await asking($, on, () => AWAY, new Set(), () => false, { files: { '/home/pat/.claude/ledger-pane/notifications/s1.json': steps } })
-    expect(await said($)).toContain('No longer waiting: D-AAAA, D-BBBB, D-CCCC, D-DDDD. ')
+    expect(await said($)).toContain('No longer waiting: D-AAAA, D-BBBB, D-CCCC, D-DDDD, D-FFFF, D-GGGG, D-HHHH. ')
   })
 
   test('one that is being sent is not said to wait no more', async ($, on) => {

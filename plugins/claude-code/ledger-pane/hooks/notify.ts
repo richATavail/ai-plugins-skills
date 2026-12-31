@@ -1,7 +1,9 @@
 /**
  * Telling the person on their phone that a decision waits, by Claude Code's own
- * notification. Pure, so `notify.test.ts` covers it without a session;
- * `register.tsx` looks when one is due and sends it, with nobody waiting.
+ * notification. Claude sends it, since one that the plugin sends does not reach
+ * the phone. Pure, so `notify.test.ts` covers it without a session;
+ * `register.tsx` asks Claude for it, sees whether it was sent, and wakes Claude
+ * where it was not, with nobody waiting.
  */
 import type { PromptOrigin } from 'claude-code'
 import type { DecisionItem } from '../types'
@@ -57,9 +59,15 @@ export const readSteps = (text: string): readonly Step[] => {
 
 /** The steps after which one is still to be sent. */
 export const RECORDED = 'Recorded.'
+export const ASKED = 'Claude was asked to send it.'
 export const WAITS = 'Waits for its minute, or for ten after the one before it.'
 export const AGAIN = 'Is tried again in a minute.'
 export const DUE = 'Due.'
+export const TRIED = 'Tried by the plugin, to see whether you are at the terminal.'
+export const WAKES = 'Claude is woken to send it.'
+
+/** All of those: one that a chat left at such a step, and that nothing sees to any more, is lost. */
+export const UNFINISHED: readonly string[] = [RECORDED, ASKED, WAITS, AGAIN, DUE, TRIED, WAKES]
 
 /** What Claude Code answered, in its own words where it gave any. */
 export const answerWords = (answer: unknown): string => {
@@ -85,7 +93,8 @@ export const stepsWords = (steps: readonly Step[]): string => {
 /** What is answered to that, by how it stands now. */
 export const notificationsWords = (isOn: boolean): string =>
   isOn
-    ? 'Notifications are on: when a decision waits for you and you are away, you are told once, on your phone where Remote Control is connected. ' +
+    ? 'Notifications are on: when a decision waits for you, Claude tells you once, on your phone where Remote Control is connected. ' +
+      'Where it did not and you are away, it is woken for that after a minute, which costs a turn. ' +
       'Claude Code sends them only while "Push when Claude decides" is on in its /config. /ledger notifications off turns them off.'
     : 'Notifications are off, in all your projects: you are not told when a decision waits. /ledger notifications on turns them on.'
 
@@ -104,15 +113,34 @@ export const isFromPerson = (origin: PromptOrigin | undefined): boolean =>
 /** Whether a decision still waits for the person. */
 export const isWaiting = (item: DecisionItem): boolean => item.status === 'open' && item.answer === null && !isHeld(item)
 
+/** What each ends with, by which one that Claude sends is known: it may put the rest in words of its own. */
+const HOW = 'Type /ledger decisions'
+
 /** What the phone shows: the question of one, and of several how many. */
 export const pushText = (waiting: readonly { title: string }[]): string => {
   const [only, ...others] = waiting
-  const how = 'Type /ledger decisions'
-  if (only === undefined || others.length > 0) return `${waiting.length} decisions wait for you. ${how}`
+  if (only === undefined || others.length > 0) return `${waiting.length} decisions wait for you. ${HOW}`
   const lead = 'A decision waits for you: '
 
-  return `${lead}${clip(labels(only.title).replace(/\s+/g, ' ').trim(), LONGEST - lead.length - how.length - 3)} · ${how}`
+  return `${lead}${clip(labels(only.title).replace(/\s+/g, ' ').trim(), LONGEST - lead.length - HOW.length - 3)} · ${HOW}`
 }
+
+/** Whether a notification with this message tells of the decisions that wait. */
+export const isOurs = (message: unknown): boolean => typeof message === 'string' && message.trimEnd().endsWith(HOW)
+
+/** How Claude is to send one. Its tool may be known by its name alone, and cannot be called then. */
+const sendWords = (message: string): string =>
+  `call the tool PushNotification once, with the status "proactive" and exactly the message below. If you know only the name of that tool, load it first.\n\n${message}\n\n`
+
+/** What Claude is asked as it records a decision. */
+export const askText = (message: string): string =>
+  `Now tell the person that it waits: ${sendWords(message)}` +
+  'If you record several decisions together, send only one, after the last, with the message given for that one. Then go on with your work.'
+
+/** What wakes Claude where it sent none. */
+export const wakeText = (message: string): string =>
+  `The person has not been told yet that a decision waits for them. Send this notification now: ${sendWords(message)}` +
+  'Nothing else is to be done for it. If you were at work, go on with it.'
 
 /** What became of one: it was sent; the person is at the terminal, so it is tried again; or nothing sends it here. */
 export type Sent = 'sent' | 'later' | 'never'

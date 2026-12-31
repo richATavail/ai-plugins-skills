@@ -368,16 +368,19 @@ is a message like any other. While Claude works, the command waits for the end o
 
 #### Being told on your phone
 
-When Claude records a decision and you are away, your phone tells you that it waits. It needs [Remote Control](https://code.claude.com/docs/en/remote-control)
+When Claude records a decision, it sends a notification to your phone that it waits, if you are away. It needs [Remote Control](https://code.claude.com/docs/en/remote-control)
 and, in Claude Code's `/config`, "Push when Claude decides". Without Remote Control the terminal shows it, where it can.
 
-**Known:** some do not reach the phone, though Claude Code says that they were sent. That is being mended.
-`/ledger decisions` shows on the phone what waits.
-
-- It comes a minute after the decision was recorded, if that still waits and you wrote nothing in the chat since. Several become one, and
-  each chat sends at most one in ten minutes. While you are at the terminal none is sent; it follows if you leave without an answer.
-  Claude Code goes by whether the chat's window has the focus, so click on another window before you go.
-- Claude is not held up by it, sees nothing of it and spends no usage on it.
+- Claude is asked to send it as it records the decision. If it did not, and a minute later the decision still waits and you wrote nothing
+  in the chat since, Claude is woken for it, once, also in the middle of its work. If it does not send it then either, it is let go.
+- While you are at the terminal none is sent, and Claude is not woken. If you leave without an answer, it is woken for it then. Claude
+  Code goes by whether the chat's window has the focus, so click on another window before you go.
+- Several become one, and the plugin asks for at most one in ten minutes from each chat. A message of yours in the chat calls off what is
+  not sent yet. After `/reload-plugins`, nobody sees any more to what still waited; `/ledger notifications` names it.
+- It costs a little usage, as Claude makes the call, and a turn where it has to be woken. The plugin never keeps Claude
+  waiting for it.
+- Before it wakes Claude, the plugin tries to send one itself, which shows whether you are at the terminal. Those do not reach the phone,
+  but your terminal may show the same notification twice.
 - Your phone shows the question itself, also on its lock screen if you let it.
 - `/ledger notifications off` turns them off for all your projects at once, `/ledger notifications on` turns them on again, and
   `/ledger notifications` says how it stands, and what became of the chat's last ones. All three work from the phone. With foreman,
