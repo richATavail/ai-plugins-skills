@@ -20,7 +20,7 @@ use crate::{
 	switch::Tool,
 	text::{Moment, clip, counted, lasting, line},
 	trouble::Result,
-	worker::WorkerLook,
+	worker::{ON_NO_PIECE, WorkerLook},
 };
 
 /// How many notes of its agents a piece's page names.
@@ -582,10 +582,13 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 		}),
 	);
 	let homeless = workers.iter().filter(|it| it.worker.piece.is_none());
-	page.add(
-		"workers",
-		homeless.map(|it| format!("{}, on no piece", worker_words(it, state))),
-	);
+	let mut homeless: Vec<String> = homeless
+		.map(|it| format!("{}, on no piece", worker_words(it, state)))
+		.collect();
+	if !homeless.is_empty() {
+		homeless.push(ON_NO_PIECE.into());
+	}
+	page.add("workers", homeless);
 	let mut due: Vec<String> = state
 		.due
 		.iter()

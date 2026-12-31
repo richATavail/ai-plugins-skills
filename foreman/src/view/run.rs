@@ -1106,6 +1106,12 @@ impl Running {
 					))
 				})
 			}
+			Act::Rename { plan, name } => self.change(|write, project, now| {
+				let plan = open_plan(write, project, plan)?;
+				let given = (Some(&*name), None);
+				let name = plan::rename(write, project, &plan, given, now)?;
+				Ok(format!("{} is called {} now", plan.id, line(&name)))
+			}),
 			Act::SetList { plan, name, list } => {
 				self.change(|write, project, now| {
 					let plan = open_plan(write, project, plan)?;

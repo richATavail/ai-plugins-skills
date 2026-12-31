@@ -281,6 +281,43 @@ fn an_unknown_chat_is_not_promised_to_be_told() {
 	assert!(add("one").0);
 }
 
+/// One on no piece is not on the board: whoever coordinates is told so and how
+/// to change it, and the worker goes there while it runs.
+#[test]
+fn one_on_no_piece_is_put_onto_one() {
+	let site = Site::new();
+	let works = Works::new();
+	let pid = works.pid();
+	let ran = Command::new(env!("CARGO_BIN_EXE_foreman"))
+		.args(["worker", "add", "--pid", &pid, "--name", "Draw it"])
+		.current_dir(&site.ground.root)
+		.env("HOME", site.home())
+		.env("CLAUDE_CODE_SESSION_ID", "one")
+		.stdin(Stdio::null())
+		.output()
+		.expect("it runs");
+	let said = String::from_utf8_lossy(&ran.stdout).into_owned();
+	let how = "foreman worker move <number> <W-12>";
+	assert!(said.contains(how), "{said}");
+	let page = site.page();
+	assert!(page.contains("on no piece") && page.contains(how), "{page}");
+	let go = |id: &str, piece: &str| {
+		site.run(&site.ground.root, &["worker", "move", id, piece])
+	};
+	assert!(go("7", "W-01").is_err_and(|it| it.contains("no worker 7")));
+	assert!(go("1", "W-09").is_err_and(|it| it.contains("W-09")));
+	assert!(go("1", "it").is_err_and(|it| it.contains("is no piece")));
+	let said = go("1", "W-01").expect("it is moved");
+	assert!(said.contains("is on W-01 \"Retry it\" now"), "{said}");
+	let page = site.page();
+	assert!(!page.contains("on no piece"), "{page}");
+	assert!(page.contains("worker 1 \"Draw it\" works"), "{page}");
+	// Its folder is the piece's, so a change there is a sign of life.
+	let words = ["worker", "says", "At the frame"];
+	site.run(&site.tree, &words)
+		.expect("it is found by its folder");
+}
+
 /// What was noted after something was said for it is the latest.
 #[test]
 fn a_later_note_takes_the_place_of_what_was_said() {

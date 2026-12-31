@@ -20,7 +20,7 @@ use serde_json::Value;
 use crate::{
 	agent_notes::{self, NoteKind},
 	git, happened,
-	piece::{self, PieceId, Subject},
+	piece::{self, Piece, PieceId, Subject},
 	runner::processes,
 	session,
 	settings::Settings,
@@ -300,6 +300,63 @@ pub fn open(read: &Connection, project: &str) -> Result<Vec<Worker>> {
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The piece that a text names, where work may still go on.
+fn open_piece(read: &Connection, project: &str, text: &str) -> Result<Piece> {
+	let Some(id) = PieceId::read(text) else {
+		return refused(format!("{} is no piece", line(text)));
+	};
+	let piece = piece::find(read, project, id)?;
+	if piece.is_finished() {
+		return refused(format!("{id} is finished"));
+	}
+	Ok(piece)
+}
+
+/// What to do about workers on no piece, for whoever coordinates: the person's
+/// board has pieces alone, and nothing else would say why one is missing.
+pub const ON_NO_PIECE: &str = "a worker on no piece is not on the person's \
+	board: where it changes code, start a piece for its branch with foreman's \
+	tool piece, and put it there with foreman worker move <number> <W-12>";
+
+/// Puts a worker that is watched onto a piece, or onto another one. Whoever
+/// coordinates the piece is told of it from then on.
+///
+/// # Errors
+/// That there is no such worker or piece, that the piece is finished, or that
+/// it could not be written.
+pub fn put(
+	write: &Connection,
+	project: &str,
+	id: i64,
+	piece: &str,
+	now: Moment,
+) -> Result<String> {
+	let all = open(write, project)?;
+	let Some(worker) = all.iter().find(|it| it.id == id) else {
+		return refused(format!("no worker {id} is watched here"));
+	};
+	let piece = open_piece(write, project, piece)?;
+	write.execute(
+		"UPDATE workers SET piece = ?2, session = ?3,
+			folder = COALESCE(?4, folder) WHERE id = ?1",
+		params![id, piece.id.0, piece.session, piece.worktree],
+	)?;
+	happened::note(
+		write,
+		project,
+		(Some(piece.id), None),
+		now,
+		"worker moved",
+		&worker.name,
+	)?;
+	Ok(format!(
+		"worker {id} \"{}\" is on {} \"{}\" now",
+		worker.name,
+		piece.id,
+		line(&piece.name)
+	))
+}
+
 /// Has a worker watched from now on, and gives what whoever named it is told.
 ///
 /// # Errors
@@ -334,19 +391,8 @@ pub fn add(
 			known.id, known.name
 		));
 	}
-	let of = match &named.piece {
-		Some(text) => {
-			let Some(id) = PieceId::read(text) else {
-				return refused(format!("{} is no piece", line(text)));
-			};
-			let piece = piece::find(write, project, id)?;
-			if piece.is_finished() {
-				return refused(format!("{id} is finished"));
-			}
-			Some(piece)
-		}
-		None => None,
-	};
+	let of = named.piece.as_deref();
+	let of = of.map(|it| open_piece(write, project, it)).transpose()?;
 	let owner = of.as_ref().map(|it| it.session.as_str()).or(session);
 	let Some(owner) = owner else {
 		return refused("say which piece it works on, with --piece");
@@ -408,10 +454,15 @@ pub fn add(
 		"How it ends is not known: with --done and a file that it writes at \
 		 its very end, foreman could say that it finished"
 	};
+	let missing = if piece.is_some() {
+		String::new()
+	} else {
+		format!(" Mind that {ON_NO_PIECE}.")
+	};
 	Ok(format!(
 		"foreman watches it as worker {id}. Who coordinates is told when it \
 		 ends, is gone or is quiet for too long. {ends}. It is only watched: \
-		 foreman does not limit it, have it wait or stop it."
+		 foreman does not limit it, have it wait or stop it.{missing}"
 	))
 }
 

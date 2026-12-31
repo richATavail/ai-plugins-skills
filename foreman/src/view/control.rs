@@ -153,10 +153,11 @@ pub(crate) enum Over {
 		/// [`Give`](Self::Give).
 		names: Vec<String>,
 	},
-	/// The name of a new release being typed, for this row.
+	/// A name being typed: that of a new release, or of the plan.
 	Name {
-		/// The row.
-		row: u32,
+		/// The row that is to go into the new release; without one it is the
+		/// plan that is named.
+		row: Option<u32>,
 		/// What is typed.
 		field: Field,
 	},
@@ -216,6 +217,13 @@ pub(crate) enum Act {
 		row: u32,
 		/// The release.
 		name: Option<String>,
+	},
+	/// To give a plan another name.
+	Rename {
+		/// The plan.
+		plan: PlanId,
+		/// The name.
+		name: String,
 	},
 	/// To close the list of a release, or to open it again.
 	SetList {
@@ -1189,6 +1197,7 @@ impl Control {
 					KeyCode::Char('0') => return put(None),
 					KeyCode::Char('n') => {
 						let field = Field::new(String::new());
+						let row = Some(row);
 						self.over = Some(Over::Name { row, field });
 						return None;
 					}
@@ -1212,8 +1221,13 @@ impl Control {
 					let name = field.text().trim().to_owned();
 					let plan = found.and_then(|it| it.plan.as_ref())?.plan.id;
 					if !name.is_empty() {
-						let name = Some(name);
-						return Some(Act::Put { plan, row, name });
+						return Some(match row {
+							Some(row) => {
+								let name = Some(name);
+								Act::Put { plan, row, name }
+							}
+							None => Act::Rename { plan, name },
+						});
 					}
 					self.over = Some(Over::Name { row, field });
 				}
@@ -1455,6 +1469,13 @@ impl Control {
 				) =>
 			{
 				self.round = self.round.next(true);
+			}
+			KeyCode::Char('r') if self.screen == Screen::Plan => {
+				let look = found.and_then(|it| it.plan.as_ref());
+				if let Some(plan) = look.map(|it| &it.plan) {
+					let field = Field::new(line(&plan.name));
+					self.over = Some(Over::Name { row: None, field });
+				}
 			}
 			KeyCode::Char('l')
 				if matches!(self.screen, Screen::Plan | Screen::Plans) =>

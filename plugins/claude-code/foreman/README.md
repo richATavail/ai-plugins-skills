@@ -204,6 +204,8 @@ of one session's work, group the rows of its plan.
 - **A question of yours that became a bead shows its row.** In the ledger's tab it says `plan P-1 B`. Enter opens the question, and
   Enter again goes to the row.
 - **If the main branch is moved back,** the session is told which rows that concerns.
+- **`r` in the plan renames it,** and the session can too. What was added since you approved the plan is marked `new`, and one line above the
+  rows says how much that is: nothing waits for you for it.
 
 #### Releases
 
@@ -623,10 +625,13 @@ foreman worker add --pid 4711 --piece W-12 --name "Build the view" \
   --session <Claude's ID of it> --log build.log --done build.done
 foreman worker                                # who is watched, and how they do
 foreman worker says 3 "waiting for the review"
+foreman worker move 3 W-12                    # put it onto a piece, while it runs
 foreman worker forget 3                       # watch it no longer
 ```
 
 - **Name its piece,** or have the chat call a tool of foreman first: without either foreman does not know whom to tell, and says so.
+- **One on no piece is not on the board,** which has pieces alone: it stands under "Now" as "on no piece". The session is told so, and
+  `worker move` puts it onto a piece while it runs.
 - **You see it** on the board and with its piece, and the session on its state page: whether it works or waits, for how long, its
   last sign of life and the latest known of it. A sign is a change of its transcript, its log, or a file of the piece's worktree
   that is not committed. The latest is what `worker says` or `foreman note` last said, else what it said itself, else the last
@@ -891,7 +896,7 @@ project, .claude/foreman.toml for everybody in this project (it can only ask for
   and test commands behind `foreman run`; which of them take more than five minutes and are handed over with
   --then and notes; that exit code 75 means the job still runs, and is no result; that what a pull request has to say, and what stays owed, is kept with foreman's tool
   follow_up when it comes up; that a `claude -p` or another program that is left running for a piece is named with
-  `foreman worker add`; and, where the work takes many waves, that its plan is kept with foreman's tool
+  `foreman worker add` and its piece, without which it is not on my board; and, where the work takes many waves, that its plan is kept with foreman's tool
   plan, with begin said of a row when it is taken up and built once it has only to land. They too are written only after my yes.
 - Permissions in Claude Code's settings.json are for me to add by hand. Show me the two lines that let agents keep and read
   notes, from the part "What agents leave behind" of the README. Never propose a rule for `foreman run`

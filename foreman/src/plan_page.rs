@@ -660,7 +660,7 @@ fn row_line(look: &Look, it: &RowLook) -> String {
 		parts.push(format!("not beside {}", beside.join(", ")));
 	}
 	if let Some(word) = look.plan.since_approval(row) {
-		parts.push(format!("{word} since the person approved"));
+		parts.push(word.into());
 	}
 	if let Some(note) = &row.note {
 		parts.push(line(note));
@@ -691,11 +691,17 @@ pub struct Wanted {
 #[must_use]
 pub fn rows(look: &Look, wanted: &Wanted) -> String {
 	let mut lines = vec![in_line(look)];
-	let approved = look
-		.plan
-		.approved
-		.as_ref()
-		.map(|(decision, _)| format!("approved by {}", line(decision)));
+	let approved = look.plan.approved.as_ref().map(|(decision, _)| {
+		let new = match look.plan.added_since() {
+			0 => String::new(),
+			new => format!(
+				" · {} came after that and are marked new: nothing waits \
+					 for the person for it",
+				counted(new, "open row")
+			),
+		};
+		format!("approved by {}{new}", line(decision))
+	});
 	lines.extend(approved);
 	if wanted.all && !look.plan.about.is_empty() {
 		// Set in, so that none of it reads as a row.

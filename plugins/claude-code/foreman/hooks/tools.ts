@@ -120,7 +120,7 @@ export const TOOLS: readonly Tool[] = [
       'A row goes into a release by its target. release shows one, with what it lacks and what to do next: call it when the person says to build and release a version. Once its list is closed, a row goes in or out only with a decision that the person answered.',
     inputSchema: object(
       {
-        action: oneOf(['show', 'create', 'add', 'change', 'tickets', 'begin', 'built', 'done', 'hold', 'free', 'drop', 'release', 'approve', 'import', 'close'], 'tickets moves tickets into row, or out of all; begin opens a built row again; free ends hold, done or drop'),
+        action: oneOf(['show', 'create', 'add', 'change', 'tickets', 'begin', 'built', 'done', 'hold', 'free', 'drop', 'release', 'rename', 'approve', 'import', 'close'], 'tickets moves tickets into row, or out of all; begin opens a built row again; free ends hold, done or drop'),
         row: text('one row, by its ID P-1.7 or its label; with show everything on it'),
         several: texts('begin, built, done: more rows at once'),
         rows: {
@@ -146,8 +146,8 @@ export const TOOLS: readonly Tool[] = [
             [],
           ),
         },
-        name: text('create: its name'),
-        about: text('create: what it is about, a few sentences'),
+        name: text('create, rename: its name'),
+        about: text('create, rename: what it is about, a few sentences'),
         tickets: texts('tickets: which'),
         why: text('the reason: needed for hold and drop, and kept for any change'),
         until: text('hold: until what'),

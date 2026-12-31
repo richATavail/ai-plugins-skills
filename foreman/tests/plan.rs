@@ -386,14 +386,42 @@ fn what_cannot_be_is_refused_and_changes_nothing() {
 	assert!(said.contains("W-01 is not in the main branch"), "{said}");
 }
 
+/// A plan that outgrew its name gets another; its rows stay as they are.
+#[test]
+fn a_plan_is_renamed() {
+	let it = Planned::new(&json!([{"title": "Storage"}]));
+	let said = it.plan(&json!({"action": "rename", "name": " The\nshop "}));
+	assert!(said.contains("P-1 is called The shop"), "{said}");
+	assert!(it.show().contains("P-1 The shop: "), "{}", it.show());
+	it.plan(&json!({"action": "rename", "about": "Till by till."}));
+	let all = it.plan(&json!({"action": "show", "all": true}));
+	assert!(all.contains("P-1 The shop: ") && all.contains("Till by till."));
+	assert!(all.contains("Storage"), "{all}");
+	for (input, why) in [
+		(json!({"action": "rename"}), "give its new name"),
+		(
+			json!({"action": "rename", "name": " "}),
+			"give the plan a name",
+		),
+	] {
+		let said = it.call("plan", &input).expect_err("it is refused");
+		assert!(said.to_string().contains(why), "{said}");
+	}
+}
+
 #[test]
 fn a_closed_plan_makes_room_for_another() {
 	let it = Planned::new(&json!([{"title": "Storage"}]));
 	it.plan(&json!({"action": "approve", "decision": "D-7KQ2"}));
 	assert!(it.show().contains("approved by D-7KQ2"));
 	it.plan(&json!({"action": "add", "rows": [{"title": "Later"}]}));
-	assert!(it.row("Later").contains("added since the person approved"));
-	assert!(!it.row("Storage").contains("since the person"));
+	assert!(it.row("Later").ends_with(" · new"), "{}", it.row("Later"));
+	assert!(!it.row("Storage").contains("new"), "{}", it.row("Storage"));
+	let once = "1 open row came after that and are marked new";
+	assert!(it.show().contains(once), "{}", it.show());
+	assert!(it.show().contains("nothing waits for the person for it"));
+	it.plan(&json!({"action": "approve", "decision": "D-9XY4"}));
+	assert!(!it.show().contains("nothing waits"), "{}", it.show());
 	it.plan(&json!({"action": "close", "why": "done"}));
 	assert!(it.call("plan", &json!({"action": "show"})).is_err());
 	let said = it.plan(&json!({"action": "create", "name": "Next",
@@ -1089,8 +1117,8 @@ fn a_row_taken_up_after_the_approval_is_marked() {
 	act("drop", "B");
 	it.plan(&json!({"action": "approve", "decision": "D-AAAA"}));
 	std::thread::sleep(std::time::Duration::from_millis(2));
-	let word = "taken up again since the person approved";
-	assert!(!it.show().contains("since the person approved"));
+	let word = "taken up again since the approval";
+	assert!(!it.show().contains("since the approval"));
 	act("free", "B");
 	act("hold", "C");
 	act("free", "C");

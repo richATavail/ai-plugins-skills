@@ -52,6 +52,7 @@ Usage:
                          say what a worker is at. One whose text begins with
                          waiting, as in: waiting for the review, is given longer
                          before it counts as silent
+  foreman worker move <number> <W-12>  put it onto a piece, or onto another
   foreman worker forget <number>  watch it no longer; its process is left alone
   foreman notes          print what is owed, the points for pull requests still
                          to come, and the lines for you
@@ -149,7 +150,8 @@ as an agent may. foreman does not limit it, have it wait in line or stop it, and
 a program's exit code is known only to whoever started it.
   --pid <n>         its process, which has to run
   --name <text>     what it does, in a few words
-  --piece <W-12>    the piece it works on; its folder is then the piece's
+  --piece <W-12>    the piece it works on; its folder is then the piece's.
+                    Without one it is not on the board, which has pieces alone
   --session <id>    its Claude session: its transcript is a sign of life, and
                     says what it said last
   --log <file>      the file with its output, likewise
@@ -858,10 +860,13 @@ fn worker(rest: &[&str]) -> Result<String, String> {
 		["says", ref said @ ..] if !said.is_empty() => {
 			worker::say(&write, at, None, &said.join(" "), now)
 		}
+		["move", id, piece] => {
+			worker::put(&write, &project, number(id)?, piece, now)
+		}
 		["forget", id] => worker::forget(&write, &project, number(id)?, now),
 		_ => {
 			return Err(
-				"give add, says or forget, or nothing for a list; see \
+				"give add, says, move or forget, or nothing for a list; see \
 			            --help"
 					.into(),
 			);

@@ -221,24 +221,37 @@ impl Plan {
 			.filter(move |row| row.group == Some(number))
 	}
 
-	/// What became of a row since the person approved the plan: whether it was
-	/// added, dropped, or taken up again.
+	/// How many rows that are still open were added since the person approved
+	/// the plan. It is told once for all of them: nothing waits for it.
+	#[must_use]
+	pub fn added_since(&self) -> usize {
+		let open = self.rows.iter().filter(|it| !it.is_over());
+		open.filter(|it| self.since_approval(it) == Some(ADDED))
+			.count()
+	}
+
+	/// What became of a row since the person approved the plan: whether it is
+	/// new, was dropped, or was taken up again.
 	#[must_use]
 	pub fn since_approval(&self, row: &Row) -> Option<&'static str> {
 		let (_, at) = self.approved.as_ref()?;
 		if row.dropped_at.is_some_and(|it| it > *at) {
-			Some("dropped")
+			Some("dropped since the approval")
 		} else if row.added_at > *at {
-			Some("added")
+			Some(ADDED)
 		} else if row.dropped_at.is_none()
 			&& self.dropped_then.contains(&row.number)
 		{
-			Some("taken up again")
+			Some("taken up again since the approval")
 		} else {
 			None
 		}
 	}
 }
+
+/// The word at a row that was added since the approval: not more, or a plan
+/// that grew would look as if every row waited for the person.
+const ADDED: &str = "new";
 
 /// Whether a name could be taken for a row's number, `7`, `.7` or `P-1.7`.
 fn reads_as_number(name: &str) -> bool {
@@ -1205,6 +1218,37 @@ pub fn create(
 	)?;
 	note(write, (project, id), None, ("created", &name), now)?;
 	Ok(id)
+}
+
+/// Gives a plan another name, another text on what it is about, or both, and
+/// gives the name that it has then. Its history says what it was called.
+///
+/// # Errors
+/// That neither is given or the name is empty, or that it could not be written.
+pub fn rename(
+	write: &Connection,
+	project: &str,
+	plan: &Plan,
+	(name, about): (Option<&str>, Option<&str>),
+	now: Moment,
+) -> Result<String> {
+	if name.is_none() && about.is_none() {
+		return refused("give its new name, or a new about");
+	}
+	let name = name.map_or_else(|| plan.name.clone(), line);
+	if name.is_empty() {
+		return refused("give the plan a name");
+	}
+	write.execute(
+		"UPDATE plans SET name = ?3, about = COALESCE(?4, about)
+		 WHERE project = ?1 AND number = ?2",
+		params![project, plan.id.0, name, about.map(paragraphs)],
+	)?;
+	if name != plan.name {
+		let words = format!("it was called {}", plan.name);
+		note(write, (project, plan.id), None, ("renamed", &words), now)?;
+	}
+	Ok(name)
 }
 
 /// Writes a list of ties of one kind in place of those there were.

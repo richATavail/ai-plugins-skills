@@ -2566,6 +2566,14 @@ impl Asking {
 				write.commit()?;
 				format!("{id} is there as it was exported")
 			}
+			"rename" => {
+				let write = self.store.write()?;
+				let plan = plan::current(&write, &project, &sessions)?;
+				let given = (call.name.as_deref(), call.about.as_deref());
+				let name = plan::rename(&write, &project, &plan, given, now)?;
+				write.commit()?;
+				format!("{} is called {name}", plan.id)
+			}
 			"approve" => {
 				let decision = wanted(call.decision, "the ledger's decision")?;
 				let write = self.store.write()?;
@@ -2620,8 +2628,8 @@ impl Asking {
 			other => {
 				return refused(format!(
 					"action is create, add, change, tickets, begin, built, \
-					 done, hold, free, drop, release, approve, import, close \
-					 or show, not {}",
+					 done, hold, free, drop, release, rename, approve, import, \
+					 close or show, not {}",
 					line(other)
 				));
 			}

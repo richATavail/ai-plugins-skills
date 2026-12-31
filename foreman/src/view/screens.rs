@@ -1214,6 +1214,7 @@ fn now_on(found: &Found, is_low: bool) -> Vec<Row> {
 			"       "
 		})];
 		line.extend(worker_line(worker, state.now));
+		line.push(muted(" · on no piece"));
 		rows.push(Row::plain(line));
 	}
 	rows.truncate(if is_low { 1 } else { rows.len() });
@@ -1292,7 +1293,7 @@ fn plan_row(look: &Look, it: &RowLook, wide: usize, now: Moment) -> Row {
 	let mut more = plan_page::progress_words(it);
 	more.extend(it.row.target.as_ref().map(|it| line(it)));
 	if let Some(word) = look.plan.since_approval(&it.row) {
-		more.push(format!("{word} since you approved"));
+		more.push(word.into());
 	}
 	if !more.is_empty() {
 		right.push(muted(format!(" · {}", more.join(" · "))));
@@ -1456,6 +1457,15 @@ fn plan(control: &Control, found: &Found) -> Vec<Band> {
 	}
 	if let Some((decision, _)) = &look.plan.approved {
 		hint += &format!(" · approved {}", line(decision));
+	}
+	let new = look.plan.added_since();
+	if new > 0 {
+		let words = format!(
+			"  {} came after your approval, marked new. Nothing waits for you \
+			 for it.",
+			counted(new, "open row")
+		);
+		bands.push(Band::Bare(Row::plain(vec![muted(words)])));
 	}
 	let releases = release::open(look);
 	if !releases.is_empty() {
@@ -3333,8 +3343,9 @@ fn keys(screen: &Screen) -> Vec<Named> {
 		Screen::Plan => {
 			let open = ("Enter open a row", OPEN.1);
 			let into = letter("t into a release", 't');
+			let name = letter("r rename", 'r');
 			let all = letter("l all plans", 'l');
-			vec![BACK, NEXT, open, into, all, ASK, HELP, QUIT]
+			vec![BACK, NEXT, open, into, name, all, ASK, HELP, QUIT]
 		}
 		Screen::Release(_) => vec![
 			BACK,
@@ -3857,13 +3868,18 @@ fn foot(
 			lines.extend(named(&few[from..], room));
 			return lines.into();
 		}
-		Some(Over::Name { field, .. }) => {
-			let title = "The name of the new release, such as 1.2.0:";
+		Some(Over::Name { row, field }) => {
+			let (title, does) = if row.is_some() {
+				let title = "The name of the new release, such as 1.2.0:";
+				(title, "Enter make it")
+			} else {
+				("The new name of the plan:", "Enter rename it")
+			};
 			let title = vec![part(title, &[Tag::Heading])];
 			lines.push((Tag::Field, Row::plain(title)));
 			let (cursor, typing) = typed(field, room, &mut lines);
 			let keys = [
-				("Enter make it", plain(KeyCode::Enter)),
+				(does, plain(KeyCode::Enter)),
 				("Esc leave it", plain(KeyCode::Esc)),
 			];
 			lines.extend(named(&keys, room));

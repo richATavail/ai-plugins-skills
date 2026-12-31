@@ -1656,6 +1656,11 @@ fn a_release_is_picked_for_a_row_and_its_list_closed() {
 	shown.press("p");
 	shown.see("○ A  Refunds");
 	shown.lose("Releases");
+	shown.press_for("r", "The new name of the plan:");
+	shown.press("s");
+	shown.press(ENTER);
+	shown.see("P-1 is called Shops now");
+	shown.see("P-1 Shops");
 	// The first one is made with its first row.
 	shown.press(DOWN);
 	shown.press_for("t", "B Search goes into which release?");
