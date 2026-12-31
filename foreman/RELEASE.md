@@ -2,6 +2,12 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.2**
+
+- **The state page no longer tells a worker that your questions are its to answer.** It says that they wait for the session that you use, whoever asks for the page. With ledger-pane 3.15.2 a worker in the background is not given them, nor can it answer one.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew.
+
 **New in 0.14.1**
 
 - It comes with ledger-pane 3.15.1. `/ledger notifications` says step by step what became of the chat's last notifications. **Known:** they may still not reach your phone, though Claude Code says that they were sent. That is being mended. `/ledger decisions` shows on the phone what waits.

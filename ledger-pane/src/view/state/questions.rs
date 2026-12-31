@@ -370,6 +370,12 @@ impl State {
 			);
 		};
 		let name = self.chat_name(chat.session.as_deref());
+		// Its plugin gives it nothing by itself before that.
+		if !chat.is_used {
+			return format!(
+				"Goes to {name}, with its next message: it has had no turn yet."
+			);
+		}
 		if is_urgent {
 			return format!("Goes to {name}, at once.");
 		}
@@ -1264,6 +1270,28 @@ mod tests {
 		one.is_told = false;
 		let words = state.whose_turn(&one);
 		assert!(words.contains("once you have typed there"), "{words}");
+	}
+
+	/// The person came to it and sent nothing yet: nothing is given to it then,
+	/// however long it is idle, nor at once.
+	#[test]
+	fn one_that_had_no_turn_gets_it_with_a_message() {
+		let mut state = view(Vec::new());
+		state.chats = vec![Chat {
+			is_used: false,
+			used_at: 0,
+			..chat("S-1")
+		}];
+		let to = (Some("T-1"), Some("chat of S-1"));
+		for is_urgent in [false, true] {
+			let words = state.who_gets(to, is_urgent);
+			assert!(words.contains("with its next message"), "{words}");
+			assert!(!words.contains("idle for"), "{words}");
+			assert!(!words.contains("at once"), "{words}");
+		}
+		state.chats[0].is_used = true;
+		assert!(state.who_gets(to, false).contains("idle for 2 minutes"));
+		assert!(state.who_gets(to, true).contains("at once"));
 	}
 
 	#[test]

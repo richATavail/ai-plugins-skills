@@ -149,7 +149,7 @@ import type { MoveTarget } from './tiers.ts'
 import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { ANSWER_SCHEMA, answerRequest, beadOf, changeable, isLate, questionDetail, questionRow, replyWords, typedQuestion, whoGets } from './questions.ts'
-import { PAUSE_MS, WOKEN, dueFor, isAnothers, newFrom, readSign, toldText, waitsFor } from './telling.ts'
+import { PAUSE_MS, WOKEN, dueFor, isAnothers, newFrom, readSign, refusedAnswer, toldText, waitsFor } from './telling.ts'
 import type { ChatSign, Coming, Place } from './telling.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
@@ -1489,6 +1489,7 @@ async function serveAnswer(
   const request = answerRequest(input)
   if ('refusal' in request) return { deny: request.refusal }
   const { id, said, bead } = request
+  if (isUnattended()) return { deny: refusedAnswer(id) }
   const key = { project: current.project, id }
   const run = runner($)
   try {
@@ -1556,11 +1557,11 @@ async function serveQuery(
   const { project } = current
   const looked = 'id' in query ? ledger.questions.find(one => one.project === project && one.id === query.id && one.waits) : undefined
   const whose = looked === undefined ? null : await waitsForOther($, ledger, current, looked)
-  let answer = 'id' in query ? lookupAnswer(ledger, current, query.id, liveTrackers, whose) : queryAnswer(ledger, current, query, null, liveTrackers)
+  let answer = 'id' in query ? lookupAnswer(ledger, current, query.id, liveTrackers, whose) : queryAnswer(ledger, current, query, null, liveTrackers, isUnattended())
   if (!('id' in query) && query.kind !== 'decision' && query.kind !== 'question' && !('refusal' in answer)) {
     const staleBecause = await (query.kind === 'bead' ? refreshBeads($, current.project) : refreshAll($, current.project))
     if (!(await reload($))) return unread()
-    answer = queryAnswer(await ledgerOf($), current, query, staleBecause, liveTrackers)
+    answer = queryAnswer(await ledgerOf($), current, query, staleBecause, liveTrackers, isUnattended())
   }
 
   if ('refusal' in answer) return { deny: answer.refusal }
@@ -3078,6 +3079,7 @@ const signs = (path: string): string => `${path.slice(0, path.lastIndexOf('/'))}
  * the person when an answer would wait for one that is closed. Only a chat that
  * would be sent the answer says so. One that nobody uses also says that it has
  * had no turn, by which programs and plugins that do not know `attended` pass it over.
+ * When its last one began it keeps in `lastTurn`, for itself: see {@link recallChat}.
  */
 async function giveSign($: EngineInterface): Promise<void> {
   if (dbPath === null || !isInteractive) return
@@ -3085,7 +3087,7 @@ async function giveSign($: EngineInterface): Promise<void> {
   const id = await $.session.id()
   const isNew = signed?.id !== id
   keepsSince ??= new Date(at).toISOString()
-  const about = { topic: ownTopic, used: isUnattended() ? null : usedAt, leads: hasLed, since: keepsSince, works: isTurnRunning, attended: !isUnattended() }
+  const about = { topic: ownTopic, used: isUnattended() ? null : usedAt, leads: hasLed, since: keepsSince, works: isTurnRunning, attended: !isUnattended(), lastTurn: usedAt }
   const carries = carried?.id === id ? carried.from : []
   const more = JSON.stringify({ ...about, carries })
   if (!isNew && signed?.more === more && at - (signed?.at ?? 0) < SIGN_MS) return
@@ -3109,7 +3111,8 @@ function leaveChat(): void {
 
 /**
  * Goes on from the sign that the plugin gave of this very chat before it was
- * loaded again. An older plugin's does not say whether the person came to it.
+ * loaded again. An older plugin's does not say whether the person came to it,
+ * and has its last turn in `used` alone.
  */
 async function recallChat($: EngineInterface): Promise<void> {
   if (dbPath === null) return
@@ -3119,8 +3122,9 @@ async function recallChat($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
   const sign = readSign(id, String(await $.fs.read(file)), at)
   if (sign?.attended === true) hasCome = true
-  if (sign === null || sign.used === null) return
-  usedAt ??= sign.used
+  const began = sign?.lastTurn ?? sign?.used ?? null
+  if (sign === null || began === null) return
+  usedAt ??= began
   hasLed ||= sign.leads
   keepsSince = sign.since ?? keepsSince
   if (!isTurnRunning) quietSince ??= at
@@ -3137,6 +3141,7 @@ const ownSign = (id: string, project: string, at: number): ChatSign => ({
   leads: hasLed,
   since: keepsSince,
   attended: !isUnattended(),
+  lastTurn: usedAt,
 })
 
 /** The other chats that are open, by the signs they give. */

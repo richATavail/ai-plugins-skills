@@ -33,6 +33,8 @@ export type ChatSign = {
   since: string | null
   // Whether the person uses it: not so for one in the background that they have not come to. Null where its plugin does not say, which counts as used.
   attended: boolean | null
+  // When its last turn began, also where `used` hides that as nobody uses the chat: only for that chat itself, once its plugin is loaded again.
+  lastTurn: number | null
 }
 
 /** Where a question goes: its project and topic, null for none, or the chat it was written to, null where the topic says it. */
@@ -41,7 +43,7 @@ export type Place = Pick<Question, 'project' | 'topic' | 'chat'>
 /** Reads a chat's sign; null for one that is torn, or too old for the chat to be open. */
 export const readSign = (id: string, text: string, now: number): ChatSign | null => {
   try {
-    const { project, at, carries, topic, used, leads, since, attended } = JSON.parse(text) as Record<string, unknown>
+    const { project, at, carries, topic, used, leads, since, attended, lastTurn } = JSON.parse(text) as Record<string, unknown>
     if (typeof project !== 'string' || typeof at !== 'number' || Math.abs(now - at) >= OPEN_MS) return null
 
     return {
@@ -54,6 +56,7 @@ export const readSign = (id: string, text: string, now: number): ChatSign | null
       leads: leads === true,
       since: typeof since === 'string' ? since : null,
       attended: typeof attended === 'boolean' ? attended : null,
+      lastTurn: typeof lastTurn === 'number' ? lastTurn : null,
     }
   } catch {
     return null
@@ -115,6 +118,17 @@ export const dueFor = (questions: readonly Question[], me: ChatSign, others: rea
     .sort((one, other) => one.createdAt.localeCompare(other.createdAt) || one.id.localeCompare(other.id))
 }
 
+/** For whom a question waits where the chat that asks is one that nobody uses. */
+const THEIRS = 'a chat that the person uses'
+
+/** What a chat that nobody uses is told of the questions that wait, in a list of them. */
+export const LEAVE_THEM = `Those that wait are for ${THEIRS}, not for you: leave them to that one, unless the person asks you here to answer them.`
+
+/** Why a chat that nobody uses may not answer a question, and what it does instead. */
+export const refusedAnswer = (id: string): string =>
+  `A question of the person’s is for ${THEIRS} to answer, and they have not come to this one: nothing was written. ` +
+  `Leave ${id} to that one, and name it in your report. Once the person has typed something here, you can answer it.`
+
 /**
  * For whom a question waits that `me` looks up, in words for it; null where it
  * is its own to answer, or waits for nobody. `names` are those of the topics.
@@ -126,7 +140,7 @@ export const waitsFor = (question: Question, me: ChatSign, others: readonly Chat
     chat !== null && !has(me, chat)
       ? 'the chat that the person wrote it to'
       : !isAttended(me)
-        ? 'a chat that the person uses'
+        ? THEIRS
         : isFor(me, question)
           ? 'another open chat of this project'
           : `a chat in topic ${named(topic, names)}`

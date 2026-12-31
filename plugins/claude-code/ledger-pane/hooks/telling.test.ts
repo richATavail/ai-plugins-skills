@@ -24,7 +24,7 @@ const question = (overrides: Partial<Question> = {}): Question => ({
   closedAt: null,
   ...overrides,
 })
-const chat = (id: string, overrides: Partial<ChatSign> = {}): ChatSign => ({ id, project: '/work/app', at: 0, carries: [], topic: 'T-0001', used: 5, leads: false, since: null, attended: true, ...overrides })
+const chat = (id: string, overrides: Partial<ChatSign> = {}): ChatSign => ({ id, project: '/work/app', at: 0, carries: [], topic: 'T-0001', used: 5, leads: false, since: null, attended: true, lastTurn: null, ...overrides })
 
 describe('which chat gets a question', () => {
   const me = chat('me')
@@ -114,12 +114,14 @@ describe('which chat gets a question', () => {
 
   test('is told by its sign, while that is new and whole', () => {
     const text = JSON.stringify({ project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true, since: AT })
-    expect(readSign('a', text, 50_000)).toEqual({ id: 'a', project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true, since: AT, attended: null })
+    expect(readSign('a', text, 50_000)).toEqual({ id: 'a', project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true, since: AT, attended: null, lastTurn: null })
     expect(readSign('a', text, 101_000)).toBeNull()
     expect(readSign('a', '{', 1_000)).toBeNull()
     // From a plugin that tells no more than that it is open.
     expect(readSign('a', '{"project":"/work/app","at":1000}', 1_000)).toMatchObject({ used: null, leads: false, topic: null, since: null, attended: null })
     expect(readSign('a', '{"project":"/work/app","at":1000,"attended":false}', 1_000)).toMatchObject({ attended: false })
+    // What a chat that nobody uses keeps for itself is no turn for the others.
+    expect(readSign('a', '{"project":"/work/app","at":1000,"used":null,"lastTurn":7}', 1_000)).toMatchObject({ used: null, lastTurn: 7 })
   })
 })
 

@@ -8,6 +8,7 @@ import type { DecisionItem, Item, LedgerSession, Question, SessionKey, TicketIte
 import { GONE, clip, dayLabel, isBead, isOutstanding, isRaisedElsewhere, itemName, statusText } from './model.ts'
 import { questionLine, questionText } from './questions.ts'
 import type { Ledger } from './store.ts'
+import { LEAVE_THEM } from './telling.ts'
 
 // `bead` is the tickets of `bd`; `ticket` is every tracker's, those included.
 const KINDS = ['ticket', 'bead', 'decision', 'question', 'all'] as const
@@ -204,16 +205,24 @@ const bySettled = (a: Item, b: Item): number => {
   return left < right ? 1 : -1
 }
 
-/** The answer to a query for questions alone: the open ones first, then the closed ones up to the limit. */
-const questionList = (label: string, asked: readonly Question[], query: ListQuery): string => {
+/**
+ * The answer to a query for questions alone: the open ones first, then the
+ * closed ones up to the limit. `isUnattended` is as in {@link queryAnswer}.
+ */
+const questionList = (label: string, asked: readonly Question[], query: ListQuery, isUnattended: boolean): string => {
   const open = query.status === 'closed' ? [] : asked.filter(one => one.closedAt === null)
   const closed = query.status === 'open' ? [] : asked.filter(one => one.closedAt !== null)
+  const waiting = open.filter(one => one.waits).length
   const counts = [
-    ...(query.status === 'closed' ? [] : [`${open.length} open, ${open.filter(one => one.waits).length} of them waiting for you`]),
+    ...(query.status === 'closed' ? [] : [`${open.length} open, ${waiting} of them waiting${isUnattended ? '' : ' for you'}`]),
     ...(query.status === 'open' ? [] : [`${closed.length} closed`]),
   ]
 
-  return [`${label} (questions only): ${counts.join('; ')}`, ...[...open, ...closed.slice(0, query.limit)].map(questionLine)].join('\n')
+  return [
+    `${label} (questions only): ${counts.join('; ')}`,
+    ...(isUnattended && waiting > 0 ? [LEAVE_THEM] : []),
+    ...[...open, ...closed.slice(0, query.limit)].map(questionLine),
+  ].join('\n')
 }
 
 /**
@@ -229,6 +238,8 @@ const questionList = (label: string, asked: readonly Question[], query: ListQuer
  * could not be refreshed, null when they were or none was asked for.
  * `liveTrackers` are those whose tickets the ledger can ask about, as
  * `statusText` takes them.
+ * `isUnattended` says that nobody uses the chat that asks, so that no question
+ * is its own to answer.
  *
  * ```
  * Topic "Parser": 1 open, 1 closed
@@ -242,6 +253,7 @@ export const queryAnswer = (
   query: ListQuery,
   staleBecause: string | null,
   liveTrackers: ReadonlySet<string>,
+  isUnattended = false,
 ): { text: string } | { refusal: string } => {
   const isHere = (one: { project: string }): boolean => one.project === current.project
   const sessions = ledger.sessions.filter(isHere)
@@ -256,9 +268,9 @@ export const queryAnswer = (
   // Cut before grouping by kind, or many decisions would crowd out every ticket.
   const shown = closed.slice(0, query.limit)
   const asked = ledger.questions.filter(one => isHere(one) && coverage.hasQuestionsOf(one.topic) && (query.kind === 'question' || query.kind === 'all'))
-  if (query.kind === 'question') return { text: questionList(coverage.label, asked, query) }
-  // With the rest only what waits for Claude: the others wait on nobody.
-  const waiting = query.status === 'closed' ? [] : asked.filter(one => one.waits)
+  if (query.kind === 'question') return { text: questionList(coverage.label, asked, query, isUnattended) }
+  // With the rest only what waits for Claude here: the others wait on nobody, or on another chat.
+  const waiting = query.status === 'closed' || isUnattended ? [] : asked.filter(one => one.waits)
 
   const cut = shown.length < closed.length ? ` (the last ${shown.length} closed shown; limit sets how many)` : ''
   const counts = [

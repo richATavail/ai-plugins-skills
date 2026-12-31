@@ -202,14 +202,19 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
   its topic, when its last turn began, whether agents worked for it, and whether a turn is running,
   by which the terminal view says whose turn it is.
 - A chat in the background gets none until the person has come to it: they edited its prompt box
-  (`prompt.edit`), wrote from the phone, attached an app, or answered in its pane. A worker that another
+  (`prompt.edit`), wrote from the phone or from Slack, attached an app, or answered in its pane. A worker that another
   chat or a program started is in the same topic, has had agents and is used last, so it would come first,
   and nobody reads what it says. Known by `CLAUDE_JOB_DIR` (§13), not by who started it, so it holds for
   any such session, and without foreman. Its sign says `attended: false`, and `used: null` too, by which
   plugins and programs from before pass it over. It keeps no thread that it was told: that goes, whole, to
-  a chat that the person uses, though the worker is open. One written to it alone waits. After a
+  a chat that the person uses, though the worker is open. One written to it alone waits. Nor is it told that
+  one is its own: `query_ledger` leaves those that wait out of a list of everything, and in a list of questions alone or by ID
+  says for whom they wait; `answer_question` writes nothing, and has it name the question in its report. After a
   `/reload-plugins` its last sign says whether the person had come; the sign of an older plugin does not,
-  and counts as no. Once the process is started anew, it is unattended until they type again. Answers to decisions,
+  and counts as no. As `used` says nothing there, the sign has the time of the last turn in `lastTurn` too,
+  for this chat alone: without it a chat forgot that it had turns and what it was told, and once the person
+  typed there it was given nothing at a pause. The terminal view says of a chat without a turn that a question
+  comes with its next message. Once the process is started anew, it is unattended until they type again. Answers to decisions,
   the reminder of those left open and the notifications go by the chat that asked, and so do reach a
   worker: nobody else could act on them. When it is closed they wait for it, or go to another by `g` (§5.6).
 - One that the person wrote to a certain chat goes to that one alone, whatever topic either is in.
