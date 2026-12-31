@@ -1,6 +1,7 @@
 # foreman: releases in the plan
 
-Proposed on December 30, 2026. Not approved yet.
+Approved on December 30, 2026, with both recommendations: small faults may join a closed release, listed apart, and the project names a
+file with its steps of releasing.
 
 ## What it is for
 
