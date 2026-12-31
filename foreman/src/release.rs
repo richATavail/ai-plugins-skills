@@ -338,67 +338,100 @@ fn is_closed(plan: &Plan, release: &Release, rows: &[u32]) -> String {
 	let rows: Vec<String> = rows.map(|row| line(&row.called())).collect();
 	format!(
 		"the list of {} is closed, and {} would change it: put that to the \
-		 person as a decision in the ledger that names the release, and give \
-		 the decision here once they said yes. A small fault that is mended on \
+		 person as a decision in the ledger that names the release and each of \
+		 these, and give the decision here once they said yes. A small fault that is mended on \
 		 the way needs no row: action release, with mended",
 		line(&release.name),
 		rows.join(", ")
 	)
 }
 
-/// Whether a text names a release: not as a part of another name, as 1.0 is of
-/// 11.0 and of 1.0.1.
+/// Whether a text has a name in it: not as a part of another, as 1.0 is of 11.0
+/// and of 1.0.1.
 fn is_named_in(text: &str, name: &str) -> bool {
-	let (text, name) = (text.to_lowercase(), name.trim().to_lowercase());
-	text.match_indices(&name).any(|(at, _)| {
-		let mut before = text[..at].chars().rev();
-		let mut after = text[at + name.len()..].chars();
-		let goes_on = |next: Option<char>, more: Option<char>| match next {
-			Some('.') => more.is_some_and(char::is_numeric),
-			Some(next) => next.is_alphanumeric(),
-			None => false,
-		};
-		!goes_on(before.next(), before.next())
-			&& !goes_on(after.next(), after.next())
-	})
+	let name = name.trim();
+	!name.is_empty()
+		&& text.match_indices(name).any(|(at, _)| {
+			let mut before = text[..at].chars().rev();
+			let mut after = text[at + name.len()..].chars();
+			let goes_on = |next: Option<char>, more: Option<char>| match next {
+				Some('.') => more.is_some_and(char::is_numeric),
+				// As in v1.0, where nothing stands before that.
+				Some('v') if name.starts_with(char::is_numeric) => {
+					more.is_some_and(char::is_alphanumeric)
+				}
+				Some(next) => next.is_alphanumeric(),
+				None => false,
+			};
+			!goes_on(before.next(), before.next())
+				&& !after
+					.next()
+					.is_some_and(|it| goes_on(Some(it), after.next()))
+		})
+}
+
+/// Whether the question of a decision or one of its choices has a name in it.
+fn names(decision: &Decision, is_in: impl Fn(&str) -> bool) -> bool {
+	let mut asked = [&decision.title].into_iter().chain(&decision.options);
+	asked.any(|it| is_in(it))
 }
 
 /// What the person answered to a decision by which they had the list of a release
-/// closed, opened or changed.
+/// closed, opened or changed. Only a yes counts: foreman cannot read what other
+/// words mean, and says so in place of guessing.
 ///
 /// # Errors
 /// That it is not settled or somebody else answered it, that it is of something
-/// else, or that they said no, as far as words show that.
+/// else, or that the answer does not begin with yes.
 pub fn yes_of(decision: &Decision, release: &str) -> Result<String> {
 	let (answer, _) = approval::answered(decision)?;
 	let id = line(&decision.id);
-	let mut asked = [&decision.title].into_iter().chain(&decision.options);
-	if !asked.any(|it| is_named_in(it, release)) {
+	let name = release.to_lowercase();
+	if !names(decision, |it| is_named_in(&it.to_lowercase(), &name)) {
 		return refused(format!(
 			"{id} does not name {}, neither in its question nor in its \
 			 choices: ask the person about that release",
 			line(release)
 		));
 	}
-	let word = answer
-		.split(|it: char| {
-			!it.is_alphanumeric() && it != '\'' && it != '\u{2019}'
-		})
-		.find(|it| !it.is_empty())
-		.unwrap_or_default()
-		.to_lowercase()
-		.replace('\u{2019}', "'");
-	let is_no = matches!(
-		&*word,
-		"no" | "nope" | "not" | "never" | "don't" | "dont" | "neither"
+	let mut words = answer.split(|it: char| !it.is_alphanumeric());
+	let first = words.find(|it| !it.is_empty()).unwrap_or_default();
+	let is_yes = matches!(
+		&*first.to_lowercase(),
+		"yes" | "yeah" | "yep" | "ok" | "okay" | "sure"
 	);
-	if is_no {
+	if !is_yes {
 		return refused(format!(
-			"{id} was answered with \"{}\": that is no yes to it",
+			"{id} was answered with \"{}\", which does not begin with yes, so \
+			 it is not taken for one: give the question choices, of which the \
+			 one for it begins with Yes. The person can also do it themselves, \
+			 in the plan of foreman's view",
 			line(answer)
 		));
 	}
 	Ok(line(answer))
+}
+
+/// Refuses a decision that does not name a row which it is to put into a closed
+/// list, or take out: by its title, its label or its number.
+fn assert_names(decision: &Decision, plan: &Plan, row: &Row) -> Result<()> {
+	let title = row.title.to_lowercase();
+	let number = format!("{}.{}", plan.id, row.number);
+	let label = row.label.as_deref().unwrap_or_default();
+	let is_in = |text: &str| {
+		is_named_in(&text.to_lowercase(), &title)
+			|| is_named_in(text, &number)
+			|| is_named_in(text, label)
+	};
+	if names(decision, is_in) {
+		return Ok(());
+	}
+	refused(format!(
+		"{} does not name {}: ask the person about each row by its title, its \
+		 label or its number",
+		line(&decision.id),
+		line(&row.called())
+	))
 }
 
 /// Refuses a decision for a change of a closed list that the person settled
@@ -448,6 +481,9 @@ pub fn assert_kept(
 		let what = format!("list of {} changed", line(&release.name));
 		let why = format!("{}: {answer}", line(&decision.id));
 		for row in rows {
+			if let Some(it) = after.row(row) {
+				assert_names(decision, after, it)?;
+			}
 			let whose = (project, after.id);
 			plan::note(write, whose, Some(row), (&what, &why), now)?;
 		}
@@ -510,7 +546,7 @@ pub fn set_list(
 	write: &Connection,
 	(project, plan): (&str, &Plan),
 	name: &str,
-	(list, by): (List, Option<&str>),
+	(list, by): (List, Option<&Decision>),
 	now: Moment,
 ) -> Result<String> {
 	let name = named(plan, name)?;
@@ -518,6 +554,11 @@ pub fn set_list(
 	if known.is_some_and(|it| it.released_at.is_some()) {
 		return refused(format!("{name} is released: its list stays"));
 	}
+	let is_closed = known.filter(|it| it.closed_at.is_some());
+	if let (List::Open, Some(it), Some(by)) = (list, is_closed, by) {
+		assert_since(it, by)?;
+	}
+	let by = by.map(|it| &*it.id);
 	let has_rows = plan.rows.iter().any(|row| {
 		row.dropped.is_none()
 			&& row

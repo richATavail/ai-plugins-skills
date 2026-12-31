@@ -341,10 +341,11 @@ fn tend(home: &Path, record: &Path, project: &str) -> thread::JoinHandle<()> {
 		let Ok(mut store) = Store::open(&record) else {
 			return;
 		};
-		let (at, now) = ((&*home, &*project), Moment::now());
+		let at = (&*home, &*project);
 		// The next look tries again.
-		let _ = crate::worker::own::tend(&mut store, at, now);
-		let _ = crate::flow::tend(&mut store, at, now);
+		let _ = crate::worker::own::tend(&mut store, at, Moment::now());
+		// That may have taken a while.
+		let _ = crate::flow::tend(&mut store, at, Moment::now());
 	})
 }
 

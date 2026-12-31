@@ -144,7 +144,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		};
 		let own = ["job", "state", "needs", "to_say", "waits_told_at"]
 			.into_iter()
-			.chain(["is_there"])
+			.chain(["is_there", "turn"])
 			.map(|it| format!("ALTER TABLE workers DROP COLUMN {it};"))
 			.collect::<String>();
 		let fifteenth = if version < 15 {

@@ -372,47 +372,164 @@ fn two_are_never_at_work_on_one_piece() {
 	assert_eq!(started(&site), 2);
 }
 
-/// A worker that was started by a program that ended before it could note it is
-/// found again, and no second one is started.
+/// What has W-01 go through its steps, for a program that is cut off at it.
+fn going() -> Value {
+	json!({"tool": "piece", "input": {"action": "go_on", "piece": "W-01",
+		"task": "Build the retry.", "prompt": "You do one piece."}})
+}
+
+/// A worker whose starter was cut off is found again, and no second one is
+/// started.
 #[test]
 fn a_worker_that_nobody_noted_is_found_again() {
 	let site = Site::new();
-	site.set(&STEPS.replace("\"build\", \"quick\"", "\"quick\", \"build\""));
-	commit(&site.tree, "done.txt", "done");
-	go(&site).expect("it goes");
-	// The step that an agent does begins with a look, which is cut off.
+	site.set(STEPS);
 	starts_slowly(&site, "2");
-	let given = json!({"session": "one", "folder": site.ground.root});
-	let begun = Instant::now();
-	while site.file("calls").is_empty() {
-		assert!(begun.elapsed() < Duration::from_secs(20), "none began");
-		let mut looks = Command::new(env!("CARGO_BIN_EXE_foreman"))
-			.args(["plugin", "tick"])
-			.env("HOME", site.home())
-			.stdin(Stdio::piped())
-			.stdout(Stdio::null())
-			.stderr(Stdio::null())
-			.spawn()
-			.expect("it starts");
-		let mut input = looks.stdin.take().expect("it is open");
-		input
-			.write_all(given.to_string().as_bytes())
-			.expect("it is written");
-		drop(input);
-		thread::sleep(Duration::from_millis(1000));
-		looks.kill().expect("it is ended");
-		looks.wait().expect("it is over");
-	}
-	while site.file("args.a0").is_empty() {
-		assert!(begun.elapsed() < Duration::from_secs(20), "none is there");
-		thread::sleep(Duration::from_millis(100));
-	}
-	site.sql("UPDATE flows SET busy_at = 1");
+	site.cut_off("tool", &going());
+	site.waits_long_enough();
+	fs::write(site.claude().join("unreadable"), "").expect("it is written");
+	news(&site);
 	until(&site, "▶ build");
 	news(&site);
-	assert_eq!(started(&site), 1);
+	let page = site.tool("one", "state", &json!({})).expect("a page");
+	assert!(!page.contains("cannot be read"), "{page}");
+	assert_eq!((started(&site), site.at_work()), (1, 1));
 	ends(&site, "a0", "passed");
-	until(&site, "▶ look");
+	until(&site, "build mends what quick found");
+}
+
+/// Stopped before it is found, it is ended all the same, and only then another
+/// is started.
+#[test]
+fn a_worker_that_nobody_noted_is_stopped_too() {
+	let site = Site::new();
+	site.set(STEPS);
+	starts_slowly(&site, "2");
+	site.cut_off("tool", &going());
+	piece(&site, &json!({"action": "stop", "piece": "W-01"})).expect("it is");
+	piece(&site, &json!({"action": "go_on", "piece": "W-01"})).expect("so");
+	news(&site);
+	assert_eq!((started(&site), site.at_work()), (1, 1));
+	site.waits_long_enough();
+	for _ in 0..4 {
+		news(&site);
+	}
+	assert_eq!((started(&site), site.at_work()), (2, 1));
+	assert!(site.file("calls").contains("stop a0"));
+}
+
+/// Where none was started, the step is begun anew, and what others run on the
+/// piece meanwhile is not taken for it.
+#[test]
+fn a_step_that_never_began_is_begun_anew() {
+	let site = Site::new();
+	site.set(STEPS);
+	starts_slowly(&site, "2");
+	fs::write(site.claude().join("refuses"), "").expect("it is written");
+	site.cut_off("tool", &going());
+	fs::remove_file(site.claude().join("refuses")).expect("it is gone");
+	let ran = Command::new(env!("CARGO_BIN_EXE_foreman"))
+		.args(["run", "--as", "quick", "--piece", "W-01", "--", "true"])
+		.current_dir(&site.tree)
+		.env("HOME", site.home())
+		.env_remove("CLAUDECODE")
+		.env_remove("CLAUDE_CODE_SESSION_ID")
+		.output()
+		.expect("it runs");
+	assert!(ran.status.success(), "{ran:?}");
+	site.waits_long_enough();
+	let told = news(&site) + &news(&site);
+	assert!(!told.contains("never began"), "{told}");
+	assert_eq!((started(&site), site.at_work()), (2, 1));
+	until(&site, "▶ build");
+}
+
+/// A piece does not go on beside a worker that the session is just starting, or
+/// telling something.
+#[test]
+fn it_waits_for_a_worker_that_is_beginning() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	piece(&site, &json!({"action": "stop", "piece": "W-01"})).expect("it is");
+	let on = json!({"action": "go_on", "piece": "W-01"});
+	thread::scope(|scope| {
+		starts_slowly(&site, "2");
+		let hand = scope.spawn(|| site.start());
+		thread::sleep(Duration::from_millis(1000));
+		piece(&site, &on).expect("it goes on, and waits");
+		hand.join().expect("it ran").expect("it is started");
+	});
+	news(&site);
+	assert_eq!((started(&site), site.at_work()), (2, 1));
+	let page = site.tool("one", "state", &json!({})).expect("a page");
+	assert!(page.contains("worker 2 is at work on it"), "{page}");
+	piece(&site, &json!({"action": "stop", "piece": "W-01"})).expect("it is");
+	site.does("a1", "done");
+	news(&site);
+	thread::scope(|scope| {
+		fs::write(site.claude().join("slow.--resume"), "2").expect("so");
+		let tell = json!({"action": "tell", "worker": 2, "task": "More."});
+		let site = &site;
+		let hand = scope.spawn(move || site.tool("one", "worker", &tell));
+		thread::sleep(Duration::from_millis(1000));
+		piece(site, &on).expect("it goes on, and waits");
+		hand.join().expect("it ran").expect("it is told");
+	});
+	news(&site);
+	assert_eq!((started(&site), site.at_work()), (2, 1));
+}
+
+/// One step that is a review.
+const REVIEW: &str = "on = true
+[workflows.code]
+steps = [\"review\"]
+[steps.review]
+run = \"my-reviewer\"
+";
+
+/// The agent's own word is no review where adversarial-review is there: neither
+/// where it has none, nor where it cannot be read.
+#[test]
+fn a_review_that_nobody_can_show_does_not_pass() {
+	let none = json!({"format": 1, "reviews": []});
+	for (says, why) in [(Value::Null, "reviews are"), (none, "has no review")] {
+		let site = Site::new();
+		site.set(REVIEW);
+		site.plugin("adversarial-review", &says);
+		go(&site).expect("it goes");
+		ends(&site, "a0", "passed");
+		let told = until(&site, "stopped: how review ended is not known");
+		assert!(told.contains(why), "{told}");
+	}
+	let site = Site::new();
+	site.set(REVIEW);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "ready to merge");
+}
+
+/// A review that came to its end is not done again for a limit that is near.
+#[test]
+fn a_verdict_near_a_limit_is_told() {
+	let site = Site::new();
+	site.set(REVIEW);
+	go(&site).expect("it goes");
+	let at = jiff::Timestamp::now().as_millisecond();
+	let nothing = json!({"open": 0, "fixed": 0, "deferred": 0, "invalid": 0});
+	let review = json!({"id": "r", "worktree": site.tree, "branch": "retry",
+		"tree": null, "since": null, "pair": null, "state": "complete",
+		"conclusion": "not yet", "findings": nothing, "model": null,
+		"cost_usd": null, "began_at": at});
+	let all = json!({"format": 1, "reviews": [review]});
+	site.plugin("adversarial-review", &all);
+	let limits = json!([{"kind": "seven_day", "percentUsed": 95,
+		"resetsAt": "2099-01-01T00:00:00Z"}]);
+	ask(&site, "tick", &json!({"limits": limits})).expect("it is heard");
+	ends(&site, "a0", "The approach is wrong.\nfailed");
+	let told = until(&site, "stopped: review failed");
+	assert!(told.contains("The approach is wrong."), "{told}");
+	assert!(told.contains("concluded: not yet"), "{told}");
 }
 
 /// The longest task and the longest findings go to one worker together.

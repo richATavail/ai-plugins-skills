@@ -57,7 +57,7 @@ While it is being released, the board says so: `Release 1.0 · 3 of 3 built · w
 
 - **Open:** you and the session both put rows in and take them out.
 - **Closed:** you still can. The session's tool refuses, and tells it to ask you; it goes through with the ledger decision by which you
-  said yes: one that names the release, and that you answered after the list was closed. Only you close a list or open it again, by the key, or by a decision that the session names.
+  said yes: one that names the release and the row, and that you answered with yes after the list was closed. Only you close a list or open it again, by the key, or by a decision that the session names.
 - **What you say approves the list as it is closed**, that one release and nothing after it. If the list is open when you say "build and
   release 1.0", the session shows it to you and asks once.
 - **What is needed but not in it is shown,** and never put in by itself.

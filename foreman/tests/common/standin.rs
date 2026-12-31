@@ -3,7 +3,15 @@
 // Each group of tests uses a part of it.
 #![allow(dead_code)]
 
-use std::{fs, os::unix::fs::PermissionsExt as _, path::PathBuf};
+use std::{
+	fs,
+	io::Write as _,
+	os::unix::fs::PermissionsExt as _,
+	path::PathBuf,
+	process::{Command, Stdio},
+	thread,
+	time::{Duration, Instant},
+};
 
 use foreman::ask;
 use serde_json::{Value, json};
@@ -12,13 +20,18 @@ use crate::common::Ground;
 
 /// What stands in for Claude Code. It keeps a file for each session with how it
 /// does, and says what the real one says. A file `slow.<word>` has it take that
-/// many seconds the next time that it is called so, and `unreadable` has it give
+/// many seconds the next time that it is called so, `late` has a list arrive that
+/// many seconds after it was made, and `unreadable` has it give
 /// no list once.
 const CLAUDE: &str = r#"#!/bin/sh
 at=$(dirname "$0")
 printf '%s\n' "$*" >>"$at/calls"
 state() { cat "$at/state.$1"; }
-if mv "$at/slow.$1" "$at/slowed" 2>/dev/null; then sleep "$(cat "$at/slowed")"; fi
+if mv "$at/slow.$1" "$at/slowed" 2>/dev/null; then
+	trap 'rm -f "$at/under-way"' EXIT
+	: >"$at/under-way"
+	sleep "$(cat "$at/slowed")"
+fi
 case "$1" in
 agents)
 	if mv "$at/unreadable" "$at/unread" 2>/dev/null; then echo "?"; exit; fi
@@ -35,6 +48,7 @@ agents)
 		sep=,
 	done
 	echo ']'
+	if mv "$at/late" "$at/lated" 2>/dev/null; then sleep "$(cat "$at/lated")"; fi
 	;;
 stop)
 	rm -f "$at/there.$2"
@@ -195,6 +209,76 @@ impl Site {
 		let news = told["news"].as_array().expect("there is a list");
 		let news = news.iter().filter_map(Value::as_str);
 		news.collect::<Vec<_>>().join("\n")
+	}
+
+	/// Has the program itself asked as the session, and cut off while the
+	/// stand-in takes its time, which goes on to its end.
+	pub fn cut_off(&self, what: &str, more: &Value) {
+		let mut given = json!({"session": "one", "folder": self.ground.root});
+		for (key, value) in more.as_object().expect("it is an object") {
+			given[key] = value.clone();
+		}
+		let mut asked = Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.args(["plugin", what])
+			.env("HOME", self.home())
+			.env_remove("CLAUDECODE")
+			.env_remove("CLAUDE_CODE_SESSION_ID")
+			.stdin(Stdio::piped())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.spawn()
+			.expect("it starts");
+		let mut input = asked.stdin.take().expect("it is open");
+		input
+			.write_all(given.to_string().as_bytes())
+			.expect("it is written");
+		drop(input);
+		let under_way = self.claude().join("under-way");
+		let waits = |is_there: bool| {
+			let begun = Instant::now();
+			while under_way.exists() != is_there {
+				assert!(begun.elapsed() < Duration::from_secs(20), "{given}");
+				thread::sleep(Duration::from_millis(20));
+			}
+		};
+		waits(true);
+		asked.kill().expect("it is cut off");
+		asked.wait().expect("it is over");
+		waits(false);
+	}
+
+	/// Has it be so long ago that somebody began something that they count as
+	/// gone.
+	pub fn waits_long_enough(&self) {
+		self.sql(
+			"UPDATE flows SET busy_at = 1;
+			 UPDATE workers SET seen_at = seen_at - 130000",
+		);
+	}
+
+	/// How many workers have a process, as the stand-in has it.
+	pub fn at_work(&self) -> usize {
+		let all = fs::read_dir(self.claude()).expect("it is there");
+		all.filter_map(Result::ok)
+			.filter(|it| it.file_name().to_string_lossy().starts_with("there."))
+			.count()
+	}
+
+	/// Puts a program of another plugin into the person's folder, that says so.
+	pub fn plugin(&self, name: &str, says: &Value) {
+		let folder = self.home().join(format!(".claude/{name}/bin"));
+		fs::create_dir_all(&folder).expect("it is made");
+		let script = if says.is_null() {
+			"#!/bin/sh\necho broken >&2\nexit 1\n".to_owned()
+		} else {
+			format!("#!/bin/sh\ncat <<'E'\n{says}\nE\n")
+		};
+		// In place of the other at once, since it may be running.
+		let new = folder.join("new");
+		fs::write(&new, script).expect("it is written");
+		let runs = fs::Permissions::from_mode(0o755);
+		fs::set_permissions(&new, runs).expect("it may run");
+		fs::rename(new, folder.join(name)).expect("it is there");
 	}
 
 	/// Changes the record past foreman's back.

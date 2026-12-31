@@ -45,9 +45,10 @@ const FIRST_PATIENCE: Duration = Duration::from_secs(12);
 /// For how long after its beginning one may be missing in Claude Code's list.
 const APPEARS_MS: i64 = 15 * 1000;
 
-/// For how long telling one something is one program's: after that the program
-/// is taken for gone.
-const TELLS_MS: i64 = 2 * 60 * 1000;
+/// For how long whoever starts one, or has it go on, is waited for: longer than
+/// all that they ask Claude Code may take. After that they are taken for gone,
+/// and Claude Code's list says what came of it.
+const BEGINS_MS: i64 = 2 * 60 * 1000;
 
 /// How long after one is done its process is stopped: until then the person may
 /// have it open. What was said stays, and it can go on from there.
@@ -85,9 +86,14 @@ const NOT_ITS_OWN: [&str; 14] = [
 	"CLAUDE_PID",
 ];
 
-/// How one does, as Claude Code has it.
+/// How one does, as Claude Code has it, or as foreman does something with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Does {
+	/// Somebody is starting it, or having it go on. What came of that is not
+	/// known until they say so, or are gone for too long.
+	Begins,
+	/// It was stopped while it began: whoever began it ends it.
+	Ends,
 	/// It works.
 	Works,
 	/// It waits for the person: for a permission, or an answer.
@@ -104,6 +110,8 @@ impl Does {
 	/// The word for it in the record.
 	pub(super) const fn word(self) -> &'static str {
 		match self {
+			Self::Begins => "begins",
+			Self::Ends => "ends",
 			Self::Works => "works",
 			Self::Waits => "waits",
 			Self::Done => "done",
@@ -115,12 +123,19 @@ impl Does {
 	/// Reads that.
 	pub(super) fn stored(word: &str) -> Self {
 		match word {
+			"begins" => Self::Begins,
+			"ends" => Self::Ends,
 			"waits" => Self::Waits,
 			"done" => Self::Done,
 			"stopped" => Self::Stopped,
 			"failed" => Self::Failed,
 			_ => Self::Works,
 		}
+	}
+
+	/// Whether somebody is at it, who alone knows how it does.
+	const fn is_between(self) -> bool {
+		matches!(self, Self::Begins | Self::Ends)
 	}
 
 	/// Whether nothing more comes of it by itself.
@@ -132,15 +147,18 @@ impl Does {
 /// What is known of one that foreman started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Own {
-	/// Claude Code's short ID of it, by which it is opened and stopped.
+	/// Claude Code's short ID of it, by which it is opened and stopped. Empty
+	/// until Claude Code said it.
 	pub job: String,
 	/// How it does.
 	pub does: Does,
 	/// What it waits for, in Claude Code's words.
 	pub needs: Option<String>,
-	/// What it is to be told once it is done with what it is at. Empty while a
-	/// program is telling it something.
+	/// What it is to be told once it is done with what it is at.
 	pub to_say: Option<String>,
+	/// How often it was started, told something or stopped. Who read it before
+	/// one of these knows nothing of it any more.
+	pub turn: i64,
 }
 
 /// One of the sessions in the background, as `claude agents --json` has them.
@@ -292,7 +310,10 @@ pub fn near_limit(
 
 /// Refuses where the person did not switch such workers on, or little is left of
 /// a limit.
-fn assert_may(home: &Path, settings: &Settings, now: Moment) -> Result<()> {
+///
+/// # Errors
+/// That it is so.
+pub fn assert_may(home: &Path, settings: &Settings, now: Moment) -> Result<()> {
 	assert_on(settings)?;
 	near_limit(home, settings, now).map_or(Ok(()), refused)
 }
@@ -306,6 +327,8 @@ pub enum Ended {
 	Failed(String),
 	/// It was stopped; by whom, where that is known.
 	Stopped(&'static str),
+	/// Whoever was starting it was gone before it was there.
+	NeverBegan,
 }
 
 /// What the person's stopping one leaves on it.
@@ -313,6 +336,9 @@ const BY_PERSON: &str = "the person stopped it";
 
 /// The same of a session that does not coordinate its piece.
 const BY_OTHER: &str = "another session stopped it";
+
+/// What is left on one of which nothing came.
+const NEVER: &str = "it never began";
 
 /// How one that foreman started ended; `None` while it works.
 ///
@@ -330,6 +356,9 @@ pub fn ended(
 	let report = || report(home, &worker).unwrap_or_default();
 	Ok(Some(match own.does {
 		Does::Done => Ended::Done(report()),
+		Does::Failed if worker.said.as_deref() == Some(NEVER) => {
+			Ended::NeverBegan
+		}
 		Does::Failed => Ended::Failed(report()),
 		_ if worker.said.as_deref() == Some(BY_PERSON) => {
 			Ended::Stopped(" by the person")
@@ -381,51 +410,66 @@ pub fn start(
 	wanted: &Wanted,
 	now: Moment,
 ) -> Result<String> {
-	let piece = open_piece(store.read(), project, &wanted.piece)?.id;
-	flow::assert_by_hand(store.read(), project, piece)?;
-	let id = begin(store, (home, project), session, wanted, now)?;
+	let ready = prepare(store.read(), (home, project), wanted, now)?;
+	let write = store.write()?;
+	let piece = ready.piece.id;
+	flow::assert_by_hand(&write, project, piece)?;
+	let id = reserve(&write, project, session, &ready, now)?;
+	write.commit()?;
+	let is_known = launch(store, home, &ready, id, now)?;
 	Ok(format!(
-		"worker {id} \"{}\" works on {piece} in the background, also when this \
+		"worker {id} \"{}\" {} {piece} in the background, also when this \
 		 chat ends. You are told when it is done, fails, or waits for the \
 		 person: do not look after it until then",
-		line(&wanted.name)
+		ready.name,
+		if is_known {
+			"works on"
+		} else {
+			"was started on, and Claude Code did not say yet whether it began, "
+		}
 	))
 }
 
-/// Starts it, and gives its number.
+/// One that is ready to be started.
+#[derive(Debug, Clone)]
+pub struct Ready {
+	/// The piece that it is for.
+	piece: Piece,
+	/// What it does, in a few words.
+	name: String,
+	/// Its folder.
+	folder: PathBuf,
+	/// What Claude Code is called with.
+	words: Vec<String>,
+	/// What is in force.
+	settings: Settings,
+}
+
+/// Has all that a worker needs ready, and refuses where it may not be started.
 ///
 /// # Errors
-/// Those of [`start`].
-pub fn begin(
-	store: &mut Store,
+/// Those of [`start`], but for another worker on the piece.
+pub fn prepare(
+	read: &Connection,
 	(home, project): (&Path, &str),
-	session: &str,
 	wanted: &Wanted,
 	now: Moment,
-) -> Result<i64> {
+) -> Result<Ready> {
 	let settings = Settings::of(home, Path::new(project));
 	assert_may(home, &settings, now)?;
 	let (name, task) = (line(&wanted.name), wanted.task.trim());
 	if name.is_empty() || task.is_empty() {
 		return refused("give its name, a few words, and its task");
 	}
-	let piece = open_piece(store.read(), project, &wanted.piece)?;
+	let piece = open_piece(read, project, &wanted.piece)?;
 	let Some(folder) = piece.worktree.as_ref().map(PathBuf::from) else {
 		return refused(format!(
 			"{} has no worktree, and a worker needs a folder of its own",
 			piece.id
 		));
 	};
-	let all = super::open(store.read(), project)?;
-	if let Some(other) = all.iter().find(|it| it.piece == Some(piece.id)) {
-		return refused(format!(
-			"worker {} \"{}\" is at work on {}, and two in one folder would be \
-			 in each other's way: tell it, or stop it first",
-			other.id, other.name, piece.id
-		));
-	}
 	let left = agent_notes::for_next(
-		store.read(),
+		read,
 		project,
 		piece.id,
 		home.join(".claude/foreman/bin").is_dir(),
@@ -455,9 +499,8 @@ pub fn begin(
 			 name that. It may have {LONGEST} bytes with what foreman adds"
 		));
 	}
-	let called = format!("{} {name}", piece.id);
 	let mut words: Vec<String> =
-		vec!["--bg".into(), "--name".into(), called.clone()];
+		vec!["--bg".into(), "--name".into(), called(piece.id, &name)];
 	let size = match wanted.kind.as_deref().map(str::trim) {
 		None | Some("") => Some(settings.workers.first().copied()),
 		Some(kind) => size_in(kind).map(Some),
@@ -481,143 +524,203 @@ pub fn begin(
 		words.extend(["--model".into(), line(model)]);
 	}
 	words.extend(["--".into(), task]);
-	let words: Vec<&str> = words.iter().map(String::as_str).collect();
-	let since = Moment::now();
-	let said = match claude(home, &settings, &folder, &words) {
-		Ok(said) => said,
-		Err(why) => {
-			// It may have begun all the same, as where it took too long.
-			let at = (home, project);
-			let found = adopt(store, at, &settings, &piece, since);
-			return found.ok().flatten().map_or_else(|| Err(why), Ok);
-		}
-	};
-	let Some(job) = id_in(&said) else {
-		return refused(format!(
-			"Claude Code did not say which session it started: {}",
-			clip(&line(&said), 300)
-		));
-	};
-	// Before anything else is asked, which may go wrong: it is at work now.
-	let new = New {
-		session,
-		name: &name,
-		job: &job,
-		claude: None,
-	};
-	let id = note_begun(store, project, &piece, &new, now)?;
-	match first_looks(home, &settings, &job) {
-		Ok(Some(begun)) if !begun.session_id.is_empty() => {
-			let write = store.write()?;
-			write.execute(
-				"UPDATE workers SET claude = ?2 WHERE id = ?1",
-				params![id, begun.session_id],
-			)?;
-			write.commit()?;
-		}
-		// The next look knows more.
-		Ok(_) => {}
-		Err(why) => {
-			let _ = claude(home, &settings, home, &["stop", &job]);
-			let write = store.write()?;
-			write.execute(
-				"UPDATE workers SET ended_at = ?2, told_at = ?2,
-					state = 'failed', is_there = 0 WHERE id = ?1",
-				params![id, now.0],
-			)?;
-			write.commit()?;
-			return Err(why);
-		}
-	}
-	Ok(id)
+	Ok(Ready {
+		piece,
+		name,
+		folder,
+		words,
+		settings,
+	})
 }
 
-/// One that is at work, as it goes into the record.
-struct New<'a> {
-	/// The session that it is started for.
-	session: &'a str,
-	/// What it does, in a few words.
-	name: &'a str,
-	/// Claude Code's short ID of it.
-	job: &'a str,
-	/// The whole one, where it is known yet.
-	claude: Option<&'a str>,
+/// What one is called in Claude Code.
+fn called(piece: PieceId, name: &str) -> String {
+	format!("{piece} {name}")
 }
 
-/// Puts one into the record, and gives its number.
-fn note_begun(
-	store: &mut Store,
+/// Refuses where a worker is at work on a piece, or is being started on it.
+fn assert_free(
+	write: &Connection,
 	project: &str,
-	piece: &Piece,
-	new: &New<'_>,
+	piece: PieceId,
+) -> Result<()> {
+	let all = super::open(write, project)?;
+	let Some(other) = all.iter().find(|it| it.piece == Some(piece)) else {
+		return Ok(());
+	};
+	refused(format!(
+		"worker {} \"{}\" is at work on {piece}, and two in one folder would be \
+		 in each other's way: tell it, or stop it first",
+		other.id, other.name
+	))
+}
+
+/// Puts one into the record before anything is started, so that nobody starts
+/// another beside it, and what comes of it is found also where whoever starts it
+/// is cut off. Gives its number.
+///
+/// # Errors
+/// That another is at work on the piece.
+pub fn reserve(
+	write: &Connection,
+	project: &str,
+	session: &str,
+	ready: &Ready,
 	now: Moment,
 ) -> Result<i64> {
-	let write = store.write()?;
+	let piece = ready.piece.id;
+	assert_free(write, project, piece)?;
 	write.execute(
 		"INSERT INTO workers (project, session, piece, name, process, folder,
-			claude, began_at, seen_at, job, state, is_there)
-		 VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?7, ?8, 'works', 1)",
+			began_at, seen_at, job, state, is_there, turn)
+		 VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?6, '', 'begins', 1, 1)",
 		params![
 			project,
-			new.session,
-			piece.id.0,
-			new.name,
-			piece.worktree,
-			new.claude,
-			now.0,
-			new.job
+			session,
+			piece.0,
+			ready.name,
+			ready.piece.worktree,
+			now.0
 		],
 	)?;
 	let id = write.last_insert_rowid();
-	let on = (Some(piece.id), None);
-	happened::note(&write, project, on, now, "worker started", new.name)?;
-	write.commit()?;
+	let on = (Some(piece), None);
+	happened::note(write, project, on, now, "worker started", &ready.name)?;
 	Ok(id)
 }
 
-/// Finds one that was started on a piece since then and that the record does not
-/// have, as where the program that started it ended before it could note it. It
-/// is noted now, and its number given.
+/// Starts one that is in the record. Gives whether it is known to have begun:
+/// where Claude Code does not answer, a later look finds out.
 ///
 /// # Errors
-/// That Claude Code does not say what it has, so that nobody knows.
-pub fn adopt(
+/// That it did not begin, or was stopped meanwhile. It is over then.
+pub fn launch(
 	store: &mut Store,
-	(home, project): (&Path, &str),
-	settings: &Settings,
-	piece: &Piece,
-	since: Moment,
-) -> Result<Option<i64>> {
-	let whole = |path: &Path| fs::canonicalize(path).unwrap_or(path.into());
-	let Some(folder) = piece.worktree.as_deref().map(Path::new).map(whole)
-	else {
-		return Ok(None);
+	home: &Path,
+	ready: &Ready,
+	id: i64,
+	now: Moment,
+) -> Result<bool> {
+	let settings = &ready.settings;
+	let words: Vec<&str> = ready.words.iter().map(String::as_str).collect();
+	let said = claude(home, settings, &ready.folder, &words);
+	let said = said.and_then(|said| {
+		id_in(&said).map_or_else(
+			|| {
+				refused(format!(
+					"Claude Code did not say which session it started: {}",
+					clip(&line(&said), 300)
+				))
+			},
+			Ok,
+		)
+	});
+	let job = match said {
+		Ok(job) => job,
+		// It may have begun all the same, as where it took too long.
+		Err(why) => {
+			let Ok(listed) = listed(home, settings) else {
+				return Ok(false);
+			};
+			let name = called(ready.piece.id, &ready.name);
+			let whose = (&*ready.folder, &*name, now);
+			let Some(it) = unnoted(store.read(), &listed, whose)? else {
+				give_up(store, id, now)?;
+				return Err(why);
+			};
+			it.id.clone()
+		}
 	};
-	let starts = format!("{} ", piece.id);
-	for it in listed(home, settings)? {
-		let name = it.name.as_deref().and_then(|it| it.strip_prefix(&*starts));
-		let Some(name) = name else { continue };
-		let is_since = it.started_at.is_some_and(|at| at >= since.0);
-		let is_here = it.cwd.as_deref().is_some_and(|at| whole(at) == folder);
-		if it.id.is_empty() || !is_since || !is_here {
+	let write = store.write()?;
+	write.execute(
+		"UPDATE workers SET job = ?2 WHERE id = ?1",
+		params![id, job],
+	)?;
+	write.commit()?;
+	let begun = match first_looks(home, settings, &job) {
+		Ok(begun) => begun.map(|it| it.session_id),
+		Err(why) => {
+			let _ = claude(home, settings, home, &["stop", &job]);
+			give_up(store, id, now)?;
+			return Err(why);
+		}
+	};
+	let begun = begun.filter(|it| !it.is_empty());
+	settle(store, home, settings, (id, &job, begun.as_deref()))?;
+	Ok(true)
+}
+
+/// Notes that one did not begin. Whoever started it is told so by that.
+fn give_up(store: &mut Store, id: i64, now: Moment) -> Result<()> {
+	let write = store.write()?;
+	write.execute(
+		"UPDATE workers SET ended_at = ?2, told_at = ?2, state = 'failed',
+			said = ?3, is_there = 0, turn = turn + 1 WHERE id = ?1",
+		params![id, now.0, NEVER],
+	)?;
+	write.commit()?;
+	Ok(())
+}
+
+/// Notes that one that was started, or told something, is at work now; or ends
+/// it, where somebody stopped it meanwhile.
+///
+/// # Errors
+/// That it was stopped.
+fn settle(
+	store: &mut Store,
+	home: &Path,
+	settings: &Settings,
+	(id, job, claude_session): (i64, &str, Option<&str>),
+) -> Result<()> {
+	let now = Moment::now();
+	let write = store.write()?;
+	let is_at_work = write.execute(
+		"UPDATE workers SET state = 'works', claude = COALESCE(?2, claude),
+			seen_at = ?3, said = NULL, turn = turn + 1
+		 WHERE id = ?1 AND state = 'begins'",
+		params![id, claude_session, now.0],
+	)? > 0;
+	write.commit()?;
+	if is_at_work {
+		return Ok(());
+	}
+	claude(home, settings, home, &["stop", job])?;
+	let write = store.write()?;
+	write.execute(
+		"UPDATE workers SET state = 'stopped', ended_at = ?2, is_there = 0,
+			claude = COALESCE(?3, claude), turn = turn + 1
+		 WHERE id = ?1 AND state = 'ends'",
+		params![id, now.0, claude_session],
+	)?;
+	write.commit()?;
+	refused(format!("worker {id} was stopped while it began"))
+}
+
+/// The session of one that was being started since then, by its folder and what
+/// it is called, where the record has it on none.
+fn unnoted<'a>(
+	read: &Connection,
+	listed: &'a [Listed],
+	(folder, called, since): (&Path, &str, Moment),
+) -> Result<Option<&'a Listed>> {
+	let whole = |path: &Path| fs::canonicalize(path).unwrap_or(path.into());
+	let folder = whole(folder);
+	for it in listed {
+		let is_it = it.name.as_deref() == Some(called)
+			&& it.started_at.is_some_and(|at| at >= since.0)
+			&& it.cwd.as_deref().is_some_and(|at| whole(at) == folder);
+		if it.id.is_empty() || !is_it {
 			continue;
 		}
-		let is_known: bool = store.read().query_row(
+		let is_known: bool = read.query_row(
 			"SELECT EXISTS (SELECT 1 FROM workers WHERE job = ?1)",
 			[&it.id],
 			|row| row.get(0),
 		)?;
-		if is_known {
-			continue;
+		if !is_known {
+			return Ok(Some(it));
 		}
-		let new = New {
-			session: &piece.session,
-			name: &line(name),
-			job: &it.id,
-			claude: Some(&*it.session_id).filter(|it| !it.is_empty()),
-		};
-		let began = Moment(it.started_at.unwrap_or(since.0));
-		return note_begun(store, project, piece, &new, began).map(Some);
 	}
 	Ok(None)
 }
@@ -717,108 +820,118 @@ pub fn tell(
 		return refused("give a text to tell it, of 24000 bytes at most");
 	}
 	super::look(store, (home, project), now)?;
-	let (mut worker, mut own) = find(store.read(), project, id)?;
+	let write = store.write()?;
+	let (worker, own) = find(&write, project, id)?;
 	if let Some(piece) = worker.piece {
-		flow::assert_by_hand(store.read(), project, piece)?;
+		flow::assert_by_hand(&write, project, piece)?;
+	}
+	let name = &worker.name;
+	if own.does == Does::Ends {
+		return refused(format!("worker {id} \"{name}\" is being stopped"));
 	}
 	if worker.ended_at.is_none() {
-		let write = store.write()?;
-		let is_kept = write.execute(
-			"UPDATE workers SET to_say = CASE
-				WHEN COALESCE(to_say, '') = '' THEN ?2
-				ELSE to_say || char(10) || char(10) || ?2 END
-			 WHERE id = ?1 AND ended_at IS NULL",
+		write.execute(
+			"UPDATE workers SET to_say = CASE WHEN to_say IS NULL THEN ?2
+				ELSE to_say || char(10) || char(10) || ?2 END WHERE id = ?1",
 			params![id, text],
-		)? > 0;
+		)?;
 		write.commit()?;
-		if is_kept {
-			return Ok(format!(
-				"worker {id} \"{}\" {}: it gets this once it is done with that, \
-				 and no sooner. If it cannot wait, stop the worker, and tell it \
-				 then",
-				worker.name,
-				if own.does == Does::Waits {
-					"waits for the person"
-				} else {
-					"is at work"
-				}
-			));
-		}
-		// It ended at this moment.
-		(worker, own) = find(store.read(), project, id)?;
+		return Ok(format!(
+			"worker {id} \"{name}\" {}: it gets this once it is done with that, \
+			 and no sooner. If it cannot wait, stop the worker, and tell it then",
+			if own.does == Does::Waits {
+				"waits for the person"
+			} else {
+				"is at work"
+			}
+		));
 	}
 	assert_may(home, &settings, now)?;
 	if let Some(piece) = worker.piece {
-		open_piece(store.read(), project, &piece.to_string())?;
-		let all = super::open(store.read(), project)?;
-		if all.iter().any(|it| it.piece == Some(piece)) {
-			return refused(format!("another worker is at work on {piece}"));
-		}
+		open_piece(&write, project, &piece.to_string())?;
+		assert_free(&write, project, piece)?;
 	}
-	// Only one tells it something at a time: another would continue the same
-	// conversation beside it.
-	let write = store.write()?;
-	let is_mine = write.execute(
-		"UPDATE workers SET to_say = '', seen_at = ?2 WHERE id = ?1
-			AND ended_at IS NOT NULL AND (to_say IS NULL OR seen_at < ?3)",
-		params![id, now.0, now.0 - TELLS_MS],
-	)? > 0;
+	// From here on it is at work for all that look, and nobody else starts one
+	// or tells it something beside this.
+	write.execute(
+		"UPDATE workers SET ended_at = NULL, told_at = NULL, is_done = 0,
+			state = 'begins', needs = NULL, waits_told_at = NULL, seen_at = ?2,
+			silence_told_at = NULL, said = ?3, said_at = ?2, is_there = 1,
+			to_say = NULL, turn = turn + 1 WHERE id = ?1",
+		params![id, now.0, cut_off(text)],
+	)?;
 	write.commit()?;
-	if !is_mine {
-		return refused(format!(
-			"worker {id} is being told something just now: see how it stands, \
-			 and tell it again"
-		));
-	}
-	let whose = (home, project);
-	let told = go_on(store, whose, &settings, (&worker, &own, text), now);
-	if told.is_err() {
+	let told = go_on(store, (home, project), &settings, (&worker, text), now);
+	if let Err(why) = told {
+		// Whoever wanted it told hears it now.
 		let write = store.write()?;
 		write.execute(
-			"UPDATE workers SET to_say = NULLIF(to_say, '') WHERE id = ?1",
-			[id],
+			"UPDATE workers SET ended_at = ?2, told_at = ?2, state = ?3,
+				said = NULL, is_done = ?4, turn = turn + 1
+			 WHERE id = ?1 AND state = 'begins'",
+			params![id, now.0, own.does.word(), worker.is_done],
 		)?;
 		write.commit()?;
+		return Err(why);
 	}
-	told?;
-	Ok(format!("worker {id} \"{}\" goes on with that", worker.name))
+	Ok(format!("worker {id} \"{name}\" goes on with that"))
 }
 
-/// Has one that is done go on with a text.
+/// What stands on one while it is told something, and stays there where whoever
+/// tells it is cut off.
+fn cut_off(text: &str) -> String {
+	format!(
+		"foreman was cut off while it told it something, so see whether that \
+		 reached it: \"{text}\""
+	)
+}
+
+/// Has one that is done go on with a text. It is noted as beginning already.
+///
+/// # Errors
+/// That it does not go on, or was stopped meanwhile. How it stands is for the
+/// caller to write then.
 fn go_on(
 	store: &mut Store,
 	(home, project): (&Path, &str),
 	settings: &Settings,
-	(worker, own, text): (&Worker, &Own, &str),
+	(worker, text): (&Worker, &str),
 	now: Moment,
 ) -> Result<()> {
 	let folder = worker.folder.as_ref().map_or(home, Path::new);
-	let Some(session) = &worker.claude else {
+	let (Some(session), Some(own)) = (&worker.claude, &worker.own) else {
 		return refused("Claude Code never said which conversation it is");
 	};
 	// While its process is there, Claude Code would start a copy.
 	let _ = claude(home, settings, folder, &["stop", &own.job]);
 	// Options would do so too: it has those that it began with.
 	let words = ["--resume", session, "--bg", "--", text];
-	let said = claude(home, settings, folder, &words)?;
-	let job = id_in(&said).unwrap_or_default();
-	if job != own.job {
-		if !job.is_empty() {
-			let _ = claude(home, settings, folder, &["stop", &job]);
+	match claude(home, settings, folder, &words) {
+		Ok(said) => {
+			let job = id_in(&said).unwrap_or_default();
+			if job != own.job {
+				if !job.is_empty() {
+					let _ = claude(home, settings, folder, &["stop", &job]);
+				}
+				return refused(format!(
+					"Claude Code did not go on with the same conversation: {}",
+					clip(&line(&said), 300)
+				));
+			}
 		}
-		return refused(format!(
-			"Claude Code did not go on with the same conversation: {}",
-			clip(&line(&said), 300)
-		));
+		Err(why) => {
+			// It may go on all the same, as where it took too long.
+			let Ok(all) = listed(home, settings) else {
+				return Ok(());
+			};
+			let it = all.iter().find(|it| it.id == own.job);
+			if it.is_none_or(|it| it.does().is_over()) {
+				return Err(why);
+			}
+		}
 	}
+	settle(store, home, settings, (worker.id, &own.job, None))?;
 	let write = store.write()?;
-	write.execute(
-		"UPDATE workers SET ended_at = NULL, told_at = NULL, is_done = 0,
-			state = 'works', needs = NULL, waits_told_at = NULL, seen_at = ?2,
-			silence_told_at = NULL, said = NULL, is_there = 1,
-			to_say = NULLIF(to_say, '') WHERE id = ?1",
-		params![worker.id, now.0],
-	)?;
 	let on = (worker.piece, None);
 	happened::note(&write, project, on, now, "worker told", text)?;
 	write.commit()?;
@@ -837,54 +950,104 @@ pub fn stop(
 	by: Option<&str>,
 	now: Moment,
 ) -> Result<String> {
-	let (worker, own) = find(store.read(), project, id)?;
+	let write = store.write()?;
+	let (worker, own) = find(&write, project, id)?;
+	let name = &worker.name;
 	if worker.ended_at.is_some() {
 		return refused(format!("worker {id} is not at work any more"));
 	}
-	let settings = Settings::of(home, Path::new(project));
-	claude(home, &settings, home, &["stop", &own.job])?;
-	let write = store.write()?;
+	if own.does == Does::Ends {
+		return refused(format!("worker {id} is being stopped already"));
+	}
 	// Whoever stopped it knows; others are told.
 	let is_known = by.is_some_and(|it| it == worker.session);
 	let said = if by.is_none() { BY_PERSON } else { BY_OTHER };
-	write.execute(
-		"UPDATE workers SET ended_at = ?2, state = 'stopped', is_there = 0,
-			told_at = CASE WHEN ?3 THEN ?2 END,
-			said = CASE WHEN ?3 THEN said ELSE ?4 END,
-			said_at = ?2, to_say = NULL
-		 WHERE id = ?1",
-		params![id, now.0, is_known, said],
-	)?;
 	let by = match by {
 		None => "by you",
 		Some(_) if is_known => "by the session",
 		Some(_) => "by another session",
 	};
-	let words = format!("{}: stopped {by}", worker.name);
+	let words = format!("{name}: stopped {by}");
 	let on = (worker.piece, None);
+	if own.does == Does::Begins {
+		// Whoever is at that sees this, and ends it.
+		write.execute(
+			"UPDATE workers SET state = 'ends', to_say = NULL, said_at = ?2,
+				told_at = CASE WHEN ?3 THEN ?2 END,
+				said = CASE WHEN ?3 THEN NULL ELSE ?4 END, turn = turn + 1
+			 WHERE id = ?1",
+			params![id, now.0, is_known, said],
+		)?;
+		happened::note(&write, project, on, now, "worker ended", &words)?;
+		write.commit()?;
+		return Ok(format!(
+			"worker {id} \"{name}\" was just beginning: it is ended as soon as \
+			 it is there"
+		));
+	}
+	drop(write);
+	let settings = Settings::of(home, Path::new(project));
+	claude(home, &settings, home, &["stop", &own.job])?;
+	let write = store.write()?;
+	let is_stopped = write.execute(
+		"UPDATE workers SET ended_at = ?2, state = 'stopped', is_there = 0,
+			told_at = CASE WHEN ?3 THEN ?2 END,
+			said = CASE WHEN ?3 THEN said ELSE ?4 END,
+			said_at = ?2, to_say = NULL, is_done = 0, turn = turn + 1
+		 WHERE id = ?1 AND turn = ?5",
+		params![id, now.0, is_known, said, own.turn],
+	)? > 0;
+	if !is_stopped {
+		return refused(format!(
+			"worker {id} was told something at this moment: see how it stands, \
+			 and stop it again"
+		));
+	}
 	happened::note(&write, project, on, now, "worker ended", &words)?;
 	write.commit()?;
 	Ok(format!(
-		"worker {id} \"{}\" is stopped. Its conversation stays",
-		worker.name
+		"worker {id} \"{name}\" is stopped. Its conversation stays"
 	))
 }
 
 /// Brings what is known of these up to date by what Claude Code says; without an
 /// answer all stays as it was.
-pub(super) fn update(home: &Path, project: &str, all: &mut [Worker]) {
-	if all.iter().all(|it| it.own.is_none()) {
-		return;
+pub(super) fn update(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	all: &mut [Worker],
+	now: Moment,
+) -> Result<()> {
+	let is_due =
+		|it: &Worker| it.own.is_some() && !it.is_begun_by_somebody(now);
+	if !all.iter().any(is_due) {
+		return Ok(());
 	}
 	let settings = Settings::of(home, Path::new(project));
 	let Ok(listed) = listed(home, &settings) else {
-		return;
+		return Ok(());
 	};
-	for worker in all {
-		let Some(own) = &mut worker.own else { continue };
+	for worker in all.iter_mut().filter(|it| is_due(it)) {
+		let Some(mut own) = worker.own.clone() else {
+			continue;
+		};
+		if own.job.is_empty() {
+			let folder = worker.folder.as_ref().map_or(home, Path::new);
+			let name = worker
+				.piece
+				.map_or_else(String::new, |it| called(it, &worker.name));
+			let whose = (folder, &*name, worker.began_at);
+			if let Some(it) = unnoted(read, &listed, whose)? {
+				own.job.clone_from(&it.id);
+			} else {
+				own.does = Does::Failed;
+				worker.said = Some(NEVER.into());
+				worker.own = Some(own);
+				continue;
+			}
+		}
 		let found = listed.iter().find(|it| it.id == own.job);
-		let age = Moment::now().0 - worker.began_at.0;
-		if found.is_none() && age < APPEARS_MS {
+		if found.is_none() && now.0 - worker.began_at.0 < APPEARS_MS {
 			continue;
 		}
 		if worker.claude.is_none() {
@@ -895,10 +1058,12 @@ pub(super) fn update(home: &Path, project: &str, all: &mut [Worker]) {
 		let known = kept(home, &own.job);
 		// What it left running is of its work too.
 		let is_busy = known["inFlight"]["tasks"].as_u64() > Some(0);
-		own.does = if does == Does::Done && is_busy {
-			Does::Works
-		} else {
-			does
+		own.does = match does {
+			// See `tend`.
+			_ if own.does == Does::Ends && !does.is_over() => Does::Ends,
+			_ if own.does == Does::Ends => Does::Stopped,
+			Does::Done if is_busy => Does::Works,
+			does => does,
 		};
 		own.needs = (own.does == Does::Waits).then(|| {
 			let words = known["needs"].as_str().map(line);
@@ -906,6 +1071,18 @@ pub(super) fn update(home: &Path, project: &str, all: &mut [Worker]) {
 			let words = words.filter(|it| !it.is_empty()).or(listed);
 			clip(&words.unwrap_or_else(|| "an answer".into()), 300)
 		});
+		worker.own = Some(own);
+	}
+	Ok(())
+}
+
+impl Worker {
+	/// Whether somebody is starting it, stopping it as it starts, or telling it
+	/// something, who alone knows how it does.
+	pub(super) fn is_begun_by_somebody(&self, now: Moment) -> bool {
+		let own = self.own.as_ref();
+		own.is_some_and(|own| own.does.is_between())
+			&& now.0 - self.seen_at.0 < BEGINS_MS
 	}
 }
 
@@ -965,11 +1142,22 @@ pub fn tend(
 			let write = store.write()?;
 			let is_mine = write.execute(
 				"UPDATE workers SET is_there = 0 WHERE id = ?1 AND is_there
-					AND ended_at IS NOT NULL AND to_say IS NULL",
-				[worker.id],
+					AND ended_at IS NOT NULL AND turn = ?2",
+				params![worker.id, own.turn],
 			)? > 0;
 			write.commit()?;
 			if is_mine {
+				let _ = claude(home, &settings, home, &["stop", &own.job]);
+			}
+			continue;
+		}
+		if worker.is_begun_by_somebody(now) {
+			continue;
+		}
+		// Whoever began it is gone, and was to end it. With the next look it is
+		// over.
+		if own.does == Does::Ends {
+			if !own.job.is_empty() {
 				let _ = claude(home, &settings, home, &["stop", &own.job]);
 			}
 			continue;
@@ -980,32 +1168,16 @@ pub fn tend(
 		{
 			ledger::join_topic(home, project, (chat, &worker.session));
 		}
-		if own.to_say.as_deref() == Some("")
-			&& now.0 - worker.seen_at.0 > TELLS_MS
-		{
-			let write = store.write()?;
-			write.execute(
-				"UPDATE workers SET to_say = NULL, said = ?2, said_at = ?3
-				 WHERE id = ?1 AND to_say = ''",
-				params![
-					worker.id,
-					"foreman was cut off while it told it something, so see \
-					 whether that reached it",
-					now.0
-				],
-			)?;
-			write.commit()?;
-			continue;
-		}
-		let to_say = own.to_say.as_deref().filter(|it| !it.is_empty());
-		let Some(text) = to_say.filter(|_| own.does.is_over()) else {
+		let Some(text) = own.to_say.as_deref().filter(|_| own.does.is_over())
+		else {
 			continue;
 		};
 		let write = store.write()?;
 		let is_mine = write.execute(
-			"UPDATE workers SET to_say = '', seen_at = ?3
-			 WHERE id = ?1 AND to_say = ?2 AND ended_at IS NULL",
-			params![worker.id, text, now.0],
+			"UPDATE workers SET to_say = NULL, state = 'begins', seen_at = ?3,
+				said = ?4, said_at = ?3, turn = turn + 1
+			 WHERE id = ?1 AND turn = ?5 AND to_say = ?2 AND ended_at IS NULL",
+			params![worker.id, text, now.0, cut_off(text), own.turn],
 		)? > 0;
 		write.commit()?;
 		if !is_mine {
@@ -1013,7 +1185,7 @@ pub fn tend(
 		}
 		let told = assert_may(home, &settings, now).and_then(|()| {
 			let whose = (home, project);
-			go_on(store, whose, &settings, (worker, own, text), now)
+			go_on(store, whose, &settings, (worker, text), now)
 		});
 		if let Err(why) = told {
 			// It is over with the next look, and whoever coordinates hears
@@ -1024,9 +1196,9 @@ pub fn tend(
 				 \"{text}\""
 			);
 			write.execute(
-				"UPDATE workers SET said = ?2, said_at = ?3,
-					to_say = NULLIF(to_say, '') WHERE id = ?1",
-				params![worker.id, words, now.0],
+				"UPDATE workers SET said = ?2, said_at = ?3, state = ?4,
+					turn = turn + 1 WHERE id = ?1 AND state = 'begins'",
+				params![worker.id, words, now.0, own.does.word()],
 			)?;
 			write.commit()?;
 		}
@@ -1059,6 +1231,9 @@ pub fn attach(
 	id: i64,
 ) -> Result<Command> {
 	let (worker, own) = find(read, project, id)?;
+	if own.job.is_empty() {
+		return refused("it is just beginning: try again in a moment");
+	}
 	let settings = Settings::of(home, Path::new(project));
 	let mut command = Command::new(program(home, &settings)?);
 	command.args(["attach", &own.job]);

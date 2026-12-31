@@ -1620,7 +1620,7 @@ fn a_ticket_in_progress_says_what_is_worked_on() {
 fn answered(it: &Planned, ids: &[&str]) {
 	let all: Vec<_> = ids
 		.iter()
-		.map(|&id| (id, "What goes into 1.0?", "Yes, go"))
+		.map(|&id| (id, "Do these go into 1.0: Index?", "Yes, go"))
 		.collect();
 	decided(it, &all);
 }
@@ -1746,7 +1746,9 @@ fn a_closed_list_takes_no_other_answer() {
 	std::thread::sleep(std::time::Duration::from_millis(5));
 	let mut all = vec![
 		("D-2222", "Does Index go into 1.0?", "No, leave it out"),
-		("D-3333", "Which color has the button?", "Blue"),
+		("D-3333", "Which color has the button?", "Yes, blue"),
+		("D-6666", "Does Index go into 1.0?", "Leave it for 1.1"),
+		("D-9999", "Does Search go into 1.0?", "Yes"),
 		("D-4444", "Does Index go into 11.0?", "Yes"),
 	];
 	decided(&it, &all);
@@ -1766,6 +1768,10 @@ fn a_closed_list_takes_no_other_answer() {
 		assert!(no.contains(why), "{id}: {no}");
 		step("open", id).expect_err("nor does it open the list");
 	}
+	let no = puts("D-6666").expect_err("that is no yes to it");
+	assert!(no.contains("does not begin with yes"), "{no}");
+	let no = puts("D-9999").expect_err("that is of another row");
+	assert!(no.contains("does not name"), "{no}");
 	// These were answered before.
 	it.call(
 		"plan",
@@ -1776,7 +1782,9 @@ fn a_closed_list_takes_no_other_answer() {
 	decided(&it, &all);
 	let no = puts("D-7KQ2").expect_err("it closed the list");
 	assert!(no.contains("the list was closed with it"), "{no}");
-	assert!(it.row("Index").contains("ready"), "{}", it.row("Index"));
+	step("open", "D-7KQ2").expect_err("nor does it open it again");
+	decided(&it, &[("D-1212", "Does Index go into v1.0?", "Yes")]);
+	puts("D-1212").expect("that is a yes");
 }
 
 /// A part of what is in a closed list is in it too.

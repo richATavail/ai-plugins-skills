@@ -1067,6 +1067,12 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	)
 }
 
+/// How the record writes a command.
+#[must_use]
+pub fn written(command: &[String]) -> String {
+	Step::Program(command.to_vec()).text()
+}
+
 /// Has a job done that nobody watches: it takes its place in line, and its runner
 /// is started. The foreman on another computer asks for one so, and a piece that
 /// goes through its steps by itself.

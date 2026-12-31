@@ -253,8 +253,8 @@ fn a_text_kept_while_somebody_looks_is_not_lost() {
 	assert_eq!(calls(&site, "--resume"), 1, "it is told it once");
 }
 
-/// Of two that tell it something at the same moment, one has to wait: the
-/// session is not continued twice.
+/// Of two that tell it something at the same moment, the second waits its turn:
+/// the session is not continued twice at once.
 #[test]
 fn one_that_is_done_is_told_one_thing_at_a_time() {
 	let site = Site::new();
@@ -265,12 +265,162 @@ fn one_that_is_done_is_told_one_thing_at_a_time() {
 	thread::scope(|scope| {
 		let first = scope.spawn(|| site.tell("One."));
 		thread::sleep(Duration::from_millis(900));
-		let no = site.tell("Two.").expect_err("the first is on its way");
-		assert!(no.contains("just now"), "{no}");
+		let said = site.tell("Two.").expect("it is kept");
+		assert!(said.contains("once it is done"), "{said}");
+		assert_eq!(site.news("one"), "");
+		assert_eq!(calls(&site, "--resume"), 1);
 		first.join().expect("it ran").expect("it is told");
 	});
 	assert_eq!(site.file("told.a0"), "One.");
-	assert_eq!(calls(&site, "--resume"), 1);
+	site.does("a0", "done");
+	site.news("one");
+	site.news("one");
+	assert_eq!(site.file("told.a0"), "Two.");
+	assert_eq!(calls(&site, "--resume"), 2);
+}
+
+/// The same where the first was kept until it was done.
+#[test]
+fn a_text_that_comes_while_another_is_handed_over_waits() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.tell("One.").expect("it is kept");
+	site.does("a0", "done");
+	fs::write(site.claude().join("slow.--resume"), "3").expect("it is written");
+	thread::scope(|scope| {
+		let first = scope.spawn(|| site.news("one"));
+		thread::sleep(Duration::from_millis(1500));
+		site.tell("Two.").expect("it is kept");
+		assert_eq!(site.news("one"), "");
+		assert_eq!(calls(&site, "--resume"), 1);
+		assert_eq!(first.join().expect("it ran"), "");
+	});
+	assert_eq!(site.file("told.a0"), "One.");
+}
+
+/// A list that arrives late says nothing of one that was told something since.
+#[test]
+fn a_late_answer_ends_none_that_goes_on() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.does("a0", "done");
+	fs::write(site.claude().join("late"), "4").expect("it is written");
+	thread::scope(|scope| {
+		let late = scope.spawn(|| site.news("one"));
+		thread::sleep(Duration::from_millis(1000));
+		site.does("a0", "working");
+		site.tell("More.").expect("it is kept");
+		site.does("a0", "done");
+		site.news("one");
+		assert_eq!(site.file("told.a0"), "More.");
+		assert_eq!(late.join().expect("it ran"), "");
+	});
+	assert!(site.start().is_err(), "it is at work");
+	site.does("a0", "done");
+	assert!(site.news("one").contains("is done after "));
+}
+
+/// Of two that start one at once, the second hears of the first.
+#[test]
+fn two_starts_at_once_are_one() {
+	let site = Site::new();
+	fs::write(site.claude().join("slow.--bg"), "2").expect("it is written");
+	thread::scope(|scope| {
+		let first = scope.spawn(|| site.start());
+		thread::sleep(Duration::from_millis(900));
+		let no = site.start().expect_err("the first is on its way");
+		assert!(no.contains("at work on W-01"), "{no}");
+		first.join().expect("it ran").expect("it is started");
+	});
+	assert_eq!(calls(&site, "--bg"), 1);
+}
+
+/// One that was told something by a program that was cut off is at work, and
+/// its end is told, with what may not have reached it.
+#[test]
+fn one_goes_on_where_its_teller_was_cut_off() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.does("a0", "done");
+	site.news("one");
+	fs::write(site.claude().join("slow.--resume"), "2").expect("it is written");
+	let input = json!({"action": "tell", "worker": 1, "task": "More."});
+	let call = json!({"tool": "worker", "input": input});
+	site.cut_off("tool", &call);
+	assert!(site.start().is_err(), "nobody knows yet how it does");
+	assert_eq!(site.file("told.a0"), "More.");
+	site.waits_long_enough();
+	assert_eq!(site.news("one"), "");
+	assert!(site.start().is_err(), "it is at work");
+	site.does("a0", "done");
+	let news = site.news("one");
+	assert!(news.contains("is done after "), "{news}");
+	assert!(news.contains("cut off while it told it"), "{news}");
+}
+
+/// The same where its folder has a file with a date to come.
+#[test]
+fn a_file_of_tomorrow_keeps_nothing_up() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	let file = site.tree.join("loose.txt");
+	fs::write(&file, "x").expect("it is written");
+	let at = std::time::SystemTime::now() + Duration::from_secs(9_000_000);
+	let file = fs::File::options().write(true).open(&file).expect("so");
+	file.set_modified(at).expect("it is dated");
+	site.sql("UPDATE workers SET state = 'begins', turn = turn + 1");
+	site.does("a0", "done");
+	site.news("one");
+	site.waits_long_enough();
+	assert!(site.news("one").contains("is done after "));
+}
+
+/// One whose starter was cut off before anything began is over, and is told of.
+#[test]
+fn one_that_never_began_is_told_of() {
+	let site = Site::new();
+	fs::write(site.claude().join("slow.--bg"), "2").expect("it is written");
+	let input = json!({"action": "start", "piece": "W-01", "name": "Build it",
+		"task": "Build the retry."});
+	let call = json!({"tool": "worker", "input": input});
+	fs::write(site.claude().join("refuses"), "").expect("it is written");
+	site.cut_off("tool", &call);
+	assert_eq!(site.news("one"), "");
+	site.waits_long_enough();
+	let news = site.news("one");
+	assert!(news.contains("it never began"), "{news}");
+	fs::remove_file(site.claude().join("refuses")).expect("it is gone");
+	site.start().expect("the piece is free");
+}
+
+/// One that is stopped while it begins is ended by whoever began it.
+#[test]
+fn one_is_stopped_while_it_begins() {
+	let site = Site::new();
+	fs::write(site.claude().join("slow.--bg"), "2").expect("it is written");
+	thread::scope(|scope| {
+		let first = scope.spawn(|| site.start());
+		thread::sleep(Duration::from_millis(900));
+		let stop = json!({"action": "stop", "worker": 1});
+		let said = site.tool("one", "worker", &stop).expect("it is heard");
+		assert!(said.contains("just beginning"), "{said}");
+		assert!(site.tell("More.").is_err());
+		let no = first.join().expect("it ran").expect_err("it is stopped");
+		assert!(no.contains("stopped while it began"), "{no}");
+	});
+	assert_eq!(site.at_work(), 0);
+	assert_eq!(site.news("one"), "");
+	site.start().expect("the piece is free");
+}
+
+/// What came from another computer is over, and nobody hears of it again.
+#[test]
+fn one_of_another_computer_stays_over() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.sql("UPDATE workers SET ended_at = 5, told_at = 5, job = NULL");
+	assert_eq!(site.news("one"), "");
+	assert_eq!(site.news("one"), "");
 }
 
 /// What could not be told is given back to whoever wanted it told.

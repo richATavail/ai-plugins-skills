@@ -22,14 +22,17 @@ use crate::{
 	agent, code, costs, git, happened,
 	job::{self, EndedBy, Job, JobKind},
 	kind::{Doer, Doing, DoneBy, Step},
-	link::reviews::{self, Review},
+	link::{
+		Link,
+		reviews::{self, Review},
+	},
 	outcome::{self, StepReport},
 	piece::{self, Piece, PieceId},
 	runner::{self, Order},
 	settings::Settings,
 	store::Store,
 	text::{Moment, clip, counted, lasting, line},
-	trouble::{Result, refused},
+	trouble::{Result, Trouble, refused},
 	worker::{
 		self,
 		own::{self, Ended, Wanted},
@@ -551,7 +554,12 @@ pub fn stop_running(
 	close(&write, run.id, Outcome::Unknown, "it was stopped", now)?;
 	write.commit()?;
 	end(store, at, id, (run.worker, run.job), now)?;
-	Ok(run.worker.is_none() && run.job.is_none())
+	// One that is still there is just beginning.
+	let all = worker::open(store.read(), at.1)?;
+	Ok(match run.worker {
+		Some(worker) => all.iter().any(|it| it.id == worker),
+		None => run.job.is_none(),
+	})
 }
 
 /// Ends a worker or a job of a piece's step, where it is not over yet.
@@ -740,28 +748,47 @@ fn verdict(report: &str) -> Outcome {
 	}
 }
 
+/// How a step went that is a review.
+struct Judged {
+	/// How.
+	outcome: Outcome,
+	/// What is said of it.
+	words: String,
+	/// Whether its reviewer came to an end: one that did not may have been cut
+	/// off.
+	is_settled: bool,
+}
+
 /// How a step went that is a review, by what adversarial-review has of it: the
 /// latest, and with one of a pair the other too. `partly` says why one did not
-/// look at the whole change. `None` where it has none of this branch since then.
+/// look at the whole change.
 fn by_review(
 	all: &[Review],
 	(branch, since): (&str, Moment),
 	partly: impl Fn(&Review) -> Option<&'static str>,
-) -> Option<(Outcome, String)> {
+) -> Judged {
+	let judged = |outcome, is_settled, words| Judged {
+		outcome,
+		words,
+		is_settled,
+	};
 	let of_it = all.iter().filter(|it| {
 		it.branch.as_deref() == Some(branch) && it.began() >= since
 	});
-	let last = of_it.max_by_key(|it| it.began_at)?;
+	let Some(last) = of_it.max_by_key(|it| it.began_at) else {
+		let words = "adversarial-review has no review of this branch since the \
+			step began. A step that is a review of another kind gets another \
+			name than review, and is then judged by the last line of its agent";
+		return judged(Outcome::Unknown, false, words.into());
+	};
 	let is_other = |it: &&Review| {
 		last.pair.as_ref() == Some(&it.id) || it.pair.as_ref() == Some(&last.id)
 	};
-	let its: Vec<&Review> = [last]
-		.into_iter()
-		.chain(all.iter().filter(is_other))
-		.collect();
+	let others = all.iter().filter(is_other);
+	let its: Vec<&Review> = [last].into_iter().chain(others).collect();
 	if let Some(it) = its.iter().find(|it| !it.is_complete()) {
 		let words = format!("the review {} did not end as it should", it.id);
-		return Some((Outcome::Unknown, words));
+		return judged(Outcome::Unknown, false, words);
 	}
 	let said_of = |it: &Review| {
 		let said = it.conclusion.as_deref().unwrap_or("nothing");
@@ -776,7 +803,7 @@ fn by_review(
 		})
 		.collect();
 	if !open.is_empty() {
-		return Some((Outcome::Failed, open.join("\n")));
+		return judged(Outcome::Failed, true, open.join("\n"));
 	}
 	// With nothing open there is nothing to mend, and yet it is no yes.
 	for it in &its {
@@ -790,13 +817,11 @@ fn by_review(
 		if let Some(why) = why {
 			let words =
 				format!("The review {} left nothing open, but {why}", it.id);
-			return Some((Outcome::Unknown, words));
+			return judged(Outcome::Unknown, true, words);
 		}
 	}
-	Some((
-		Outcome::Passed,
-		format!("the review {} left nothing open", last.id),
-	))
+	let words = format!("the review {} left nothing open", last.id);
+	judged(Outcome::Passed, true, words)
 }
 
 /// Which checks a command is, by its step's name or by what the settings say
@@ -875,6 +900,14 @@ struct Looked<'a> {
 	now: Moment,
 }
 
+/// A step that is ready to be started.
+enum Begins {
+	/// By a worker.
+	Worker(Box<own::Ready>),
+	/// By a job.
+	Job(Box<Order>),
+}
+
 /// How a run stands that was looked at.
 enum Seen {
 	/// It goes on.
@@ -903,6 +936,7 @@ impl Looked<'_> {
 					run.step
 				)));
 			}
+			Ended::NeverBegan => return Ok(Seen::NeverBegan),
 			Ended::Done(report) => (true, report),
 			Ended::Failed(report) => (false, report),
 		};
@@ -910,26 +944,47 @@ impl Looked<'_> {
 			.is_some_and(|it| matches!(it, Step::Review | Step::SecondReview));
 		let mut outcome = verdict(&report);
 		let mut found = report;
+		// Whether it is known how it went, though not that it went well.
+		let mut is_settled = false;
 		if is_review && run.mends.is_none() && self.settings.reads_reviews {
 			let read = reviews::read(self.home, self.project);
-			let all = read.read().map_or(&[][..], Vec::as_slice);
 			let whose = (&*self.piece.branch, run.began_at);
 			let root = Path::new(self.project);
 			let own = (&*self.piece.base, &*git::main_tips(root));
-			let partly =
-				|it: &Review| outcome::assert_whole(root, all, it, own).err();
-			if let Some((seen, words)) = by_review(all, whose, partly) {
-				// A word of the agent's makes it worse, and never better.
-				if seen != Outcome::Passed || outcome != Outcome::Failed {
-					outcome = seen;
+			let judged = match &read {
+				Link::Read(all) => {
+					let partly = |it: &Review| {
+						outcome::assert_whole(root, all, it, own).err()
+					};
+					Some(by_review(all, whose, partly))
 				}
-				found = format!("{found}\n\n{words}");
+				// Whoever has no such tool has it done by an agent that says
+				// itself how it went.
+				Link::Off | Link::Absent => None,
+				other => Some(Judged {
+					outcome: Outcome::Unknown,
+					words: other
+						.trouble("the reviews are", "/adversarial-review")
+						.unwrap_or_default(),
+					is_settled: false,
+				}),
+			};
+			if let Some(judged) = judged {
+				// A word of the agent's makes it worse, and never better.
+				let is_worse = outcome == Outcome::Failed
+					&& judged.outcome != Outcome::Failed;
+				is_settled = is_worse || judged.is_settled;
+				if !is_worse {
+					outcome = judged.outcome;
+				}
+				found = format!("{found}\n\n{}", judged.words);
 			}
 		}
 		if !is_done && outcome == Outcome::Passed {
 			outcome = Outcome::Unknown;
 		}
 		if outcome == Outcome::Unknown
+			&& !is_settled
 			&& own::near_limit(self.home, &self.settings, self.now).is_some()
 		{
 			return Ok(Seen::CutOff);
@@ -970,40 +1025,27 @@ impl Looked<'_> {
 		Seen::Ended(outcome, said_of(&job))
 	}
 
-	/// Has the worker in the record that a program started for a run and could
-	/// not note any more.
-	fn find_worker(&self, store: &mut Store, run: &Run) -> Result<()> {
-		let doing = self.settings.doings.get(&run.step);
-		let is_command =
-			doing.is_some_and(|it| matches!(it.doer, Doer::Command(_)));
-		let (_, noted) = self.begun_since(store.read(), run)?;
-		if !is_command && noted.is_none() {
-			let at = (self.home, self.project);
-			own::adopt(store, at, &self.settings, &self.piece, run.began_at)?;
-		}
-		Ok(())
-	}
-
-	/// The latest job and the latest worker of the piece since a run began.
-	fn begun_since(
-		&self,
-		read: &Connection,
-		run: &Run,
-	) -> Result<(Option<i64>, Option<i64>)> {
-		let since = params![self.project, self.piece.id.0, run.began_at.0];
-		let job = read.query_row(
-			"SELECT MAX(id) FROM jobs WHERE project = ?1
-				AND piece = ?2 AND asked_at >= ?3",
-			since,
+	/// The latest job of the piece since a run began that does its step.
+	fn job_since(&self, read: &Connection, run: &Run) -> Result<Option<i64>> {
+		let Some(doing) = self.settings.doings.get(&run.step) else {
+			return Ok(None);
+		};
+		let Doer::Command(command) = &doing.doer else {
+			return Ok(None);
+		};
+		let (kind, _) = checks_of(&self.settings, &run.step, doing)?;
+		Ok(read.query_row(
+			"SELECT MAX(id) FROM jobs WHERE project = ?1 AND piece = ?2
+				AND asked_at >= ?3 AND kind = ?4 AND command = ?5",
+			params![
+				self.project,
+				self.piece.id.0,
+				run.began_at.0,
+				kind,
+				runner::written(&words_of(command))
+			],
 			|row| row.get(0),
-		)?;
-		let worker = read.query_row(
-			"SELECT MAX(id) FROM workers WHERE project = ?1
-				AND piece = ?2 AND job IS NOT NULL AND began_at >= ?3",
-			since,
-			|row| row.get(0),
-		)?;
-		Ok((job, worker))
+		)?)
 	}
 
 	/// How a run stands.
@@ -1011,15 +1053,15 @@ impl Looked<'_> {
 		match (run.worker, run.job) {
 			(Some(id), _) => self.worker(write, run, id),
 			(None, Some(id)) => Ok(self.job(write, run, id)),
-			// It may have been started all the same.
+			// It may have been started all the same. A worker is noted with the
+			// run itself.
 			(None, None) => {
-				let (job, worker) = self.begun_since(write, run)?;
-				if worker.or(job).is_none() {
+				let Some(job) = self.job_since(write, run)? else {
 					return Ok(Seen::NeverBegan);
-				}
+				};
 				write.execute(
-					"UPDATE flow_runs SET worker = ?2, job = ?3 WHERE id = ?1",
-					params![run.id, worker, job.filter(|_| worker.is_none())],
+					"UPDATE flow_runs SET job = ?2 WHERE id = ?1",
+					params![run.id, job],
 				)?;
 				Ok(Seen::Goes)
 			}
@@ -1097,13 +1139,13 @@ impl Looked<'_> {
 		Ok(reached.map(|it| format!("a budget is reached, {}", it.words)))
 	}
 
-	/// Starts a step, and gives the worker or the job that does it.
-	fn start(
+	/// Has a step ready to be started, and refuses where it cannot be.
+	fn prepare(
 		&self,
-		store: &mut Store,
+		read: &Connection,
 		step: &str,
 		mends: Option<&str>,
-	) -> Result<(Option<i64>, Option<i64>)> {
+	) -> Result<Begins> {
 		let Some(doing) = self.settings.doings.get(step) else {
 			return refused(format!(
 				"the settings do not say any more what does {step}"
@@ -1123,9 +1165,8 @@ impl Looked<'_> {
 					prompt: self.flow.prompt.clone(),
 				};
 				let at = (self.home, self.project);
-				let by = &self.piece.session;
-				let id = own::begin(store, at, by, &wanted, self.now)?;
-				Ok((Some(id), None))
+				let ready = own::prepare(read, at, &wanted, self.now)?;
+				Ok(Begins::Worker(Box::new(ready)))
 			}
 			Doer::Command(command) => {
 				let (kind, part) = checks_of(&self.settings, step, doing)?;
@@ -1139,18 +1180,14 @@ impl Looked<'_> {
 				let command = words_of(command);
 				words.push("--".into());
 				words.extend(command.iter().cloned());
-				let order = Order {
+				Ok(Begins::Job(Box::new(Order {
 					piece: Some(id),
 					kind,
 					part,
 					command,
 					words,
 					..Order::default()
-				};
-				let folder = self.piece.worktree.as_deref().unwrap_or_default();
-				let here = PathBuf::from(folder);
-				let job = runner::enlist(self.home, &here, store, &order)?;
-				Ok((None, Some(job)))
+				})))
 			}
 		}
 	}
@@ -1282,21 +1319,6 @@ fn advance(
 		return Ok(());
 	};
 	if let Some(run) = it.flow.running().cloned() {
-		if run.worker.is_none()
-			&& run.job.is_none()
-			&& let Err(why) = it.find_worker(store, &run)
-		{
-			// Nobody knows whether one is at work, so none is started.
-			let write = store.write()?;
-			let why = clip(&why.to_string(), 300);
-			write.execute(
-				"UPDATE flows SET why = ?3 WHERE project = ?1 AND piece = ?2
-					AND state = 'goes'",
-				params![project, id.0, why],
-			)?;
-			write.commit()?;
-			return Ok(());
-		}
 		let write = store.write()?;
 		match it.see(&write, &run)? {
 			Seen::Goes => {
@@ -1306,6 +1328,11 @@ fn advance(
 			Seen::NeverBegan => {
 				write
 					.execute("DELETE FROM flow_runs WHERE id = ?1", [run.id])?;
+				// It is started anew, so nobody has to hear of it.
+				write.execute(
+					"UPDATE workers SET told_at = ?2 WHERE id = ?1",
+					params![run.worker, now.0],
+				)?;
 			}
 			Seen::CutOff => {
 				close(
@@ -1360,17 +1387,30 @@ fn advance(
 	};
 	let doing = it.settings.doings.get(&step);
 	let holds = doing.map(|doing| it.holds(store.read(), &doing.doer));
-	let holds = holds.transpose()?.flatten();
+	let mut holds = holds.transpose()?.flatten();
+	let ready = if holds.is_none() {
+		let ready = it.prepare(store.read(), &step, mends.as_deref());
+		Some(ready.or_else(|why| could_not(&step, &why))?)
+	} else {
+		None
+	};
 	let write = store.write()?;
-	write.execute(
-		"UPDATE flows SET why = ?3 WHERE project = ?1 AND piece = ?2
-			AND state = 'goes'",
-		params![project, id.0, holds],
-	)?;
-	if holds.is_some() {
-		write.commit()?;
+	// Somebody may have stopped it, or started a worker, since it was read.
+	if of(&write, project, id)?.is_none_or(|it| it.state != State::Goes) {
 		return Ok(());
 	}
+	let all = worker::open(&write, project)?;
+	if let Some(it) = all.iter().find(|it| it.piece == Some(id)) {
+		holds = Some(format!("worker {} is at work on it", it.id));
+	}
+	write.execute(
+		"UPDATE flows SET why = ?3 WHERE project = ?1 AND piece = ?2",
+		params![project, id.0, holds],
+	)?;
+	let Some(ready) = ready.filter(|_| holds.is_none()) else {
+		write.commit()?;
+		return Ok(());
+	};
 	// First, so that nobody starts it twice should this end half way.
 	write.execute(
 		"INSERT INTO flow_runs (project, piece, step, mends, began_at)
@@ -1378,8 +1418,24 @@ fn advance(
 		params![project, id.0, step, mends, now.0],
 	)?;
 	let run = write.last_insert_rowid();
-	write.commit()?;
-	let begun = it.start(store, &step, mends.as_deref());
+	let begun = match ready {
+		Begins::Worker(ready) => {
+			let by = &it.piece.session;
+			let worker = own::reserve(&write, project, by, &ready, now)?;
+			write.execute(
+				"UPDATE flow_runs SET worker = ?2 WHERE id = ?1",
+				params![run, worker],
+			)?;
+			write.commit()?;
+			own::launch(store, home, &ready, worker, now).map(|_| None)
+		}
+		Begins::Job(order) => {
+			write.commit()?;
+			let folder = it.piece.worktree.as_deref().unwrap_or_default();
+			let here = PathBuf::from(folder);
+			runner::enlist(home, &here, store, &order).map(Some)
+		}
+	};
 	let write = store.write()?;
 	// Somebody may have stopped it while it began, and had it go on since.
 	let is_open = write.query_row(
@@ -1388,24 +1444,31 @@ fn advance(
 		|row| row.get::<_, bool>(0),
 	)?;
 	match begun {
-		Ok((worker, job)) => {
+		Ok(None) => Ok(()),
+		Ok(Some(job)) => {
 			write.execute(
-				"UPDATE flow_runs SET worker = ?2, job = ?3 WHERE id = ?1",
-				params![run, worker, job],
+				"UPDATE flow_runs SET job = ?2 WHERE id = ?1",
+				params![run, job],
 			)?;
 			write.commit()?;
 			if !is_open {
-				end(store, (home, project), id, (worker, job), now)?;
+				end(store, (home, project), id, (None, Some(job)), now)?;
 			}
 			Ok(())
 		}
+		// Whoever stopped it ended the run.
 		Err(_) if !is_open => Ok(()),
 		Err(why) => {
 			write.execute("DELETE FROM flow_runs WHERE id = ?1", [run])?;
 			write.commit()?;
-			refused(format!("{step} could not begin: {why}"))
+			could_not(&step, &why)
 		}
 	}
+}
+
+/// Refuses since a step could not begin.
+fn could_not<T>(step: &str, why: &Trouble) -> Result<T> {
+	refused(format!("{step} could not begin: {why}"))
 }
 
 /// What a session is told of its pieces that went by themselves: those that are
@@ -1624,14 +1687,17 @@ mod tests {
 		};
 		let how = |it: &Review, since: i64| {
 			let whose = ("it", Moment(since));
-			by_review(slice::from_ref(it), whose, |_| None).map(|it| it.0)
+			by_review(slice::from_ref(it), whose, |_| None).outcome
 		};
 		let ready = review("a", "complete", 0, "ready");
-		assert_eq!(how(&ready, 5), Some(Outcome::Passed));
+		assert_eq!(how(&ready, 5), Outcome::Passed);
 		// One from before the step says nothing of it.
-		assert_eq!(how(&ready, 11), None);
+		assert_eq!(how(&ready, 11), Outcome::Unknown);
 		let other = ("other", Moment(5));
-		assert_eq!(by_review(slice::from_ref(&ready), other, |_| None), None);
+		assert_eq!(
+			by_review(slice::from_ref(&ready), other, |_| None).outcome,
+			Outcome::Unknown
+		);
 		for (it, wanted) in [
 			(review("b", "complete", 2, "ready"), Outcome::Failed),
 			(review("c", "complete", 0, "not yet"), Outcome::Unknown),
@@ -1652,14 +1718,14 @@ mod tests {
 			(review("d", "failed", 0, ""), Outcome::Unknown),
 			(review("e", "running", 0, ""), Outcome::Unknown),
 		] {
-			assert_eq!(how(&it, 5), Some(wanted), "{it:?}");
+			assert_eq!(how(&it, 5), wanted, "{it:?}");
 		}
 		// One that saw a part vouches for no more.
 		let part = [ready.clone()];
 		let some = |_: &Review| Some("of some paths only");
-		let (part, words) =
-			by_review(&part, ("it", Moment(5)), some).expect("it is there");
-		assert_eq!(part, Outcome::Unknown);
+		let part = by_review(&part, ("it", Moment(5)), some);
+		assert_eq!(part.outcome, Outcome::Unknown);
+		let words = part.words;
 		assert!(words.contains("of some paths only"), "{words}");
 		// Of two that looked at the same, both count, whichever names the other.
 		let mut first = review("a", "complete", 3, "not yet");
@@ -1668,16 +1734,16 @@ mod tests {
 			..review("b", "complete", 0, "ready")
 		};
 		let both = |all: &[Review]| {
-			by_review(all, ("it", Moment(5)), |_| None).map(|it| it.0)
+			by_review(all, ("it", Moment(5)), |_| None).outcome
 		};
 		let apart = [first.clone(), second.clone()];
-		assert_eq!(both(&apart), Some(Outcome::Passed), "it was done anew");
+		assert_eq!(both(&apart), Outcome::Passed, "it was done anew");
 		second.pair = Some("a".into());
 		let named = [first.clone(), second.clone()];
-		assert_eq!(both(&named), Some(Outcome::Failed));
+		assert_eq!(both(&named), Outcome::Failed);
 		second.pair = None;
 		first.pair = Some("b".into());
-		assert_eq!(both(&[first, second]), Some(Outcome::Failed));
+		assert_eq!(both(&[first, second]), Outcome::Failed);
 	}
 
 	#[test]

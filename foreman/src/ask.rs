@@ -1037,7 +1037,7 @@ impl Asking {
 			 action go_on has it go on",
 			if begins {
 				"the step that was just beginning is ended as soon as it is \
-				 there: start nobody on it within the next minute"
+				 there: until then nobody else can be started on it"
 			} else {
 				"nobody works on it"
 			}
@@ -2041,7 +2041,8 @@ impl Asking {
 		let at = (&*self.home, &*self.project);
 		crate::worker::look(&mut self.store, at, self.now)?;
 		own::tend(&mut self.store, at, self.now)?;
-		flow::tend(&mut self.store, at, self.now)?;
+		// That may have taken a while.
+		flow::tend(&mut self.store, at, Moment::now())?;
 		let outdated = crate::stop::outdated(self.store.read(), whose)?;
 		// Told once that its work went to another.
 		let write = self.store.write()?;
@@ -2476,7 +2477,8 @@ impl Asking {
 					call.decision.clone(),
 					"the decision by which the person said so",
 				)?;
-				let answer = release::yes_of(&self.decision(&id)?, &name)?;
+				let decision = self.decision(&id)?;
+				let answer = release::yes_of(&decision, &name)?;
 				let list = if step == "close" {
 					release::List::Closed
 				} else {
@@ -2484,7 +2486,7 @@ impl Asking {
 				};
 				let write = self.store.write()?;
 				let plan = plan::current(&write, &project, &sessions)?;
-				let how = (list, Some(id.trim()));
+				let how = (list, Some(&decision));
 				let whose = (&*project, &plan);
 				release::set_list(&write, whose, &name, how, now)?;
 				write.commit()?;

@@ -86,13 +86,22 @@ pub struct Worker {
 /// The columns that [`worker_of`] reads.
 const WORKER: &str = "id, session, piece, name, process, folder, claude, log,
 	done, said, began_at, seen_at, ended_at, is_done, said_at, job, state, needs,
-	to_say";
+	to_say, turn";
+
+/// That foreman started one which is not over, whatever an older program wrote.
+const AT_WORK: &str =
+	"(job IS NOT NULL AND state IN ('works', 'waits', 'begins', 'ends'))";
 
 /// A worker from a row of [`WORKER`].
 fn worker_of(row: &Row<'_>) -> rusqlite::Result<Worker> {
+	let job: Option<String> = row.get(15)?;
 	let state: Option<String> = row.get(16)?;
 	// See `heal`.
-	let is_at_work = matches!(state.as_deref(), Some("works" | "waits"));
+	let is_at_work = job.is_some()
+		&& matches!(
+			state.as_deref(),
+			Some("works" | "waits" | "begins" | "ends")
+		);
 	Ok(Worker {
 		id: row.get(0)?,
 		session: row.get(1)?,
@@ -112,13 +121,14 @@ fn worker_of(row: &Row<'_>) -> rusqlite::Result<Worker> {
 			.map(Moment),
 		is_done: row.get(13)?,
 		said_at: row.get::<_, Option<i64>>(14)?.map(Moment),
-		own: match row.get::<_, Option<String>>(15)? {
+		own: match job {
 			None => None,
 			Some(job) => Some(Own {
 				job,
 				does: Does::stored(&state.unwrap_or_default()),
 				needs: row.get(17)?,
 				to_say: row.get(18)?,
+				turn: row.get(19)?,
 			}),
 		},
 	})
@@ -251,7 +261,9 @@ impl Worker {
 		project: &str,
 		home: &Path,
 	) -> Result<Latest> {
-		let mut words = self.said.clone();
+		// What stands there while it is told something is for later.
+		let is_between = self.is_begun_by_somebody(Moment::now());
+		let mut words = self.said.clone().filter(|_| !is_between);
 		if let Some(piece) = self.piece {
 			let subject = Subject::Piece(piece);
 			let since = self.said_at.filter(|_| words.is_some());
@@ -332,7 +344,7 @@ impl WorkerLook {
 pub fn open(read: &Connection, project: &str) -> Result<Vec<Worker>> {
 	let mut asked = read.prepare_cached(&format!(
 		"SELECT {WORKER} FROM workers WHERE project = ?1
-			AND (ended_at IS NULL OR state IN ('works', 'waits')) ORDER BY id"
+			AND (ended_at IS NULL OR {AT_WORK}) ORDER BY id"
 	))?;
 	let rows = asked.query_map([project], worker_of)?;
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -578,10 +590,9 @@ pub fn forget(
 /// since such a one has no process in the record; what ends one here writes how
 /// it did, too.
 fn heal(store: &mut Store, project: &str) -> Result<()> {
-	const WRONG: &str = "project = ?1 AND ended_at IS NOT NULL
-		AND state IN ('works', 'waits')";
+	let wrong = format!("project = ?1 AND ended_at IS NOT NULL AND {AT_WORK}");
 	let is_wrong: bool = store.read().query_row(
-		&format!("SELECT EXISTS (SELECT 1 FROM workers WHERE {WRONG})"),
+		&format!("SELECT EXISTS (SELECT 1 FROM workers WHERE {wrong})"),
 		[project],
 		|row| row.get(0),
 	)?;
@@ -589,7 +600,7 @@ fn heal(store: &mut Store, project: &str) -> Result<()> {
 		let write = store.write()?;
 		write.execute(
 			&format!(
-				"UPDATE workers SET ended_at = NULL, told_at = NULL WHERE {WRONG}"
+				"UPDATE workers SET ended_at = NULL, told_at = NULL WHERE {wrong}"
 			),
 			[project],
 		)?;
@@ -618,8 +629,11 @@ pub fn look(
 	// Before its file, which it writes last of all.
 	let alive = processes::alive(&names);
 	let before = all.clone();
-	own::update(home, project, &mut all);
+	own::update(store.read(), (home, project), &mut all, now)?;
 	for worker in &mut all {
+		if worker.is_begun_by_somebody(now) {
+			continue;
+		}
 		let is_over = if let Some(own) = &worker.own {
 			// What is kept for one has it go on.
 			worker.is_done = own.does == Does::Done;
@@ -644,8 +658,10 @@ pub fn look(
 					silence_told_at = CASE WHEN seen_at < ?4 THEN NULL
 						ELSE silence_told_at END, state = ?5, needs = ?6,
 					waits_told_at = CASE WHEN ?6 IS needs THEN waits_told_at
-						END, claude = COALESCE(claude, ?7)
-				 WHERE id = ?1 AND ended_at IS NULL
+						END, claude = COALESCE(claude, ?7),
+					job = COALESCE(?8, job), said = CASE WHEN ?9 IS ?10
+						THEN said ELSE ?9 END
+				 WHERE id = ?1 AND ended_at IS NULL AND turn = ?11
 					AND (?2 IS NULL OR to_say IS NULL)",
 				params![
 					it.id,
@@ -654,7 +670,11 @@ pub fn look(
 					it.seen_at.0,
 					it.own.as_ref().map(|own| own.does.word()),
 					it.own.as_ref().and_then(|own| own.needs.as_ref()),
-					it.claude
+					it.claude,
+					it.own.as_ref().map(|own| &own.job),
+					it.said,
+					before.said,
+					it.own.as_ref().map_or(0, |own| own.turn)
 				],
 			)?;
 			// It ended, or was told something, since it was read.
