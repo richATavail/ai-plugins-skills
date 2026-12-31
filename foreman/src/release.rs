@@ -9,15 +9,14 @@
 //! by a decision in the ledger that the session names. What they say of a
 //! release, "build and release 1.0", then approves exactly that list.
 
-use std::{
-	cmp::Ordering,
-	collections::{BTreeMap, BTreeSet},
-};
+use std::{cmp::Ordering, collections::BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
-	plan::{self, Look, Plan, PlanId, RowLook, Standing},
+	approval,
+	link::ledger::Decision,
+	plan::{self, Look, Plan, PlanId, Row, RowLook, Standing},
 	text::{Moment, line},
 	trouble::{Result, refused},
 };
@@ -305,50 +304,152 @@ pub fn under_way(of: &Look) -> Option<ReleaseLook<'_>> {
 	look(of, &all.next()?.name)
 }
 
-/// The rows of every release that a session may not change, by its name.
-#[must_use]
-pub fn settled(plan: &Plan) -> BTreeMap<String, BTreeSet<u32>> {
-	let all = plan.releases.iter().filter(|it| it.is_settled());
-	all.map(|it| {
-		let its = plan.rows.iter().filter(|row| {
-			let target = row.target.as_ref();
-			target.is_some_and(|name| name.eq_ignore_ascii_case(&it.name))
-		});
-		(it.name.clone(), its.map(|row| row.number).collect())
+/// The rows that go into a release: those that name it, and the parts of such.
+fn rows_of(plan: &Plan, name: &str) -> BTreeSet<u32> {
+	let is_for = |row: &Row| {
+		let target = row.target.as_ref();
+		target.is_some_and(|it| it.eq_ignore_ascii_case(name))
+	};
+	let is_in = |row: &&Row| {
+		let whole = row.group.and_then(|number| plan.row(number));
+		is_for(row) || whole.is_some_and(is_for)
+	};
+	let all = plan.rows.iter().filter(is_in);
+	all.map(|row| row.number).collect()
+}
+
+/// The releases whose list is closed and that a session changed, as they were
+/// before, each with the rows that went in or out.
+fn changed<'a>(before: &'a Plan, after: &Plan) -> Vec<(&'a Release, Vec<u32>)> {
+	let all = before.releases.iter().filter(|it| it.is_settled());
+	all.filter_map(|it| {
+		let was = rows_of(before, &it.name);
+		let is = rows_of(after, &it.name);
+		let changed: Vec<u32> =
+			was.symmetric_difference(&is).copied().collect();
+		(!changed.is_empty()).then_some((it, changed))
 	})
 	.collect()
 }
 
-/// Refuses that a session changed what goes into a release whose list is
-/// closed, unless the person said yes. `before` is what [`settled`] gave.
+/// Why a session may not change these rows of a release by itself.
+fn is_closed(plan: &Plan, release: &Release, rows: &[u32]) -> String {
+	let rows = rows.iter().filter_map(|number| plan.row(*number));
+	let rows: Vec<String> = rows.map(|row| line(&row.called())).collect();
+	format!(
+		"the list of {} is closed, and {} would change it: put that to the \
+		 person as a decision in the ledger that names the release, and give \
+		 the decision here once they said yes. A small fault that is mended on \
+		 the way needs no row: action release, with mended",
+		line(&release.name),
+		rows.join(", ")
+	)
+}
+
+/// Whether a text names a release: not as a part of another name, as 1.0 is of
+/// 11.0 and of 1.0.1.
+fn is_named_in(text: &str, name: &str) -> bool {
+	let (text, name) = (text.to_lowercase(), name.trim().to_lowercase());
+	text.match_indices(&name).any(|(at, _)| {
+		let mut before = text[..at].chars().rev();
+		let mut after = text[at + name.len()..].chars();
+		let goes_on = |next: Option<char>, more: Option<char>| match next {
+			Some('.') => more.is_some_and(char::is_numeric),
+			Some(next) => next.is_alphanumeric(),
+			None => false,
+		};
+		!goes_on(before.next(), before.next())
+			&& !goes_on(after.next(), after.next())
+	})
+}
+
+/// What the person answered to a decision by which they had the list of a release
+/// closed, opened or changed.
 ///
 /// # Errors
-/// That it did so.
-pub fn assert_kept(
-	before: &BTreeMap<String, BTreeSet<u32>>,
-	after: &Plan,
-	has_yes: bool,
-) -> Result<()> {
-	if has_yes {
-		return Ok(());
+/// That it is not settled or somebody else answered it, that it is of something
+/// else, or that they said no, as far as words show that.
+pub fn yes_of(decision: &Decision, release: &str) -> Result<String> {
+	let (answer, _) = approval::answered(decision)?;
+	let id = line(&decision.id);
+	let mut asked = [&decision.title].into_iter().chain(&decision.options);
+	if !asked.any(|it| is_named_in(it, release)) {
+		return refused(format!(
+			"{id} does not name {}, neither in its question nor in its \
+			 choices: ask the person about that release",
+			line(release)
+		));
 	}
-	let now = settled(after);
-	for (name, rows) in before {
-		let new = now.get(name).cloned().unwrap_or_default();
-		let changed: Vec<String> = rows
-			.symmetric_difference(&new)
-			.filter_map(|number| after.row(*number))
-			.map(|row| line(&row.called()))
-			.collect();
-		if !changed.is_empty() {
-			return refused(format!(
-				"the list of {} is closed, and {} would change it: put that to \
-				 the person as a decision in the ledger, and give the decision \
-				 here once they said yes. A small fault that is mended on the \
-				 way needs no row: action release, with mended",
-				line(name),
-				changed.join(", ")
-			));
+	let word = answer
+		.split(|it: char| {
+			!it.is_alphanumeric() && it != '\'' && it != '\u{2019}'
+		})
+		.find(|it| !it.is_empty())
+		.unwrap_or_default()
+		.to_lowercase()
+		.replace('\u{2019}', "'");
+	let is_no = matches!(
+		&*word,
+		"no" | "nope" | "not" | "never" | "don't" | "dont" | "neither"
+	);
+	if is_no {
+		return refused(format!(
+			"{id} was answered with \"{}\": that is no yes to it",
+			line(answer)
+		));
+	}
+	Ok(line(answer))
+}
+
+/// Refuses a decision for a change of a closed list that the person settled
+/// before they closed it: what they closed is what they want since.
+///
+/// # Errors
+/// That it is such a one.
+fn assert_since(release: &Release, decision: &Decision) -> Result<()> {
+	let id = line(&decision.id);
+	if release.closed_by.as_ref() == Some(&id) {
+		return refused(format!(
+			"the list was closed with it: {id} approves it as it is"
+		));
+	}
+	let settled = decision.settled.as_ref().map(|it| it.at);
+	if settled
+		.zip(release.closed_at)
+		.is_some_and(|(at, closed)| at < closed)
+	{
+		return refused(format!(
+			"{id} was settled before the list of {} was closed: ask the person \
+			 anew",
+			line(&release.name)
+		));
+	}
+	Ok(())
+}
+
+/// Has a change of rows go through only where it leaves the closed lists as they
+/// are, or the person said yes to it. Their word is kept with each row.
+///
+/// # Errors
+/// That they did not.
+pub fn assert_kept(
+	write: &Connection,
+	project: &str,
+	(before, after): (&Plan, &Plan),
+	decision: Option<&Decision>,
+	now: Moment,
+) -> Result<()> {
+	for (release, rows) in changed(before, after) {
+		let Some(decision) = decision else {
+			return refused(is_closed(after, release, &rows));
+		};
+		assert_since(release, decision)?;
+		let answer = yes_of(decision, &release.name)?;
+		let what = format!("list of {} changed", line(&release.name));
+		let why = format!("{}: {answer}", line(&decision.id));
+		for row in rows {
+			let whose = (project, after.id);
+			plan::note(write, whose, Some(row), (&what, &why), now)?;
 		}
 	}
 	Ok(())

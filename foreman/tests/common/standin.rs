@@ -11,13 +11,17 @@ use serde_json::{Value, json};
 use crate::common::Ground;
 
 /// What stands in for Claude Code. It keeps a file for each session with how it
-/// does, and says what the real one says.
+/// does, and says what the real one says. A file `slow.<word>` has it take that
+/// many seconds the next time that it is called so, and `unreadable` has it give
+/// no list once.
 const CLAUDE: &str = r#"#!/bin/sh
 at=$(dirname "$0")
 printf '%s\n' "$*" >>"$at/calls"
 state() { cat "$at/state.$1"; }
+if mv "$at/slow.$1" "$at/slowed" 2>/dev/null; then sleep "$(cat "$at/slowed")"; fi
 case "$1" in
 agents)
+	if mv "$at/unreadable" "$at/unread" 2>/dev/null; then echo "?"; exit; fi
 	echo '['
 	sep=
 	for file in "$at"/state.*; do
@@ -25,8 +29,9 @@ agents)
 		id=${file##*.}
 		pid='"pid":1,'
 		[ -e "$at/there.$id" ] || pid=
-		printf '%s{"id":"%s","sessionId":"%s-0000",%s"state":"%s","waitingFor":"permission prompt"}' \
-			"$sep" "$id" "$id" "$pid" "$(cat "$file")"
+		printf '%s{"id":"%s","sessionId":"%s-0000","name":"%s","cwd":"%s","startedAt":%s,%s"state":"%s","waitingFor":"permission prompt"}' \
+			"$sep" "$id" "$id" "$(cat "$at/name.$id")" "$(cat "$at/folder.$id")" \
+			"$(cat "$at/began.$id")" "$pid" "$(cat "$file")"
 		sep=,
 	done
 	echo ']'
@@ -42,18 +47,22 @@ attach)
 	;;
 --resume)
 	id=${2%-0000}
-	if [ -e "$at/there.$id" ]; then
+	text=$4
+	if [ "$4" = -- ]; then text=$5; else case "$4" in -*) id=none ;; esac; fi
+	if [ "$id" = none ] || [ -e "$at/there.$id" ]; then
 		echo "backgrounded · c0c0"
 		exit
 	fi
 	echo working >"$at/state.$id"
 	: >"$at/there.$id"
-	printf '%s' "$4" >"$at/told.$id"
+	printf '%s' "$text" >"$at/told.$id"
 	echo "backgrounded · $id · it"
 	;;
 --bg)
 	[ ! -e "$at/refuses" ] || { echo "Workspace not trusted." >&2; exit 1; }
 	id=a$(ls "$at" | grep -c '^state')
+	printf '%s' "$3" >"$at/name.$id"
+	echo "$(date +%s)999" >"$at/began.$id"
 	cat "$at/first" >"$at/state.$id" 2>/dev/null || echo working >"$at/state.$id"
 	: >"$at/there.$id"
 	pwd >"$at/folder.$id"

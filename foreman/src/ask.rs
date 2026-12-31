@@ -728,6 +728,16 @@ impl Asking {
 	fn worker(&mut self, call: WorkerCall) -> Result<String> {
 		let now = self.now;
 		let at = (&*self.home, &*self.project);
+		let piece = match (call.worker, call.action.as_str()) {
+			(Some(id), "tell" | "stop") => {
+				own::piece_of(self.store.read(), at.1, id)?
+			}
+			(_, "start") => call.piece.as_deref().map(id_of).transpose()?,
+			_ => None,
+		};
+		if let Some(id) = piece {
+			self.assert_not_given(&Subject::Piece(id))?;
+		}
 		let id = |id: Option<i64>| {
 			id.map_or_else(|| refused("say which worker, by its number"), Ok)
 		};
@@ -748,7 +758,8 @@ impl Asking {
 				own::tell(&mut self.store, at, id(call.worker)?, &text, now)
 			}
 			"stop" => {
-				own::stop(&mut self.store, at, id(call.worker)?, false, now)
+				let by = Some(&*self.session);
+				own::stop(&mut self.store, at, id(call.worker)?, by, now)
 			}
 			other => refused(format!(
 				"action is start, tell or stop, not {}",
@@ -1017,13 +1028,19 @@ impl Asking {
 	/// Has a piece not go by itself any more, with what is at work on it.
 	fn stop_flow(&mut self, id: PieceId, why: &str) -> Result<String> {
 		let write = self.store.write()?;
-		let flow = flow::stop(&write, &self.project, id, why, false, self.now)?;
+		flow::stop(&write, &self.project, id, why, false, self.now)?;
 		write.commit()?;
 		let at = (&*self.home, &*self.project);
-		flow::stop_running(&mut self.store, at, &flow, self.now)?;
+		let begins = flow::stop_running(&mut self.store, at, id, self.now)?;
 		Ok(format!(
-			"{id} does not go by itself any more, and nobody works on it. What \
-			 was done stays; action go_on has it go on"
+			"{id} does not go by itself any more, and {}. What was done stays; \
+			 action go_on has it go on",
+			if begins {
+				"the step that was just beginning is ended as soon as it is \
+				 there: start nobody on it within the next minute"
+			} else {
+				"nobody works on it"
+			}
 		))
 	}
 
@@ -2433,14 +2450,6 @@ impl Asking {
 		Ok((look, troubles))
 	}
 
-	/// What the person answered to a decision by which they had a closed list
-	/// changed, closed or opened: they themselves, and not somebody for them.
-	fn yes_of(&self, id: &str) -> Result<String> {
-		let decision = self.decision(id)?;
-		let (answer, _) = approval::answered(&decision)?;
-		Ok(line(answer))
-	}
-
 	/// What the tool `plan` does with a release.
 	fn release(&mut self, call: &PlanCall) -> Result<String> {
 		let now = self.now;
@@ -2467,7 +2476,7 @@ impl Asking {
 					call.decision.clone(),
 					"the decision by which the person said so",
 				)?;
-				let answer = self.yes_of(&id)?;
+				let answer = release::yes_of(&self.decision(&id)?, &name)?;
 				let list = if step == "close" {
 					release::List::Closed
 				} else {
@@ -2595,12 +2604,11 @@ impl Asking {
 				if rows.is_empty() {
 					return refused("give the rows, as a list");
 				}
-				if let Some(id) = &call.decision {
-					self.yes_of(id)?;
-				}
+				let decision = call.decision.as_deref();
+				let decision =
+					decision.map(|id| self.decision(id)).transpose()?;
 				let write = self.store.write()?;
 				let before = plan::current(&write, &project, &sessions)?;
-				let before = release::settled(&before);
 				let done = if call.action == "add" {
 					plan::add(&write, &project, &sessions, rows, now)?
 				} else {
@@ -2608,7 +2616,9 @@ impl Asking {
 					plan::change(&write, &project, &sessions, what, now)?
 				};
 				let plan = plan::current(&write, &project, &sessions)?;
-				release::assert_kept(&before, &plan, call.decision.is_some())?;
+				let decision = decision.as_ref();
+				let both = (&before, &plan);
+				release::assert_kept(&write, &project, both, decision, now)?;
 				write.commit()?;
 				let word = if call.action == "add" {
 					"added"

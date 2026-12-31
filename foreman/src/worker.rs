@@ -90,6 +90,9 @@ const WORKER: &str = "id, session, piece, name, process, folder, claude, log,
 
 /// A worker from a row of [`WORKER`].
 fn worker_of(row: &Row<'_>) -> rusqlite::Result<Worker> {
+	let state: Option<String> = row.get(16)?;
+	// See `heal`.
+	let is_at_work = matches!(state.as_deref(), Some("works" | "waits"));
 	Ok(Worker {
 		id: row.get(0)?,
 		session: row.get(1)?,
@@ -103,16 +106,17 @@ fn worker_of(row: &Row<'_>) -> rusqlite::Result<Worker> {
 		said: row.get(9)?,
 		began_at: Moment(row.get(10)?),
 		seen_at: Moment(row.get(11)?),
-		ended_at: row.get::<_, Option<i64>>(12)?.map(Moment),
+		ended_at: row
+			.get::<_, Option<i64>>(12)?
+			.filter(|_| !is_at_work)
+			.map(Moment),
 		is_done: row.get(13)?,
 		said_at: row.get::<_, Option<i64>>(14)?.map(Moment),
 		own: match row.get::<_, Option<String>>(15)? {
 			None => None,
 			Some(job) => Some(Own {
 				job,
-				does: Does::stored(
-					&row.get::<_, Option<String>>(16)?.unwrap_or_default(),
-				),
+				does: Does::stored(&state.unwrap_or_default()),
 				needs: row.get(17)?,
 				to_say: row.get(18)?,
 			}),
@@ -328,7 +332,7 @@ impl WorkerLook {
 pub fn open(read: &Connection, project: &str) -> Result<Vec<Worker>> {
 	let mut asked = read.prepare_cached(&format!(
 		"SELECT {WORKER} FROM workers WHERE project = ?1
-			AND ended_at IS NULL ORDER BY id"
+			AND (ended_at IS NULL OR state IN ('works', 'waits')) ORDER BY id"
 	))?;
 	let rows = asked.query_map([project], worker_of)?;
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -569,6 +573,31 @@ pub fn forget(
 	))
 }
 
+/// Takes back that one ended which foreman started and which is at work. A
+/// program of a version before 0.13.0 that is still open notes that of each,
+/// since such a one has no process in the record; what ends one here writes how
+/// it did, too.
+fn heal(store: &mut Store, project: &str) -> Result<()> {
+	const WRONG: &str = "project = ?1 AND ended_at IS NOT NULL
+		AND state IN ('works', 'waits')";
+	let is_wrong: bool = store.read().query_row(
+		&format!("SELECT EXISTS (SELECT 1 FROM workers WHERE {WRONG})"),
+		[project],
+		|row| row.get(0),
+	)?;
+	if is_wrong {
+		let write = store.write()?;
+		write.execute(
+			&format!(
+				"UPDATE workers SET ended_at = NULL, told_at = NULL WHERE {WRONG}"
+			),
+			[project],
+		)?;
+		write.commit()?;
+	}
+	Ok(())
+}
+
 /// Looks how a project's workers do, notes which ended and when the others last
 /// gave a sign, and gives those that are still at work.
 ///
@@ -579,6 +608,7 @@ pub fn look(
 	(home, project): (&Path, &str),
 	now: Moment,
 ) -> Result<Vec<Worker>> {
+	heal(store, project)?;
 	let mut all = open(store.read(), project)?;
 	if all.is_empty() {
 		return Ok(all);
@@ -606,6 +636,7 @@ pub fn look(
 		}
 	}
 	if all != before {
+		let mut is_otherwise = false;
 		let write = store.write()?;
 		for (it, before) in all.iter().zip(&before).filter(|(a, b)| a != b) {
 			let changed = write.execute(
@@ -613,17 +644,21 @@ pub fn look(
 					silence_told_at = CASE WHEN seen_at < ?4 THEN NULL
 						ELSE silence_told_at END, state = ?5, needs = ?6,
 					waits_told_at = CASE WHEN ?6 IS needs THEN waits_told_at
-						END
-				 WHERE id = ?1 AND ended_at IS NULL",
+						END, claude = COALESCE(claude, ?7)
+				 WHERE id = ?1 AND ended_at IS NULL
+					AND (?2 IS NULL OR to_say IS NULL)",
 				params![
 					it.id,
 					it.ended_at.map(|at| at.0),
 					it.is_done,
 					it.seen_at.0,
 					it.own.as_ref().map(|own| own.does.word()),
-					it.own.as_ref().and_then(|own| own.needs.as_ref())
+					it.own.as_ref().and_then(|own| own.needs.as_ref()),
+					it.claude
 				],
 			)?;
+			// It ended, or was told something, since it was read.
+			is_otherwise |= changed == 0;
 			if changed > 0 && it.ended_at != before.ended_at {
 				let how = match &it.own {
 					Some(own) if !it.is_done => own.does.word(),
@@ -645,6 +680,9 @@ pub fn look(
 			}
 		}
 		write.commit()?;
+		if is_otherwise {
+			return open(store.read(), project);
+		}
 	}
 	all.retain(|it| it.ended_at.is_none());
 	Ok(all)
@@ -688,7 +726,8 @@ pub fn news(
 		"SELECT {WORKER} FROM workers AS it WHERE project = ?1 AND session = ?2
 			AND ((ended_at IS NOT NULL AND told_at IS NULL
 					AND NOT EXISTS (SELECT 1 FROM flow_runs
-						WHERE worker = it.id))
+						WHERE worker = it.id AND (flow_runs.ended_at IS NULL
+							OR flow_runs.ended_at >= it.ended_at)))
 				OR (ended_at IS NULL AND needs IS NOT NULL
 					AND waits_told_at IS NULL)
 				OR (needs IS NULL AND ended_at IS NULL AND silence_told_at IS NULL

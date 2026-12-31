@@ -56,7 +56,9 @@ pub struct Review {
 	/// Whether the person closed it, so that nothing in it waits any more.
 	#[serde(default)]
 	pub is_closed: bool,
-	/// What the reviewer concluded, `ready` or `not ready` in its words.
+	/// What the reviewer concluded, in the words of adversarial-review: `ready`,
+	/// `ready after` with the findings to be dealt with first, `not yet`, or `no
+	/// conclusion` with why.
 	pub conclusion: Option<String>,
 	/// Its findings.
 	pub findings: Findings,

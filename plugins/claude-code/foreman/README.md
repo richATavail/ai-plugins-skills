@@ -218,7 +218,8 @@ that you have to tell the session.
   many of its rows are built. Enter opens one.
 - **"Needed, and not in it"** names what has to be done first and is in another release or in none. foreman puts nothing in by itself.
 - **`c` in a release closes its list,** or opens it again. While it is open, the session changes it too. Once it is closed, the session has to
-  ask you, in the ledger, before anything goes in or out.
+  ask you, in the ledger, before anything goes in or out, also as a part of a row that is in it. Its question has to name the release. A no
+  does not open the list, nor does what you answered before it was closed. Your answer stays with the row.
 - **"Build and release version 1.0" approves the list as it is closed,** that one release and nothing after it. If the list is still open, the
   session shows it to you and asks once.
 - **A small fault that is mended on the way** needs no question. The release lists it under "Also mended". New features are always asked about.
@@ -678,7 +679,7 @@ if_failed = "build"
 - **A step begins once the one before it passed.** If it fails, the step in `if_failed` gets what it found, and then it is done again. If
   it fails a second time, or no step is named, the piece stops, and the session gets what was found.
 - **Results are read.** A command passes with exit code 0. A step named `review` goes by what adversarial-review recorded: it passes with no
-  finding open. Every other agent has to end with `passed` or `failed` on a line of its own, which foreman tells it. Where that is missing
+  finding open, where the reviewer found the change ready and looked at all of it. Of a pair of reviews both count. Every other agent has to end with `passed` or `failed` on a line of its own, which foreman tells it. Where that is missing
   nobody knows how it went: that never counts as passed, and the session gets it.
 - **foreman merges nothing.** After the last step the session is told that the piece is ready.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with

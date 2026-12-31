@@ -268,6 +268,9 @@ fn the_person_sees_it_stops_it_and_has_it_go_on() {
 	}
 	commit(&site.tree, "done.txt", "done");
 	ends(&site, "a1", "passed");
+	// Each may take a look of its own, which come less often on a busy computer.
+	shown.see("✓ build");
+	shown.see("✓ build  ✓ quick");
 	shown.see("✓ build  ✓ quick  ▶ look");
 	shown.quit();
 }
@@ -289,4 +292,140 @@ fn it_waits_out_a_limit_and_goes_on_from_the_same_step() {
 	site.set(&STEPS.replace("on = true", "on = true\nuntil_percent = 99"));
 	until(&site, "▶ build");
 	assert!(site.file("args.a1").contains("the step build of it"));
+}
+
+/// How often the stand-in was asked to start one.
+fn started(site: &Site) -> usize {
+	let calls = site.file("calls");
+	calls.lines().filter(|it| it.starts_with("--bg")).count()
+}
+
+/// Has the next worker take so many seconds to start.
+fn starts_slowly(site: &Site, seconds: &str) {
+	fs::write(site.claude().join("slow.--bg"), seconds).expect("it is written");
+}
+
+/// A worker of a step that goes on by hand is one like any other: the session
+/// hears of its end.
+#[test]
+fn a_worker_that_goes_on_by_hand_is_told_of() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "I think that it works.");
+	until(&site, "stopped: how build ended is not known");
+	thread::sleep(Duration::from_millis(20));
+	site.tell("Say how it ended.").expect("it is told");
+	assert_eq!(news(&site), "");
+	ends(&site, "a0", "FOUND IT");
+	let told = news(&site);
+	assert!(told.contains("is done after "), "{told}");
+	assert!(told.contains("FOUND IT"), "{told}");
+	assert_eq!(news(&site), "");
+}
+
+/// Stopped while a step just begins, nobody stays at work either.
+#[test]
+fn a_step_that_is_beginning_is_stopped_too() {
+	let site = Site::new();
+	site.set(STEPS);
+	starts_slowly(&site, "3");
+	thread::scope(|scope| {
+		let goes = scope.spawn(|| go(&site));
+		thread::sleep(Duration::from_millis(1500));
+		let stop = json!({"action": "stop", "piece": "W-01"});
+		let said = piece(&site, &stop).expect("it is stopped");
+		assert!(said.contains("just beginning"), "{said}");
+		let _ = goes.join().expect("it ran");
+	});
+	assert!(site.file("calls").contains("stop a0"));
+	assert_eq!(news(&site), "");
+	site.start().expect("nobody is at work");
+}
+
+/// Stopped and gone on with at once, the first worker is gone before the second
+/// is started.
+#[test]
+fn two_are_never_at_work_on_one_piece() {
+	let site = Site::new();
+	site.set(STEPS);
+	starts_slowly(&site, "3");
+	thread::scope(|scope| {
+		let goes = scope.spawn(|| go(&site));
+		thread::sleep(Duration::from_millis(1500));
+		piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+			.expect("it is stopped");
+		piece(&site, &json!({"action": "go_on", "piece": "W-01"}))
+			.expect("it goes on");
+		assert_eq!(started(&site), 1, "the first is not there yet");
+		let _ = goes.join().expect("it ran");
+	});
+	until(&site, "▶ build");
+	let begun = Instant::now();
+	while site.file("args.a1").is_empty() {
+		assert!(begun.elapsed() < Duration::from_secs(20), "none began");
+		news(&site);
+	}
+	let calls = site.file("calls");
+	let gone = calls.find("stop a0").expect("the first is stopped");
+	assert!(gone < calls.rfind("--bg").expect("a second"), "{calls}");
+	assert_eq!(started(&site), 2);
+}
+
+/// A worker that was started by a program that ended before it could note it is
+/// found again, and no second one is started.
+#[test]
+fn a_worker_that_nobody_noted_is_found_again() {
+	let site = Site::new();
+	site.set(&STEPS.replace("\"build\", \"quick\"", "\"quick\", \"build\""));
+	commit(&site.tree, "done.txt", "done");
+	go(&site).expect("it goes");
+	// The step that an agent does begins with a look, which is cut off.
+	starts_slowly(&site, "2");
+	let given = json!({"session": "one", "folder": site.ground.root});
+	let begun = Instant::now();
+	while site.file("calls").is_empty() {
+		assert!(begun.elapsed() < Duration::from_secs(20), "none began");
+		let mut looks = Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.args(["plugin", "tick"])
+			.env("HOME", site.home())
+			.stdin(Stdio::piped())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.spawn()
+			.expect("it starts");
+		let mut input = looks.stdin.take().expect("it is open");
+		input
+			.write_all(given.to_string().as_bytes())
+			.expect("it is written");
+		drop(input);
+		thread::sleep(Duration::from_millis(1000));
+		looks.kill().expect("it is ended");
+		looks.wait().expect("it is over");
+	}
+	while site.file("args.a0").is_empty() {
+		assert!(begun.elapsed() < Duration::from_secs(20), "none is there");
+		thread::sleep(Duration::from_millis(100));
+	}
+	site.sql("UPDATE flows SET busy_at = 1");
+	until(&site, "▶ build");
+	news(&site);
+	assert_eq!(started(&site), 1);
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+}
+
+/// The longest task and the longest findings go to one worker together.
+#[test]
+fn a_long_task_with_long_findings_is_handed_over() {
+	let site = Site::new();
+	let long = "é".repeat(9000);
+	let check = format!("echo {long}; test -e done.txt");
+	site.set(&STEPS.replace("test -e done.txt", &check));
+	let task = format!("Build it. {}", "x".repeat(11_900));
+	let input = json!({"action": "go_on", "piece": "W-01", "task": task,
+		"prompt": "You do one piece."});
+	piece(&site, &input).expect("it goes");
+	ends(&site, "a0", &format!("{long}\npassed"));
+	until(&site, "build mends what quick found");
 }

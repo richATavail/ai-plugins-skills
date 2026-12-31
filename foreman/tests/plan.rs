@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, thread};
 
 use common::{Ground, commit, git};
 use foreman::ask;
@@ -1614,24 +1614,35 @@ fn a_ticket_in_progress_says_what_is_worked_on() {
 	assert!(page.contains("now B · next A"), "{page}");
 }
 
-/// A ledger with decisions that the person answered, by their IDs, and one that
-/// Claude settled for them, `D-5555`.
+/// A ledger with decisions that the person answered with yes, by their IDs, and
+/// one that Claude settled for them, `D-5555`.
 #[cfg(unix)]
 fn answered(it: &Planned, ids: &[&str]) {
+	let all: Vec<_> = ids
+		.iter()
+		.map(|&id| (id, "What goes into 1.0?", "Yes, go"))
+		.collect();
+	decided(it, &all);
+}
+
+/// The same, each with its question and its answer.
+#[cfg(unix)]
+fn decided(it: &Planned, decisions: &[(&str, &str, &str)]) {
 	let now = jiff::Timestamp::now().to_string();
-	let decision = |id: &str, answer: Value| {
-		json!({"id": id, "title": "May it?", "options": [], "raised_at": now,
+	let decision = |id: &str, title: &str, answer: Value| {
+		json!({"id": id, "title": title, "options": [],
+			"raised_at": now,
 			"raised_by_session": "one", "answer": answer,
 			"settled": {"at": now, "outcome": "resolved", "words": "Yes"}})
 	};
-	let mut all: Vec<Value> = ids
+	let mut all: Vec<Value> = decisions
 		.iter()
-		.map(|id| {
-			let answer = json!({"words": "Yes, go", "at": now, "by": "ledger"});
-			decision(id, answer)
+		.map(|(id, title, words)| {
+			let answer = json!({"words": words, "at": now, "by": "ledger"});
+			decision(id, title, answer)
 		})
 		.collect();
-	all.push(decision("D-5555", Value::Null));
+	all.push(decision("D-5555", "What goes into 1.0?", Value::Null));
 	let all = json!({"format": 1, "decisions": all, "named_tickets": []});
 	it.puts("ledger-pane", &format!("#!/bin/sh\ncat <<'E'\n{all}\nE\n"));
 }
@@ -1699,12 +1710,97 @@ fn a_closed_list_is_changed_only_with_the_persons_word() {
 	// What stays in it is worked on as ever, and other releases are free.
 	change(json!({"row": "A", "note": "soon", "target": "1.0"})).expect("so");
 	change(json!({"row": "C", "target": "1.1"})).expect("that one is open");
+	// Asked once it was closed.
+	answered(&it, &["D-7KQ2", "D-8888"]);
 	let yes = json!({"action": "change", "decision": "D-8888",
 		"rows": [{"row": "C", "target": "1.0"}]});
 	it.call("plan", &yes).expect("the person said yes");
+	// It is kept by what the list changed.
+	let shown = it.call("plan", &json!({"action": "show", "row": "C"}));
+	let shown = shown.expect("it is shown");
+	assert!(shown.contains("D-8888: Yes, go"), "{shown}");
 	let shown = release(json!({})).expect("it is shown");
 	assert!(shown.contains("0 of 3 built"), "{shown}");
 	assert!(!shown.contains("not in it: "), "{shown}");
+}
+
+/// Only a yes to a question about that list changes it, and none of a time before
+/// it was closed as it is.
+#[cfg(unix)]
+#[test]
+fn a_closed_list_takes_no_other_answer() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Refunds", "target": "1.0"},
+		{"label": "C", "title": "Index"}]));
+	let old = ("D-1111", "Does Index go into 1.0?", "Yes");
+	let closing = ("D-7KQ2", "Close the list of 1.0?", "Yes, as it is");
+	decided(&it, &[old, closing]);
+	let step = |step: &str, decision: &str| {
+		it.call(
+			"plan",
+			&json!({"action": "release", "target": "1.0", "step": step,
+				"decision": decision}),
+		)
+	};
+	step("close", "D-7KQ2").expect("they said so");
+	thread::sleep(std::time::Duration::from_millis(5));
+	let mut all = vec![
+		("D-2222", "Does Index go into 1.0?", "No, leave it out"),
+		("D-3333", "Which color has the button?", "Blue"),
+		("D-4444", "Does Index go into 11.0?", "Yes"),
+	];
+	decided(&it, &all);
+	let puts = |decision: &str| {
+		it.call(
+			"plan",
+			&json!({"action": "change", "decision": decision,
+				"rows": [{"row": "C", "target": "1.0"}]}),
+		)
+	};
+	for (id, why) in [
+		("D-2222", "answered with"),
+		("D-3333", "does not name 1.0"),
+		("D-4444", "does not name 1.0"),
+	] {
+		let no = puts(id).expect_err("that is no yes to it");
+		assert!(no.contains(why), "{id}: {no}");
+		step("open", id).expect_err("nor does it open the list");
+	}
+	// These were answered before.
+	it.call(
+		"plan",
+		&json!({"action": "change", "rows": [{"row": "C", "note": "x"}]}),
+	)
+	.expect("that changes no list");
+	all = vec![("D-7KQ2", "Close the list of 1.0?", "Yes, as it is")];
+	decided(&it, &all);
+	let no = puts("D-7KQ2").expect_err("it closed the list");
+	assert!(no.contains("the list was closed with it"), "{no}");
+	assert!(it.row("Index").contains("ready"), "{}", it.row("Index"));
+}
+
+/// A part of what is in a closed list is in it too.
+#[cfg(unix)]
+#[test]
+fn nothing_goes_into_a_closed_list_as_a_part() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Refunds", "target": "1.0"},
+		{"label": "C", "title": "Index"}]));
+	answered(&it, &["D-7KQ2"]);
+	it.call(
+		"plan",
+		&json!({"action": "release", "target": "1.0", "step": "close",
+			"decision": "D-7KQ2"}),
+	)
+	.expect("they said so");
+	for input in [
+		json!({"action": "add",
+			"rows": [{"title": "Whole new feature", "group": "A"}]}),
+		json!({"action": "change", "rows": [{"row": "C", "group": "A"}]}),
+	] {
+		let no = it.call("plan", &input).expect_err("it is closed");
+		assert!(no.contains("the list of 1.0 is closed"), "{no}");
+	}
 }
 
 /// From its beginning until it is out: what is next, what was mended on the

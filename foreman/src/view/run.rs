@@ -1116,7 +1116,7 @@ impl Running {
 			Act::StopWorker(id) => {
 				let at = (&*self.home, &*self.wanted.project);
 				Store::open(&self.record).and_then(|mut store| {
-					own::stop(&mut store, at, id, true, Moment::now())
+					own::stop(&mut store, at, id, None, Moment::now())
 				})
 			}
 			Act::StopFlow(id) => {
@@ -1125,9 +1125,9 @@ impl Running {
 				Store::open(&self.record).and_then(|mut store| {
 					let write = store.write()?;
 					let why = "you stopped it in the view";
-					let flow = flow::stop(&write, at.1, id, why, true, now)?;
+					flow::stop(&write, at.1, id, why, true, now)?;
 					write.commit()?;
-					flow::stop_running(&mut store, at, &flow, now)?;
+					flow::stop_running(&mut store, at, id, now)?;
 					Ok(format!("{id} does not go on by itself"))
 				})
 			}

@@ -10,7 +10,7 @@ mod shown;
 #[path = "common/standin.rs"]
 mod standin;
 
-use std::fs;
+use std::{fs, thread, time::Duration};
 
 use serde_json::json;
 use shown::Shown;
@@ -210,4 +210,141 @@ fn one_is_refused_and_says_why() {
 		said.is_err_and(|it| it.contains("only the session that coordinates")),
 	);
 	assert!(site.tool("a1-0000", "state", &json!({})).is_ok());
+}
+
+/// How often the stand-in was called with this first word.
+fn calls(site: &Site, word: &str) -> usize {
+	let calls = site.file("calls");
+	calls.lines().filter(|it| it.starts_with(word)).count()
+}
+
+/// A text is a text, also where it looks like an option.
+#[test]
+fn a_text_that_begins_with_a_dash_reaches_it() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.does("a0", "done");
+	site.news("one");
+	site.tell("- Mend the log.\n- Add a test.")
+		.expect("it is told");
+	assert_eq!(site.file("told.a0"), "- Mend the log.\n- Add a test.");
+}
+
+/// What is told to one that finishes at that moment is handed over all the same,
+/// though another look had read it before.
+#[test]
+fn a_text_kept_while_somebody_looks_is_not_lost() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	fs::write(site.claude().join("slow.agents"), "2").expect("it is written");
+	thread::scope(|scope| {
+		let looks = scope.spawn(|| site.news("one"));
+		thread::sleep(Duration::from_millis(700));
+		let said = site.tell("And mind the log.").expect("it is kept");
+		assert!(said.contains("once it is done"), "{said}");
+		site.does("a0", "done");
+		let news = looks.join().expect("it looked");
+		assert_eq!(news, "", "it is not over");
+	});
+	site.news("one");
+	assert_eq!(site.file("told.a0"), "And mind the log.");
+	site.does("a0", "done");
+	assert!(site.news("one").contains("is done after "));
+	assert_eq!(calls(&site, "--resume"), 1, "it is told it once");
+}
+
+/// Of two that tell it something at the same moment, one has to wait: the
+/// session is not continued twice.
+#[test]
+fn one_that_is_done_is_told_one_thing_at_a_time() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.does("a0", "done");
+	site.news("one");
+	fs::write(site.claude().join("slow.--resume"), "2").expect("it is written");
+	thread::scope(|scope| {
+		let first = scope.spawn(|| site.tell("One."));
+		thread::sleep(Duration::from_millis(900));
+		let no = site.tell("Two.").expect_err("the first is on its way");
+		assert!(no.contains("just now"), "{no}");
+		first.join().expect("it ran").expect("it is told");
+	});
+	assert_eq!(site.file("told.a0"), "One.");
+	assert_eq!(calls(&site, "--resume"), 1);
+}
+
+/// What could not be told is given back to whoever wanted it told.
+#[test]
+fn a_text_that_did_not_reach_it_comes_back() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.tell("Mind the log.").expect("it is kept");
+	site.does("a0", "done");
+	site.set("on = false");
+	site.news("one");
+	let news = site.news("one");
+	assert!(news.contains("was not told"), "{news}");
+	assert!(news.contains("Mind the log."), "{news}");
+}
+
+/// One whose first look went wrong is at work all the same, and is known.
+#[test]
+fn one_is_known_as_soon_as_it_is_started() {
+	let site = Site::new();
+	fs::write(site.claude().join("unreadable"), "").expect("it is written");
+	site.start().expect("it is started");
+	assert!(site.start().is_err(), "it is at work");
+	assert_eq!(calls(&site, "--bg"), 1);
+	site.does("a0", "done");
+	assert!(site.news("one").contains("is done after "));
+	site.tell("More.").expect("its conversation is known");
+}
+
+/// Once the person gave the work to another session, its workers are that one's.
+#[test]
+fn the_workers_go_with_the_work() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.ask("two", "tick", &json!({})).expect("it looks");
+	site.ask("two", "take", &json!({"which": "one yes"}))
+		.expect("it is taken");
+	for input in [
+		json!({"action": "stop", "worker": 1}),
+		json!({"action": "tell", "worker": 1, "task": "Do it otherwise."}),
+		json!({"action": "start", "piece": "W-01", "name": "x", "task": "y"}),
+	] {
+		let no = site.tool("one", "worker", &input).expect_err("not its own");
+		assert!(no.contains("to another session"), "{no}");
+	}
+	assert_eq!(calls(&site, "stop"), 0);
+	let stop = json!({"action": "stop", "worker": 1});
+	site.tool("two", "worker", &stop).expect("it is its own");
+}
+
+/// Whoever coordinates hears that another session stopped its worker.
+#[test]
+fn one_that_another_session_stopped_is_told_of() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.ask("two", "tick", &json!({})).expect("it looks");
+	let stop = json!({"action": "stop", "worker": 1});
+	site.tool("two", "worker", &stop).expect("it is stopped");
+	let news = site.news("one");
+	assert!(news.contains("another session stopped it"), "{news}");
+}
+
+/// A program of an older version that is still open takes one for gone, since it
+/// has no process in the record. Nothing follows from that.
+#[test]
+fn an_older_program_cannot_end_one() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.sql("UPDATE workers SET ended_at = 5, is_done = 0");
+	assert_eq!(site.news("one"), "");
+	let page = site.tool("one", "state", &json!({})).expect("a page");
+	assert!(page.contains("worker 1 \"Build it\" works, "), "{page}");
+	site.news("one");
+	assert_eq!(calls(&site, "stop"), 0);
+	site.does("a0", "done");
+	assert!(site.news("one").contains("is done after "));
 }

@@ -119,7 +119,7 @@ export const TOOLS: readonly Tool[] = [
       'For work of many waves: keeps its plan, so that no table of it is kept by hand. Rows have a title, an order and what they come after; pieces are tagged with rows, by themselves where a ticket of theirs is in the row. ' +
       'When work reaches the main branch, the rows update by themselves, and you are told what is ready next. show gives what is open, a line each: call it before you pick a wave. ' +
       'Say begin when you take up a row and built once it has only to land: the person sees by it what you do now. Say done when foreman asks and nothing more is to come. Rulings and long reasons stay in your documents; link them. ' +
-      'A row goes into a release by its target. release shows one, with what it lacks and what to do next: call it when the person says to build and release a version. Once its list is closed, a row goes in or out only with a decision that the person answered.',
+      'A row goes into a release by its target. release shows one, with what it lacks and what to do next: call it when the person says to build and release a version. Once its list is closed, a row goes in or out, also as a part of one that is in it, only with a decision that names the release and that the person answered with yes since.',
     inputSchema: object(
       {
         action: oneOf(['show', 'create', 'add', 'change', 'tickets', 'begin', 'built', 'done', 'hold', 'free', 'drop', 'release', 'rename', 'approve', 'import', 'close'], 'tickets moves tickets into row, or out of all; begin opens a built row again; free ends hold, done or drop'),
