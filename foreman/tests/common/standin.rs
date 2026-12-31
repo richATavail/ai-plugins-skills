@@ -16,7 +16,7 @@ use std::{
 use foreman::ask;
 use serde_json::{Value, json};
 
-use crate::common::Ground;
+use crate::common::{ALONE, Ground};
 
 /// What stands in for Claude Code. It keeps a file for each session with how it
 /// does, and says what the real one says. A file `slow.<word>` has it take that
@@ -133,11 +133,12 @@ impl Site {
 		self.ground.folder.join("claude")
 	}
 
-	/// Writes the person's own settings.
+	/// Writes the person's own settings. No check waits there for what else the
+	/// computer does.
 	pub fn set(&self, more: &str) {
 		let program = self.claude().join("claude");
 		let text = format!(
-			"[background]\nprogram = {:?}\n{more}\n",
+			"{ALONE}[background]\nprogram = {:?}\n{more}\n",
 			program.as_path()
 		);
 		fs::write(self.home().join(".claude/foreman.toml"), text)
