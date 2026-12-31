@@ -73,6 +73,8 @@ test('Claude is given the message by itself, as it is asked and as it is woken',
   expect(waking).not.toContain('not been told')
   expect(waking).toMatch(/unless you sent one with the message below, or .*then nothing is to be done\. .*PushNotification once/)
   expect(waking).toContain('for D-AAAA, D-BBBB, since')
+  // One that did not go out told nobody.
+  expect(waking).toContain('One that was answered "Not sent" does not count')
 })
 
 test('what was answered, held or settled waits for nobody', () => {

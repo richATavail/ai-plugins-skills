@@ -5169,7 +5169,7 @@ describe('a notification on the phone', () => {
     expect(came()).toContain('Claude was asked to send it.')
   })
 
-  test('Claude is not asked in the background, for an agent, or where they are off', async ($, on) => {
+  test('Claude is not asked where nobody is at the session, for an agent, or where they are off', async ($, on) => {
     const files: Record<string, string> = {}
     const { woken, clock } = await asking($, on, () => AWAY, new Set(), () => false, { files }, false)
     const open = async (more: object = {}) => String((await callLedger($, { action: 'open', title: 'a', ...more })).result)
@@ -5728,6 +5728,167 @@ describe('a notification on the phone', () => {
     expect(came().at(-1)).toBe('Claude is woken to send it.')
   })
 
+  /** Claude Code holds back the prompts that wake Claude until `enters` lets them in, as in a long tool call. */
+  const holdingBack = async ($: Engine, on: On, machine: Partial<Machine> = {}) => {
+    const held: { enters: () => void; fails: (error: Error) => void }[] = []
+    const submits = () => new Promise<void>((enters, fails) => held.push({ enters, fails }))
+    return { ...(await asking($, on, () => AWAY, new Set(), () => false, machine, true, 0, undefined, submits)), held }
+  }
+
+  test('of two, the one left over waits ten minutes after Claude sent the other while the plugin tried', async ($, on) => {
+    let say: (answer: unknown) => void = () => undefined
+    let isSlow = true
+    const { clock, woken, came } = await asking($, on, () => (isSlow ? new Promise(resolve => (say = resolve)) : AWAY))
+    await callLedger($, { action: 'open', title: 'a' })
+    await callLedger($, { action: 'open', title: 'b', agentId: 'a1' })
+    await clock.advance(62_000)
+    isSlow = false
+    await claudeSends($, MESSAGE_A)
+    say(AWAY)
+    await clock.advance(9 * 60_000)
+    expect(woken).toEqual([])
+    // Not in a minute, so that is not said either.
+    expect(came().at(-1)).toBe('Waits for its minute, or for ten after the one before it.')
+    await clock.advance(70_000)
+    expect(woken.length).toBe(1)
+    expect(woken[0]).toContain('A decision waits for you: b · ')
+  })
+
+  test('while a prompt that wakes Claude is not in, no other is sent, and the ten minutes begin as it enters', async ($, on) => {
+    const { clock, woken, came, held } = await holdingBack($, on)
+    await $.turn.start({ turnId: 't', text: '' } as never)
+    await callLedger($, { action: 'open', title: 'a', agentId: 'a1' })
+    await clock.advance(10 * 60_000)
+    await callLedger($, { action: 'open', title: 'b', agentId: 'a1' })
+    await clock.advance(90_000)
+    expect(woken.length).toBe(1)
+    expect(came().some(what => what.startsWith('Let go'))).toBe(false)
+    // Claude would read both requests one after the other.
+    expect((await callLedger($, { action: 'open', title: 'c' })).result).toMatch(/answers\.$/)
+    held[0]?.enters()
+    await clock.settle()
+    expect((await callLedger($, { action: 'open', title: 'd' })).result).toMatch(/answers\.$/)
+    await clock.advance(9 * 60_000)
+    expect(woken.length).toBe(1)
+    await clock.advance(70_000)
+    expect(woken.length).toBe(2)
+    expect(woken[1]).toContain('3 decisions wait for you. ')
+    expect(came()).toContain('Let go: it was not sent, though Claude was woken for it.')
+  })
+
+  test('a prompt that is not in yet holds back the next also where the person wrote since', async ($, on) => {
+    const { clock, woken, held } = await holdingBack($, on)
+    await $.turn.start({ turnId: 't', text: '' } as never)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(64_000)
+    await writes($)
+    expect((await callLedger($, { action: 'open', title: 'b' })).result).toMatch(/answers\.$/)
+    await clock.advance(2 * 60_000)
+    expect(woken.length).toBe(1)
+    // Claude reads the first now, though it was called off.
+    held[0]?.enters()
+    await clock.advance(2 * 60_000)
+    expect(woken.length).toBe(1)
+  })
+
+  for (const [how, frees] of [
+    ['fails', async (_$: Engine, fails: (error: Error) => void) => fails(new Error('no answer'))],
+    ['is not in as its turn ends', ($: Engine) => $.turn.complete({ turnId: 't', reason: 'answer', answer: '' } as never)],
+  ] as const) {
+    test(`a prompt that ${how} holds back the next no longer, and is noted`, async ($, on) => {
+      const { clock, woken, came, held } = await holdingBack($, on)
+      await $.turn.start({ turnId: 't', text: '' } as never)
+      await callLedger($, { action: 'open', title: 'a' })
+      await clock.advance(10 * 60_000)
+      await callLedger($, { action: 'open', title: 'b' })
+      await clock.advance(90_000)
+      expect(woken.length).toBe(1)
+      await frees($, held[0]?.fails ?? (() => undefined))
+      // Another turn may go on for long.
+      await $.turn.start({ turnId: 'u', text: '' } as never)
+      await clock.advance(30_000)
+      expect(woken.length).toBe(2)
+      expect(woken[1]).toContain('A decision waits for you: b · ')
+      expect(came().some(what => /^Let go: (Claude could not be woken: |the prompt that was to wake Claude did not reach it)/.test(what))).toBe(true)
+    })
+  }
+
+  test('a prompt that never enters an idle chat holds back the next no longer than the ten minutes', async ($, on) => {
+    const { clock, woken } = await holdingBack($, on)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(10 * 60_000)
+    await callLedger($, { action: 'open', title: 'b' })
+    await clock.advance(100_000)
+    expect(woken.length).toBe(2)
+  })
+
+  // `claude --bg`: its decisions wait for the person as any other does.
+  test('Claude is asked, and woken, in a session in the background', async ($, on) => {
+    const { clock, woken } = await asking($, on, () => AWAY, new Set(), () => false, { env: { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' } })
+    expect((await callLedger($, { action: 'open', title: 'a' })).result).toContain(`\n${MESSAGE_A}\n`)
+    await clock.advance(64_000)
+    expect(woken.length).toBe(1)
+  })
+
+  for (const [reason, why] of [
+    ['clear', 'the chat was cleared'],
+    ['resume', 'another conversation took its place'],
+  ] as const) {
+    /** The chat goes on under another ID, and what is kept of the old one is given. */
+    const goesOn = async ($: Engine, ids: { now: string }) => {
+      await $.session.end({ sessionId: 's1', reason } as Parameters<Engine['session']['end']>[0])
+      ids.now = 's2'
+    }
+    /** What was last kept of the old chat's. */
+    const lastOfOld = (signs: readonly [string, string][]): string => {
+      const [, text] = signs.filter(([path]) => path.endsWith('notifications/s1.json')).at(-1) ?? ['', '[]']
+      return (JSON.parse(text) as { what: string }[]).at(-1)?.what ?? ''
+    }
+
+    test(`after a ${reason} nothing of the old conversation wakes Claude, and that is noted there`, async ($, on) => {
+      const ids = { now: 's1' }
+      const signs: [string, string][] = []
+      const { clock, pushed, woken } = await asking($, on, () => AWAY, new Set(), () => false, { id: () => ids.now, signs })
+      await callLedger($, { action: 'open', title: 'a' })
+      await goesOn($, ids)
+      await clock.advance(30 * 60_000)
+      expect([pushed.length, woken.length]).toEqual([0, 0])
+      expect(lastOfOld(signs)).toBe(`Called off: ${why}.`)
+      // One of the new conversation is seen to as ever.
+      expect((await callLedger($, { action: 'open', title: 'b' })).result).toContain('A decision waits for you: b · ')
+      await clock.advance(64_000)
+      expect(woken.length).toBe(1)
+    })
+
+    test(`nor does it where the plugin tries as the ${reason} comes`, async ($, on) => {
+      const ids = { now: 's1' }
+      const signs: [string, string][] = []
+      let say: (answer: unknown) => void = () => undefined
+      const { clock, pushed, woken } = await asking($, on, () => new Promise(resolve => (say = resolve)), new Set(), () => false, { id: () => ids.now, signs })
+      await callLedger($, { action: 'open', title: 'a' })
+      await clock.advance(62_000)
+      expect(pushed.length).toBe(1)
+      await goesOn($, ids)
+      say(AWAY)
+      await clock.advance(30 * 60_000)
+      expect(woken).toEqual([])
+      expect(signs.some(([path, text]) => path.endsWith('notifications/s1.json') && text.includes(`Called off: ${why}.`))).toBe(true)
+    })
+
+    test(`a prompt that was not in before a ${reason} holds back none of the new conversation`, async ($, on) => {
+      const ids = { now: 's1' }
+      const { clock, woken } = await holdingBack($, on, { id: () => ids.now })
+      await $.turn.start({ turnId: 't', text: '' } as never)
+      await callLedger($, { action: 'open', title: 'a' })
+      await clock.advance(64_000)
+      await goesOn($, ids)
+      expect((await callLedger($, { action: 'open', title: 'b' })).result).toContain('A decision waits for you: b · ')
+      await clock.advance(64_000)
+      expect(woken.length).toBe(2)
+      expect(woken[1]).toContain('A decision waits for you: b · ')
+    })
+  }
+
   test('the person is told step by step how far one got', async ($, on) => {
     const { clock } = await asking($, on, () => ({ ...PRESENT, text: 'Not sent: you are here.' }))
     expect(await said($)).toContain('recorded no decision')
@@ -5781,7 +5942,7 @@ describe('a notification on the phone', () => {
     expect(pushed.length).toBe(2)
   })
 
-  test('one of a chat in the background is told of once somebody comes to it', async ($, on) => {
+  test('one of a session with nobody at it is told of once somebody comes to it', async ($, on) => {
     const { clock, pushed } = await asking($, on, () => AWAY, new Set(), () => false, {}, false)
     await callLedger($, { action: 'open', title: 'a' })
     await clock.advance(5 * 60_000)

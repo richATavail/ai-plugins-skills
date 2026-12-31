@@ -388,6 +388,9 @@ let foundNone: string | null = null
 const beingMade = new Set<string>()
 // What is typed in the field of a question, as `typedReply` is for a reply.
 let typedAsking = ''
+/** One waking of Claude: for which decisions, whether its prompt is in, and since when nothing held that back any more. */
+type Waking = { ids: readonly string[]; isIn: boolean; freeSince: number | null }
+
 // The decisions of this chat that the person is to be told of on their phone, with
 // when each was first seen by a look, null before; and when that was last done or tried.
 const untold = new Map<string, number | null>()
@@ -396,7 +399,10 @@ const beingTold = new Set<string>()
 // One that Claude is sending now, with when a look first saw it.
 let claudeSends: { seenAt: number | null } | null = null
 // Those that Claude was woken for, until the turn ends that the prompt went into.
-let woken: { ids: readonly string[]; isIn: boolean } | null = null
+let woken: Waking | null = null
+// The prompt that wakes Claude and has not entered yet, also where its decisions
+// were called off since: Claude would read a second one right after it.
+let entering: Waking | null = null
 // What Claude was given to send, the newest last: one that it sends tells of
 // the decisions in its request, and of no others that wait.
 let requests: readonly Request[] = []
@@ -3299,7 +3305,7 @@ async function tellAway($: EngineInterface): Promise<void> {
   for (const id of fresh) untold.set(id, at)
   if (fresh.length > 0) noteStep($, fresh, WAITS)
   const asked = new Map([...untold].map(([id, since]) => [id, since ?? at] as const))
-  if (!isDue(at, Math.min(...asked.values()), lastTold) || isClaudeSending(at)) return
+  if (!isDue(at, Math.min(...asked.values()), lastTold) || isClaudeSending(at) || isPromptEntering($, at)) return
   // Before anything is waited for, so that no other look sends it too.
   untold.clear()
   for (const id of asked.keys()) beingTold.add(id)
@@ -3322,11 +3328,13 @@ async function tellAway($: EngineInterface): Promise<void> {
     }
   }
   const tryAgain = (ids: Iterable<string>): void => {
-    if (lastTold === own) lastTold = { at, restMs: WAIT_MS }
+    // Where Claude sent one meanwhile, its ten minutes hold.
+    const isOwn = lastTold === own
+    if (isOwn) lastTold = { at, restMs: WAIT_MS }
     const again = [...ids].filter(id => beingTold.has(id))
     if (again.length === 0) return
     for (const id of again) untold.set(id, asked.get(id) ?? at)
-    noteStep($, again, AGAIN)
+    noteStep($, again, isOwn ? AGAIN : WAITS)
     keepTelling($)
   }
   try {
@@ -3361,7 +3369,8 @@ async function tellAway($: EngineInterface): Promise<void> {
       return
     }
     toTell = left.map(({ id }) => id)
-    if (isClaudeSending(askedAt)) tryAgain(toTell)
+    // One that Claude sent of others meanwhile is followed by none at once.
+    if (isClaudeSending(askedAt) || lastTold !== own) tryAgain(toTell)
     else if (!(await wakeClaude($, left))) noneWent()
   } catch (error) {
     noteStep($, toTell, `Failed: ${plainReason(error instanceof Error ? error.message : String(error))}`)
@@ -3410,28 +3419,35 @@ const waitingAmong = (items: readonly Item[], ids: readonly string[], isRead: bo
 /**
  * Wakes Claude to send one, once: what it does not send then is let go. In the
  * middle of a turn, which may be a long one, it is told in that turn. Returns
- * whether the prompt went in: where it did not, no ten minutes begin.
+ * whether the prompt went in: where it did not, no ten minutes begin. Where it
+ * did they begin then, since only then does Claude read it.
  */
 async function wakeClaude($: EngineInterface, waiting: readonly { id: string; title: string }[]): Promise<boolean> {
   // Of one before it, in a turn that still runs, no more is awaited.
   letGoOfWoken($)
-  const waking = { ids: waiting.map(({ id }) => id), isIn: false }
-  woken = waking
+  const waking: Waking = { ids: waiting.map(({ id }) => id), isIn: false, freeSince: null }
+  const all = waking.ids
+  woken = entering = waking
   noteStep($, waking.ids, WAKES)
   const message = pushText(waiting)
   keepRequest({ message, ids: waking.ids })
   let reason: string
   try {
-    const isEntering = isTurnRunning || isTurnAwaited
-    const sent = await $.prompt.submit({ text: wakeText(message, waking.ids), ...(isEntering ? { wait: false } : {}) })
+    const hasTurn = isTurnRunning || isTurnAwaited
+    const sent = await $.prompt.submit({ text: wakeText(message, waking.ids), ...(hasTurn ? { wait: false } : {}) })
     if (sent.drop === undefined) {
       waking.isIn = true
-      if (!isEntering) isTurnAwaited = true
+      if (!hasTurn) isTurnAwaited = true
+      const at = await $.clock.now()
+      // Not where Claude told of them all meanwhile, but where they were called off: it reads the request all the same.
+      if (waking.ids.length > 0 || all.some(id => calledOff.has(id))) lastTold = { at, restMs: GAP_MS, before: lastTold?.before === undefined ? lastTold : lastTold.before }
       return true
     }
     reason = sent.drop
   } catch (error) {
     reason = plainReason(error instanceof Error ? error.message : String(error))
+  } finally {
+    if (entering === waking) entering = null
   }
   if (woken === waking) woken = null
   noteStep($, waking.ids, `Let go: Claude could not be woken: ${reason}`)
@@ -3444,6 +3460,25 @@ function letGoOfWoken($: EngineInterface): void {
   if (woken === null) return
   noteStep($, woken.ids, 'Let go: it was not sent, though Claude was woken for it.')
   woken = null
+}
+
+/**
+ * Whether a prompt that wakes Claude has yet to enter, so that no other is
+ * asked for. Once a turn ended without it, or none runs, it should be in within
+ * moments: one that is not holds nothing back for good, and is let go.
+ */
+function isPromptEntering($: EngineInterface, at: number): boolean {
+  if (entering === null) return false
+  if (!isTurnRunning) entering.freeSince ??= at
+  if (entering.freeSince === null || at - entering.freeSince < LONGEST_WAIT_MS) return true
+  if (woken === entering) {
+    noteStep($, woken.ids, 'Let go: the prompt that was to wake Claude did not reach it.')
+    for (const id of woken.ids) beingTold.delete(id)
+    woken = null
+  }
+  entering = null
+
+  return false
 }
 
 /** Whether Claude is sending one at this moment. A call that never ends counts no longer than anything else here is waited for. */
@@ -3473,6 +3508,11 @@ function callOff($: EngineInterface, ids: readonly string[], why: string): void 
   for (const id of off) calledOff.add(id)
   takeOut(off)
   if (wasGoing && beingTold.size === 0 && woken === null && lastTold?.before !== undefined) lastTold = lastTold.before
+}
+
+/** Calls off all that waits. */
+function callOffAll($: EngineInterface, why: string): void {
+  callOff($, [...new Set([...untold.keys(), ...beingTold, ...(woken?.ids ?? [])])], why)
 }
 
 /** Has these decisions wait to be told no more. */
@@ -3509,12 +3549,13 @@ async function noteSent($: EngineInterface, ids: readonly string[], isOff: boole
  * time whether they are turned off: then the look a minute later sees to it.
  */
 async function askToTell($: EngineInterface, isOff: boolean | null, isRead: boolean): Promise<string> {
-  // Of what a chat in the background asks nobody is told.
+  // Only where nobody can be at the session, as `claude -p`. One of `claude --bg`
+  // has somebody too, whom its decisions wait for like any other.
   if (isOff !== false || !isInteractive) return ''
   const at = await $.clock.now()
   const items = await read($, itemsAtom)
   const wentLately = lastTold !== null && lastTold.restMs === GAP_MS && at - lastTold.at < GAP_MS
-  if (wentLately || isClaudeSending(at)) return ''
+  if (wentLately || isClaudeSending(at) || isPromptEntering($, at)) return ''
   const waiting = waitingAmong(items, [...untold.keys()], isRead)
   // The person may have written meanwhile.
   if (waiting.length === 0) return ''
@@ -3530,7 +3571,7 @@ async function askToTell($: EngineInterface, isOff: boolean | null, isRead: bool
 function keepTelling($: EngineInterface): void {
   if (pushes !== null) return
   const timer = $.clock.every(LOOK_MS, () => {
-    // Of what a chat in the background asks nobody is told, unless somebody comes to it.
+    // Where nobody is at the session nobody is told, unless somebody comes to it.
     if (untold.size === 0 || !isInteractive) {
       timer.cancel()
       if (pushes === timer) pushes = null
@@ -3848,6 +3889,11 @@ export const register: Register = (on, options) => {
   // a `/clear` or a resume that goes on, and what was submitted goes in.
   on('session.end', async ($, e, next) => {
     if (isTurnedOff) return next(e)
+    // The person was there to go on elsewhere, and the next conversation knows nothing of what waits.
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      callOffAll($, e.reason === 'clear' ? 'the chat was cleared' : 'another conversation took its place')
+      entering = null
+    }
     try {
       // What it was given is not for the next chat to be reminded of.
       toSettle = null
@@ -3907,6 +3953,7 @@ export const register: Register = (on, options) => {
       // The prompt that woke Claude was in this turn, so it is not sent any more.
       if (woken?.isIn === true) letGoOfWoken($)
       quietSince = await $.clock.now()
+      if (entering !== null) entering.freeSince ??= quietSince
       const { answer } = e
       if (toSettle !== null && e.reason === 'answer') toSettle = { decisions: toSettle.decisions.filter(({ id }) => !answer.includes(id)), isTurnOver: true }
       // Of one stopped, or that failed, Claude may not have come to the rest.
@@ -3941,7 +3988,7 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     if (dbPath === null) return next(e)
     // Whoever writes here has seen what was asked before.
-    if (isFromPerson(e.origin)) callOff($, [...new Set([...untold.keys(), ...beingTold, ...(woken?.ids ?? [])])], 'you wrote in the chat')
+    if (isFromPerson(e.origin)) callOffAll($, 'you wrote in the chat')
     let context: string[] = []
     try {
       context = await promptContext($, e.text)

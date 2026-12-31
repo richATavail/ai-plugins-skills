@@ -156,7 +156,7 @@ export const askText = (message: string): string =>
  * so it says when nothing is to be done.
  */
 export const wakeText = (message: string, ids: readonly string[]): string =>
-  `The person may not know yet that a decision waits for them. Send a notification now, unless you sent one with the message below, or for ${ids.join(', ')}, since ${ids.length === 1 ? 'it was' : 'they were'} recorded: then nothing is to be done. To send it, ${sendWords(message)}` +
+  `The person may not know yet that a decision waits for them. Send a notification now, unless you sent one with the message below, or for ${ids.join(', ')}, since ${ids.length === 1 ? 'it was' : 'they were'} recorded: then nothing is to be done. One that was answered "Not sent" does not count. To send it, ${sendWords(message)}` +
   'Nothing else is to be done for it. If you were at work, go on with it.'
 
 /** What became of one: it was sent; the person is at the terminal, so it is tried again; or nothing sends it here. */
