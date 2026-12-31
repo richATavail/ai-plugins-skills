@@ -22,6 +22,8 @@ use sysinfo::{
 	System, UpdateKind,
 };
 
+use super::each::size;
+
 /// The variable that marks what belongs to a job.
 pub const MARK: &str = "FOREMAN_JOB";
 
@@ -438,8 +440,11 @@ pub struct Member {
 	start: u64,
 	/// Whether it is in a session of its own, away from the job's.
 	pub is_apart: bool,
-	/// What it is called.
+	/// What it was called when it was first seen: one that became another
+	/// program since keeps that name here.
 	pub name: String,
+	/// How much memory it held at the last look, in bytes; 0 before the first.
+	held: u64,
 }
 
 /// All that a job started.
@@ -479,6 +484,7 @@ impl Family {
 				start,
 				is_apart: false,
 				name: String::new(),
+				held: 0,
 			};
 			(pid, member)
 		});
@@ -515,7 +521,7 @@ impl Family {
 	}
 
 	/// Looks which are there now, and gives how much memory they hold, in
-	/// bytes.
+	/// bytes. What each of them holds is kept for [`Self::most_held`].
 	pub fn look(&mut self) -> u64 {
 		self.system.refresh_processes_specifics(
 			ProcessesToUpdate::All,
@@ -561,6 +567,7 @@ impl Family {
 					start: start_of(process),
 					is_apart: session.is_some() && session != self.root,
 					name: process.name().to_string_lossy().into_owned(),
+					held: held_by(process),
 				};
 				members.insert(pid, member);
 			}
@@ -569,9 +576,8 @@ impl Family {
 			}
 		}
 		let held = members
-			.keys()
-			.filter_map(|pid| all.get(&Pid::from_u32(*pid)))
-			.map(held_by)
+			.values()
+			.map(|member| member.held)
 			.fold(0, u64::saturating_add);
 		for (pid, member) in &members {
 			if let Some(process) = all.get(&Pid::from_u32(*pid)) {
@@ -583,6 +589,42 @@ impl Family {
 		}
 		self.members = members;
 		held
+	}
+
+	/// What held the most memory at the last look, in words. It is to be asked
+	/// before anything is ended, which looks again. `None` where nothing did;
+	/// `is_build` as in the function of the same name.
+	///
+	/// The names are asked for anew: what a job starts is first seen as the
+	/// gate before it, and a shell may become what it runs, but the system's
+	/// list keeps the name that each had at first. Of one that ended since,
+	/// that is all there is.
+	#[must_use]
+	pub fn most_held(&self, is_build: bool) -> Option<String> {
+		let pids: Vec<Pid> =
+			self.members.keys().map(|pid| Pid::from_u32(*pid)).collect();
+		let mut now = system();
+		if let Some(now) = &mut now {
+			now.refresh_processes_specifics(
+				ProcessesToUpdate::Some(&pids),
+				true,
+				ProcessRefreshKind::nothing().without_tasks(),
+			);
+		}
+		let called = |pid: u32, member: &Member| {
+			now.as_ref()
+				.and_then(|now| now.process(Pid::from_u32(pid)))
+				.filter(|it| start_of(it) == member.start)
+				.map(|it| it.name().to_string_lossy().into_owned())
+				.filter(|name| !name.is_empty())
+				.unwrap_or_else(|| member.name.clone())
+		};
+		let all: Vec<(String, u64)> = self
+			.members
+			.iter()
+			.map(|(pid, member)| (called(*pid, member), member.held))
+			.collect();
+		most_held(&all, is_build, cfg!(windows))
 	}
 
 	/// How long its processes had a core so far, all together, in
@@ -765,6 +807,121 @@ pub fn end_left(told: &str) {
 	family.end(false, &[]);
 }
 
+/// The compilers and linkers whose memory says that a job was still building.
+/// Not `cargo`, `java` or `node`, nor a build script: those may as well run the
+/// project's own code, which is not to be excused.
+const COMPILERS: [&str; 20] = [
+	"rustc",
+	"clippy-driver",
+	"rustdoc",
+	"cc1",
+	"cc1plus",
+	"lto1",
+	"lto-wrapper",
+	"clang",
+	"clang++",
+	"swift-frontend",
+	"collect2",
+	"ld",
+	"ld.bfd",
+	"ld.gold",
+	"ld.lld",
+	"ld64.lld",
+	"lld",
+	"rust-lld",
+	"mold",
+	"dsymutil",
+];
+
+/// More of them on Windows. Elsewhere `link` is another program.
+const COMPILERS_OF_WINDOWS: [&str; 3] = ["cl", "link", "lld-link"];
+
+/// How many names are told of what held the most memory.
+const TOLD: usize = 3;
+
+/// Whether a program is a known compiler or linker, by its whole name: a
+/// project's own tests may be called `rustc-1a2b`. Windows ends a name with
+/// `.exe` and takes capitals for the same.
+fn is_compiler(name: &str, is_windows: bool) -> bool {
+	let lower = name.to_ascii_lowercase();
+	let name = if is_windows {
+		lower.strip_suffix(".exe").unwrap_or(&lower)
+	} else {
+		name
+	};
+	let is_version = |it: &str| {
+		(1..=3).contains(&it.len()) && it.bytes().all(|it| it.is_ascii_digit())
+	};
+	COMPILERS.contains(&name)
+		|| (is_windows && COMPILERS_OF_WINDOWS.contains(&name))
+		|| name.strip_prefix("clang-").is_some_and(is_version)
+}
+
+/// What held the most of a job's memory, by the name of each process and how
+/// many bytes it held; `None` where nothing worth a word did. For example
+/// `rustc (5 processes) held 5.9 GB, cargo held 120 MB`.
+///
+/// Where compilers and linkers held three quarters of it or more, it says also
+/// that no test seems to have been at fault, and what helps: a test that holds
+/// a good part of it itself is never excused so. It only seems so, since what
+/// is compiled can make a compiler grow. `is_build` is a job that is an
+/// ordinary build, to which one before it is no help.
+fn most_held(
+	all: &[(String, u64)],
+	is_build: bool,
+	is_windows: bool,
+) -> Option<String> {
+	let mut by_name: BTreeMap<String, (usize, u64)> = BTreeMap::new();
+	for (name, held) in all {
+		let (count, sum) = by_name.entry(crate::text::line(name)).or_default();
+		*count += 1;
+		*sum = sum.saturating_add(*held);
+	}
+	let sum_of = |are_all: bool| -> u128 {
+		let some = by_name
+			.iter()
+			.filter(|(name, _)| are_all || is_compiler(name, is_windows));
+		some.map(|(_, (_, held))| u128::from(*held)).sum()
+	};
+	let is_of_build = sum_of(false) * 4 >= sum_of(true) * 3;
+	let mut largest: Vec<_> = by_name
+		.iter()
+		// What would read as 0 MB says nothing.
+		.filter(|(_, (_, held))| *held >= 1 << 20)
+		.collect();
+	if largest.is_empty() {
+		return None;
+	}
+	largest.sort_by_key(|(_, (_, held))| std::cmp::Reverse(*held));
+	let told: Vec<String> = largest
+		.into_iter()
+		.take(TOLD)
+		.map(|(name, (count, held))| {
+			let name = match name.as_str() {
+				"" => "a program without a name",
+				name => name,
+			};
+			let several = if *count > 1 {
+				format!(" ({count} processes)")
+			} else {
+				String::new()
+			};
+			format!("{name}{several} held {}", size(*held))
+		})
+		.collect();
+	let mut told = told.join(", ");
+	if is_of_build {
+		told.push_str(
+			"; that is the build and no test, as it seems: fewer build jobs \
+			 help",
+		);
+		if !is_build {
+			told.push_str(", or an ordinary build before it");
+		}
+	}
+	Some(told)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -824,5 +981,102 @@ mod tests {
 			before.free.saturating_sub(after.free) > 1 << 27
 		};
 		assert!((0..5).any(|_| is_seen()));
+	}
+
+	/// So many processes of these names, each with so many MB.
+	fn held(all: &[(&str, u64, usize)]) -> Vec<(String, u64)> {
+		let each = all.iter().flat_map(|&(name, mb, count)| {
+			std::iter::repeat_n((name.to_owned(), mb << 20), count)
+		});
+		each.collect()
+	}
+
+	/// Five compilers hold more than one test that is larger than each.
+	#[test]
+	fn processes_of_one_name_count_together() {
+		let all = held(&[
+			("tests", 1434, 1),
+			("rustc", 1229, 5),
+			("cargo", 120, 1),
+			("sh", 2, 1),
+			("cat", 0, 1),
+		]);
+		assert_eq!(
+			most_held(&all, true, false).as_deref(),
+			Some(
+				"rustc (5 processes) held 6.0 GB, tests held 1.4 GB, \
+				 cargo held 120 MB; that is the build and no test, as it \
+				 seems: fewer build jobs help"
+			)
+		);
+		assert_eq!(most_held(&held(&[("cat", 0, 2)]), true, false), None);
+		assert_eq!(most_held(&[], true, false), None);
+	}
+
+	/// A test that holds a good part is not excused by the compilers beside it.
+	#[test]
+	fn a_build_is_named_from_three_quarters_on() {
+		let said = |build, test| {
+			let all = held(&[("rustc", build, 3), ("tests", test, 1)]);
+			most_held(&all, false, false).expect("something was held")
+		};
+		let (at, below) = (said(1000, 1000), said(1000, 1001));
+		assert!(at.contains("no test, as it seems"), "{at}");
+		assert_eq!(
+			below,
+			"rustc (3 processes) held 2.9 GB, tests held 1001 MB"
+		);
+		assert!(!said(100, 1000).contains("build"));
+	}
+
+	/// An ordinary build is no help to what is one.
+	#[test]
+	fn a_build_is_not_told_to_build_before() {
+		let all = held(&[("rustc", 2000, 1)]);
+		let said = |is_build| most_held(&all, is_build, false).expect("so");
+		let before = ", or an ordinary build before it";
+		assert!(said(false).ends_with(before), "{}", said(false));
+		assert!(said(true).ends_with("fewer build jobs help"));
+	}
+
+	/// The project's own programs may be called much like a compiler.
+	#[test]
+	fn only_whole_names_are_those_of_compilers() {
+		for name in ["rustc", "clang", "clang-17", "clang++", "ld64.lld"] {
+			assert!(is_compiler(name, false), "{name}");
+			assert!(is_compiler(name, true), "{name}");
+		}
+		for name in [
+			"rustc-1a2b",
+			"clang-format",
+			"clang-",
+			"clang-1234",
+			"linker-tests",
+			"cargo",
+			"link",
+			"cl",
+			"rustc.exe",
+			"",
+		] {
+			assert!(!is_compiler(name, false), "{name}");
+		}
+		for name in ["rustc.exe", "link.EXE", "CL.exe", "lld-link.exe"] {
+			assert!(is_compiler(name, true), "{name}");
+		}
+		assert!(!is_compiler("rustc-1a2b.exe", true));
+		assert!(!is_compiler(".exe", true));
+	}
+
+	/// A name is another program's own text, and may be missing.
+	#[test]
+	fn a_name_is_told_so_that_it_does_nothing() {
+		let all = held(&[("a\nb\x1b[31m", 3000, 1), ("", 2000, 2)]);
+		assert_eq!(
+			most_held(&all, false, false).as_deref(),
+			Some(
+				"a program without a name (2 processes) held 3.9 GB, \
+				 a b held 2.9 GB"
+			)
+		);
 	}
 }

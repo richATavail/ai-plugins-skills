@@ -902,6 +902,7 @@ impl Running {
 			ran: Duration::ZERO,
 			spared: Vec::new(),
 			left: Vec::new(),
+			most_held: None,
 			guard: None,
 			ordered: Wrap::default(),
 			wrap: Wrap::default(),

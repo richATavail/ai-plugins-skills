@@ -423,9 +423,9 @@ fn a_job_that_grows_is_ended_at_its_limit() {
 	let options = ["--as", "break", "--why", "no bound", "--gb", "1"];
 	let (code, text) = done(&mut yard.act(act, &options));
 	assert_eq!(code, 137, "{text}");
-	assert!(text.contains("ended at its memory limit"), "{text}");
-	assert!(is_gone(act));
 	let job = yard.jobs().remove(0);
+	assert_names_the_test(&job, &text);
+	assert!(is_gone(act));
 	let gb = 1 << 30;
 	assert!(job.peak > gb && job.peak < gb + gb / 2, "{}", job.peak);
 	assert_eq!(job.ended_by, Some(EndedBy::Memory));
@@ -436,6 +436,87 @@ fn a_job_that_grows_is_ended_at_its_limit() {
 	done(&mut yard.runner(&yard.tree, "", &words));
 	let page = yard.tool("state", json!({}));
 	assert!(!page.contains("may still hold a fault"), "{page}");
+}
+
+/// That what is said of a job which ended at a limit of memory names the test
+/// program that held it, wherever that is read, and no build.
+fn assert_names_the_test(job: &Job, text: &str) {
+	let by = job.ended_by.expect("it did not end by itself");
+	let how = job.how();
+	let begin = format!("{}: runner-", by.words());
+	assert!(how.starts_with(&begin) && how.contains(" held "), "{how}");
+	assert!(!how.contains("build"), "{how}");
+	let line = format!("foreman: {how}");
+	assert!(text.lines().any(|it| it == line), "{line}\n{text}");
+	let log = job.log.as_ref().expect("it has a log");
+	let log = fs::read_to_string(log).expect("it is there");
+	assert_eq!(log.lines().last(), Some(line.as_str()));
+}
+
+/// A build that is ended at the limit of a deliberate fault has run no test, so
+/// nobody is to take it for a fault that ran away. The compiler is this very
+/// program by another name.
+#[test]
+fn a_build_that_is_ended_at_a_limit_is_said_to_be_one() {
+	let yard = Yard::new();
+	let name = if cfg!(windows) { "rustc.exe" } else { "rustc" };
+	let compiler = yard.ground.folder.join(name);
+	fs::copy(env::current_exe().expect("it is one"), &compiler).expect("so");
+	let mut command = naughty_words();
+	command[0] = compiler.to_str().expect("it is text").to_owned();
+	let options = "--piece W-01 --as break --why bound --gb 1 --";
+	let mut words: Vec<&str> = options.split(' ').collect();
+	words.extend(command.iter().map(String::as_str));
+	let run = &mut yard.runner(&yard.tree, "grow 1600", &words);
+	let (code, text) = done(run);
+	assert_eq!(code, 137, "{text}");
+	let how = yard.jobs()[0].how();
+	assert!(
+		how.starts_with(&format!("ended at its memory limit: {name} held ")),
+		"{how}"
+	);
+	assert!(
+		how.ends_with(
+			"; that is the build and no test, as it seems: fewer build jobs \
+			 help, or an ordinary build before it"
+		),
+		"{how}"
+	);
+	assert!(text.contains(&how), "{text}");
+}
+
+/// A limit ends one of several commands, and the next one held nothing.
+#[test]
+fn only_the_command_that_held_the_memory_is_blamed_for_it() {
+	let yard = Yard::new();
+	let own = env::current_exe().expect("this is a program");
+	let grows = format!("\"{}\" --exact naughty --ignored", own.display());
+	fs::write(
+		yard.ground.folder.join("faults.txt"),
+		format!("{grows}\nexit 3\n"),
+	)
+	.expect("it is written");
+	let options = "--piece W-01 --as break --why bound --gb 1 --each";
+	let mut words: Vec<&str> = options.split(' ').collect();
+	words.push("../faults.txt");
+	let run = &mut yard.runner(&yard.tree, "grow 1600", &words);
+	let (code, text) = done(run);
+	assert_eq!(code, 1, "{text}");
+	let failed: Vec<&str> = text
+		.lines()
+		.filter(|it| it.starts_with("failed: "))
+		.collect();
+	assert_eq!(failed.len(), 2, "{text}");
+	let begin = format!("failed: {grows} (ended at its memory limit: runner-");
+	assert!(failed[0].starts_with(&begin), "{text}");
+	assert_eq!(failed[1], "failed: exit 3 (exit 3)");
+	let said = "foreman: ended at its memory limit: ";
+	assert_eq!(text.matches(said).count(), 1, "{text}");
+	assert_eq!(
+		yard.jobs()[0].how(),
+		"something failed: see whether by what \
+		was broken (exit 1)"
+	);
 }
 
 #[test]
@@ -1627,6 +1708,7 @@ fn together_over_the_share_the_one_furthest_over_is_ended() {
 		text.contains("more memory than there is to share"),
 		"{text}"
 	);
+	assert_names_the_test(&yard.jobs()[0], &text);
 	assert!(is_gone(act));
 }
 

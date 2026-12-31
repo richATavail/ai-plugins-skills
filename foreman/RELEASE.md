@@ -2,6 +2,12 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.2**
+
+- **A job that is stopped for its memory says what held it,** such as `rustc (5 processes) held 5.9 GB`. A test that breaks something on purpose may hold 6 GB, and the build before it counts too. Until now a build that was stopped there read like a fault that ran away. Where compilers and linkers held most of it, the message now says that it was the build and no test, as it seems, and that fewer build jobs help, or an ordinary build before it. The limits are the same as before.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew.
+
 **New in 0.14.1**
 
 - It comes with ledger-pane 3.15.1. `/ledger notifications` says step by step what became of the chat's last notifications. **Known:** they may still not reach your phone, though Claude Code says that they were sent. That is being mended. `/ledger decisions` shows on the phone what waits.
