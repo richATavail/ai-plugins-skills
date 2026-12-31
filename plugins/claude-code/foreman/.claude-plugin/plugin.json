@@ -1,6 +1,6 @@
 {
   "name": "foreman",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "For work with many agents: see in a terminal where each piece stands, keep a plan that updates as work lands, and have builds and tests take turns within your computer's memory. Brings ledger-pane and adversarial-review with it.",
   "dependencies": ["ledger-pane", "adversarial-review"],
   "engines": { "claude-code": ">=2.1.348" }

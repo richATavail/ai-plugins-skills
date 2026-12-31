@@ -965,7 +965,9 @@ For each say in plain words what it changes for me, what it costs or risks, and 
 Say so where the default is right. Consider at least: the memory and the cores for all jobs, what may go on in
 the background after one, the limits for tests that break something on purpose, the parts of the quick and
 of the full checks, the files whose change does not make the quick checks older, the results that each kind of work needs,
-whether this project has kinds of work or steps of its own (see "Kinds and steps of your own"), the document that says how
+whether this project has kinds of work or steps of its own (see "Kinds and steps of your own"), whether sessions may start workers
+in the background (see "Workers in the background") and whether pieces go through their steps by themselves (see "Pieces that go by themselves"; both use
+up my limits without asking me, so recommend them only with that said, and propose a workflow from the commands and types of agent that you found), the document that says how
 a release is made (offer to write it with me where there is none), the
 files on the state page, the marks at which the session is told its context's size and that of an agent, the
 sizes at which worker agents compact, how long an agent watches a job before it is let go, the mark for my subscription's limit and whether a session that it cut off goes on by itself afterwards, or a budget, the editors to open files with, and

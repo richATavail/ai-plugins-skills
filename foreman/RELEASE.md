@@ -2,6 +2,19 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.13.0**
+
+- **Pieces go through their steps by themselves,** if you say so. In your own settings you name the steps of a kind of work, such as build, check, review and full checks, and what does each: an agent or a command. foreman starts one after another, reads how each ended, and has what a check or a review finds mended once. The session is told when a piece is ready to merge, or when it needs a look. foreman merges nothing. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#pieces-that-go-by-themselves).
+- **Workers in the background** belong to the project and not to a chat: they go on when the chat that started them is compacted, restarted or gone. foreman starts them itself, so nobody has to report them. Enter on one opens it, and the board says when it waits for you. This is off until you switch it on. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#workers-in-the-background).
+- **Releases in the plan:** press `t` on a row to put it into a release. The plan shows how far each release is and what it still needs, `c` settles its list, and after that a session has to ask you before it changes it. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#releases).
+- **A plan can be renamed,** with `r` in the plan or by the session. Rows that came after you approved it are marked `new`, and one line above the plan says so, in place of a note on every row.
+- **The board says what a session waits for** also while its turn is still open, such as a long command that runs in the background.
+- **A worker on no piece** is named as that, and `foreman worker move 3 W-12` puts it on one.
+
+Workflows and background workers use up your limits without asking for each step. No worker is started any more at 90% of a limit, or at what `until_percent` says. Both have been tried by hand on macOS only.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew. The record gets new tables. This version needs ledger-pane 3.14.0 for a worker's questions to stand in the topic of the chat that started it.
+
 **New in 0.12.0**
 
 - **Work goes on after a usage limit.** Near a limit, foreman asks the coordinating session to leave its next steps, and gives them back to it as a prompt two minutes after the limit has started anew. A session that the limit cut off is woken even if it left nothing, unless it has gone on by itself. The board says when, `stopped 14:10, wakes Dec 31, 13:02`, and `x` under "To be done" calls it off. The chat has to be open and the computer awake. `wake = false` under `[subscription]` in your own settings turns off that sessions are woken which left nothing. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#when-a-usage-limit-is-reached).

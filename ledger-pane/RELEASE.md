@@ -1,5 +1,11 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.14.0**
+
+- **A session in the background is no longer asked for its topic.** Nobody was there to answer, and it waited. Its questions stand in no topic, or, where foreman 0.13.0 started it, in that of the chat it works for.
+
+After the update, type `/reload-plugins` in every open chat.
+
 **New in 3.13.0**
 
 - **Links in the text:** write `[the design](docs/links.md:40)`, or `[the page](https://example.com)`, in a question, an answer or a decision, and only "the design" shows, as a link. A click opens the file at its line in your editor, or the page in your browser. A box beneath the link says where it leads, and `⧉` in it copies that. While you edit a message, you see it as you wrote it.
