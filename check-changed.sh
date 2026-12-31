@@ -7,6 +7,11 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+# Other work goes on beside this, so it takes a part of the computer: so many
+# groups of tests at once, of so many threads each, all with low priority.
+groups_at_once=${CHECK_GROUPS:-4}
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-3}"
+renice 10 -p $$ >/dev/null 2>&1 || true
 # Set in a job of foreman, whose tests start jobs of their own and would take
 # themselves for a part of this one.
 unset FOREMAN_JOB
@@ -71,7 +76,7 @@ lints() {
 	RUSTDOCFLAGS="-D warnings" nice -n 10 cargo doc --locked --no-deps --document-private-items
 }
 
-# The tests of a program: built once, and then its groups side by side. Not by
+# The tests of a program: built once, and then its groups, a few at a time. Not by
 # cargo, which would link the program anew for each, so that the others miss it.
 # Some go by the clock and fail on a busy computer, so a group that failed runs
 # once more by itself, and what counts is that; a real fault fails there too.
@@ -81,6 +86,7 @@ tests() {
 	local exe at bad=0 count=0 pids=() exes=()
 	while read -r exe; do
 		count=$((count + 1))
+		while [ "$(jobs -rp | wc -l)" -ge "$groups_at_once" ]; do sleep 0.2; done
 		"$exe" >"$out/$1.group$count" 2>&1 &
 		pids+=($!)
 		exes+=("$exe")
