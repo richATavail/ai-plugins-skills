@@ -464,7 +464,8 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
   The 6 GB hold for all that the command starts, so also for a build before the test. When a job is stopped at this limit, the message
   names the programs that held the most. Where those were mostly compilers and linkers, it says that it was the build and no test, as it
-  seems. Then fewer build jobs help, such as `cargo test -j 2`, or an ordinary build before it, run with `--as build`.
+  seems. Then it also says what helps: an ordinary build before it, run with `--as build`, and where several of them held the memory
+  together, fewer build jobs, such as `cargo test -j 2`.
   A script that finds out itself whether the fault was caught prints `foreman-break: caught`, or `missed`, in a line of its own, and
   the result says that, whatever the exit code.
 - Any other job has 3 hours, or `--minutes`, which counts what the command builds first, and not the time in line.

@@ -453,36 +453,59 @@ fn assert_names_the_test(job: &Job, text: &str) {
 	assert_eq!(log.lines().last(), Some(line.as_str()));
 }
 
-/// A build that is ended at the limit of a deliberate fault has run no test, so
-/// nobody is to take it for a fault that ran away. The compiler is this very
-/// program by another name.
-#[test]
-fn a_build_that_is_ended_at_a_limit_is_said_to_be_one() {
-	let yard = Yard::new();
+/// Has this very program, by the name of a compiler, hold more than 1 GB for a
+/// deliberate fault that may hold so many. Gives that name, and what is said of
+/// how the job ended, which stands in what was printed too.
+fn compiler_ended(yard: &Yard, gb: &str) -> (&'static str, String) {
 	let name = if cfg!(windows) { "rustc.exe" } else { "rustc" };
 	let compiler = yard.ground.folder.join(name);
 	fs::copy(env::current_exe().expect("it is one"), &compiler).expect("so");
 	let mut command = naughty_words();
 	command[0] = compiler.to_str().expect("it is text").to_owned();
-	let options = "--piece W-01 --as break --why bound --gb 1 --";
+	let options = "--piece W-01 --as break --why bound --gb";
 	let mut words: Vec<&str> = options.split(' ').collect();
+	words.extend([gb, "--"]);
 	words.extend(command.iter().map(String::as_str));
 	let run = &mut yard.runner(&yard.tree, "grow 1600", &words);
 	let (code, text) = done(run);
 	assert_eq!(code, 137, "{text}");
 	let how = yard.jobs()[0].how();
+	assert!(text.contains(&how), "{text}");
+	(name, how)
+}
+
+/// A build that is ended at the limit of a deliberate fault has run no test, so
+/// nobody is to take it for a fault that ran away. An ordinary build is not held
+/// to that limit, so one before it helps; and one compiler is no fewer with
+/// fewer build jobs.
+#[test]
+fn a_build_that_is_ended_at_a_limit_is_said_to_be_one() {
+	let yard = Yard::new();
+	let (name, how) = compiler_ended(&yard, "1");
 	assert!(
 		how.starts_with(&format!("ended at its memory limit: {name} held ")),
 		"{how}"
 	);
 	assert!(
 		how.ends_with(
-			"; that is the build and no test, as it seems: fewer build jobs \
-			 help, or an ordinary build before it"
+			"; that is the build and no test, as it seems: an ordinary build \
+			 before it helps"
 		),
 		"{how}"
 	);
-	assert!(text.contains(&how), "{text}");
+}
+
+/// An ordinary build is held to what all jobs share as well, so none is advised
+/// there, also for a deliberate fault.
+#[test]
+fn a_build_that_is_ended_at_the_share_is_not_told_to_build_before() {
+	let yard = Yard::new();
+	share_one_gb(&yard);
+	let (name, how) = compiler_ended(&yard, "2");
+	let begin = format!("{}: {name} held ", EndedBy::Share.words());
+	assert!(how.starts_with(&begin), "{how}");
+	let end = "; that is the build and no test, as it seems";
+	assert!(how.ends_with(end), "{how}");
 }
 
 /// A limit ends one of several commands, and the next one held nothing.
@@ -1690,15 +1713,21 @@ fn a_kept_place_is_given_up_after_a_while() {
 	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::GivenUp));
 }
 
-#[test]
-fn together_over_the_share_the_one_furthest_over_is_ended() {
-	let yard = Yard::new();
+/// Has all jobs together hold no more than 1 GB, and none wait for what else
+/// the computer does.
+fn share_one_gb(yard: &Yard) {
 	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
 	fs::write(
 		yard.home().join(".claude/foreman.toml"),
 		"[machine]\nwait_minutes = 0\nshare_gb = 1\n",
 	)
 	.expect("it is written");
+}
+
+#[test]
+fn together_over_the_share_the_one_furthest_over_is_ended() {
+	let yard = Yard::new();
+	share_one_gb(&yard);
 	// Said to hold little, and to be over soon enough to go first.
 	let act = "grow 1500";
 	let (code, text) =
