@@ -188,7 +188,7 @@ describe('an answer that is typed', () => {
     const byNumber = (prompt: string) => typedAnswers(prompt, items, HERE).map(({ said }) => isByNumber(said))
     expect(byNumber('D-AAAA: 2')).toEqual([true])
     expect(byNumber('D-AAAA: 2 but later')).toEqual([true])
-    expect(byNumber('D-AAAA: 9')).toEqual([true])
+    for (const other of ['9', 'option 2', '#2', '2nd one', '1,2', '1-2']) expect(byNumber(`D-AAAA: ${other}`)).toEqual([true])
     expect(byNumber('D-AAAA: Neither')).toEqual([false])
   })
 

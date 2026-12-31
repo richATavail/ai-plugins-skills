@@ -4112,15 +4112,18 @@ describe('answering a decision from the pane', () => {
   })
 
   test('where one of several cannot be written, Claude is told of it, and of the others', async ($, on) => {
-    world(on, sql => (sql.includes(LOGGED) ? null : holding(decisionRow('open'))(sql)))
+    const rows = holding(decisionRow('open'), decisionRow('open', null, 'D-B9Z6'), decisionRow('open', null, 'D-C9Z6'))
+    world(on, sql => (!sql.includes(LOGGED) ? rows(sql) : sql.includes('D-B9Z6') ? null : '[{"item_id":"x"}]'))
     const submitted: string[] = []
     on('prompt.submit', (_$, e) => {
       submitted.push((e.context ?? []).join('\n'))
       return { text: e.text }
     })
     await start($)
-    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
-    expect(submitted.join()).toContain('could not be recorded. What they answered: "(b) Down"')
+    await $.prompt.submit({ text: 'D-A9Z6: 1\nD-B9Z6: 2\nD-C9Z6: 2', origin: { kind: 'bridge' }, wait: true })
+    expect(submitted.join()).toContain('D-A9Z6 "Which way?": they chose "(a) Up"')
+    expect(submitted.join()).toContain('D-B9Z6: their answer could not be recorded. What they answered: "(b) Down"')
+    expect(submitted.join()).toContain('D-C9Z6 "Which way?": they chose "(b) Down"')
   })
 
   test('one that the ledger does not take is not told as chosen', async ($, on) => {
@@ -4144,12 +4147,20 @@ describe('answering a decision from the pane', () => {
       submitted.push((e.context ?? []).join('\n'))
       return { text: e.text }
     })
+    mock.clock(on)
+    on('turn.complete', (_$, e) => ({ text: e.answer }))
     await start($)
     await $.prompt.submit({ text: 'D-A9Z6: 2 but keep the old one', origin: { kind: 'bridge' }, wait: true })
     expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
     expect(submitted.join()).toContain('Ask them again')
     expect(submitted.join()).not.toContain('(b) Down')
-    // Claude has asked them again since, so this one is to the wording of now.
+    // Claude has not asked them again yet.
+    const ends = (answer: string) => $.turn.complete({ turnId: 't1', answer, durationMs: 1, isAborted: false, reason: 'answer' } as Parameters<Engine['turn']['complete']>[0])
+    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
+    await ends('Something else.')
+    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
+    expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
+    await ends('D-A9Z6 was reworded: which way now?')
     await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
     expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(true)
   })
@@ -5119,6 +5130,12 @@ describe('a notification on the phone', () => {
     await callLedger($, { action: 'open', title: 'a' })
     await clock.advance(30 * 60_000)
     expect(pushed.length).toBe(5)
+    // Another has its own tries.
+    await callLedger($, { action: 'open', title: 'b' })
+    await clock.advance(3 * 60_000 + 10_000)
+    await callLedger($, { action: 'open', title: 'c' })
+    await clock.advance(30 * 60_000)
+    expect(pushed.length).toBeGreaterThan(10)
   })
 
   test('who writes while one is being sent is not told again', async ($, on) => {

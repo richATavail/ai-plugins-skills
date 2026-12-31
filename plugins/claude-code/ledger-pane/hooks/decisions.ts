@@ -153,8 +153,8 @@ export type Taken = 'recorded' | 'reworded' | 'refused' | 'failed'
 /** The number that their own words begin with, as one of an option may be meant; nothing of `2.5 seconds` or `1-2 days`. */
 const FIRST_NUMBER = /^(\d{1,3})\b(?![.,:-]?\d)/
 
-/** Whether an answer goes by a number, so that it says nothing without the options that the person saw. */
-export const isByNumber = (said: SentAnswer): boolean => said.kind === 'option' || FIRST_NUMBER.test(said.text)
+/** Whether an answer may go by a number, as `option 2` and `1,2` do, so that it says nothing without the options that the person saw. */
+export const isByNumber = (said: SentAnswer): boolean => said.kind === 'option' || /\d/.test(said.text)
 
 /**
  * What Claude is told of answers the person typed by a number, which it could
@@ -165,7 +165,7 @@ export const isByNumber = (said: SentAnswer): boolean => said.kind === 'option' 
 export const typedNote = (typed: readonly (Typed & { taken: Taken })[]): string | null => {
   const lines = typed.flatMap(({ item, said, taken }) => {
     if (taken === 'reworded') {
-      return [`${item.id}: it was reworded, and they may have read it as it was before, so their answer is not recorded. Ask them again, with its options as they are now.`]
+      return [`${item.id}: it was reworded, and they may have read it as it was before, so their answer is not recorded. Ask them again, with its ID and its options as they are now.`]
     }
     if (taken === 'refused') {
       return [`${item.id}: their answer is not recorded, since it was settled or reworded just now. Look at it with query_ledger, and ask them again if it is open.`]
