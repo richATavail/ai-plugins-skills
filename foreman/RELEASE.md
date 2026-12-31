@@ -4,7 +4,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.14.2**
 
-- **A job that is stopped for its memory says what held it,** such as `rustc (5 processes) held 5.9 GB`. A test that breaks something on purpose may hold 6 GB, and the build before it counts too. Until now a build that was stopped there read like a fault that ran away. Where compilers and linkers held most of it, the message now says that it was the build and no test, as it seems, and what helps: fewer build jobs, or an ordinary build before it. The limits are the same as before.
+- **A job that is stopped for its memory says what held it,** such as `rustc (5 processes) held 5.9 GB`. A test that breaks something on purpose may hold 6 GB, and the build before it counts too. Until now a build that was stopped there read like a fault that ran away. Where compilers and linkers held most of it, the message now says that it was the build and no test, as it seems, and what may help: fewer build jobs, or an ordinary build before it. The limits are the same as before.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew.
 

@@ -2099,9 +2099,8 @@ impl Running {
 			if let Some(by) = by {
 				// Once they are ended nobody can tell any more.
 				if matches!(by, EndedBy::Memory | EndedBy::Share) {
-					// Only a deliberate fault has a limit of its own, which an
-					// ordinary build before it would not have.
-					let most_held = family.most_held(by == EndedBy::Memory);
+					let is_build = self.kind == JobKind::Build;
+					let most_held = family.most_held(is_build);
 					self.most_held =
 						most_held.map(|it| format!("{}: {it}", by.words()));
 				}

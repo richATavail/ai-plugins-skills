@@ -210,12 +210,6 @@ fn names_of(pids: &[Pid]) -> Names {
 	told.filter(|(_, (_, name))| !name.is_empty()).collect()
 }
 
-/// Whether a name that the system tells is that of a program's file: Linux cuts
-/// it after 15 bytes.
-fn is_cut_from(name: &str, file: &str) -> bool {
-	name == file || (name.len() == 15 && file.starts_with(name))
-}
-
 /// The name of a process that is there.
 #[must_use]
 pub fn name(pid: u32) -> Option<String> {
@@ -467,13 +461,6 @@ fn average(seen: &VecDeque<(Duration, u64)>) -> Option<u64> {
 	sum.checked_div(whole)
 }
 
-/// What the gate is called that a job's command is begun by: it is this very
-/// program. Windows has none, and a command is there from the start.
-fn gate() -> Option<String> {
-	let own = cfg!(unix).then(std::env::current_exe)?.ok()?;
-	Some(own.file_name()?.to_string_lossy().into_owned())
-}
-
 /// One of a job's processes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
@@ -497,9 +484,6 @@ pub struct Family {
 	pub root: Option<u32>,
 	/// The start from which on its processes may have started.
 	since: u64,
-	/// What the gate is called that waits in place of the job's command until
-	/// that may begin; `None` where there is none.
-	gate: Option<String>,
 	/// The mark of this job.
 	mark: String,
 	/// Its processes that are there, by number.
@@ -538,7 +522,6 @@ impl Family {
 			root: Some(root),
 			// Of none that is known, nothing is.
 			since: earliest.unwrap_or(u64::MAX),
-			gate: gate(),
 			mark: format!("{MARK}={mark}"),
 			others: BTreeSet::new(),
 			is_low: false,
@@ -638,11 +621,11 @@ impl Family {
 
 	/// What held the most memory at the last look, in words. It is to be asked
 	/// before anything is ended, which looks again. `None` where nothing did;
-	/// `can_build_before` as in the function of the same name.
+	/// `is_build` as in the function of the same name.
 	#[must_use]
-	pub fn most_held(&self, can_build_before: bool) -> Option<String> {
+	pub fn most_held(&self, is_build: bool) -> Option<String> {
 		let all = self.called(names_of);
-		most_held(&all, can_build_before, cfg!(windows))
+		most_held(&all, is_build, cfg!(windows))
 	}
 
 	/// What each process is called now, and what it held at the last look.
@@ -651,8 +634,8 @@ impl Family {
 	/// as the gate before it, and a shell may become what it runs, but the
 	/// system's list keeps the name that each had at first. Of a process that
 	/// is not told of though it is there, it is asked again, but only for a
-	/// moment: what grows is to be ended. The name that it had at first has to
-	/// do then; but the gate held nothing, so in place of its name there is none.
+	/// moment: what grows is to be ended. Its name is empty then, since the
+	/// first one may be that of a program which never held anything.
 	fn called(&self, tell: impl Fn(&[Pid]) -> Names) -> Vec<(String, u64)> {
 		let mut untold: Vec<Pid> =
 			self.members.keys().map(|pid| Pid::from_u32(*pid)).collect();
@@ -674,13 +657,6 @@ impl Family {
 			let now = names.remove(pid);
 			now.filter(|(start, _)| *start == member.start)
 				.map(|(_, name)| name)
-				.or_else(|| {
-					let is_gate = self
-						.gate
-						.as_ref()
-						.is_some_and(|gate| is_cut_from(&member.name, gate));
-					(!is_gate).then(|| member.name.clone())
-				})
 				.unwrap_or_default()
 		};
 		self.members
@@ -871,18 +847,18 @@ pub fn end_left(told: &str) {
 
 /// The compilers and linkers whose memory says that a job was still building.
 /// Not `cargo`, `java` or `node`, nor a build script: those may as well run the
-/// project's own code, which is not to be excused.
-const COMPILERS: [&str; 22] = [
+/// project's own code, which is not to be excused. Nor `swift-frontend`, which
+/// runs a Swift script within itself, nor `rustdoc`, which runs the tests in
+/// the documentation and keeps what they print.
+const COMPILERS: [&str; 20] = [
 	"rustc",
 	"clippy-driver",
-	"rustdoc",
 	"cc1",
 	"cc1plus",
 	"lto1",
 	"lto-wrapper",
 	"clang",
 	"clang++",
-	"swift-frontend",
 	"collect2",
 	"ld",
 	"ld.bfd",
@@ -926,18 +902,14 @@ fn is_compiler(name: &str, is_windows: bool) -> bool {
 /// `rustc (5 processes) held 5.9 GB, cargo held 120 MB`.
 ///
 /// Where compilers and linkers held three quarters of it or more, it says also
-/// that no test seems to have been at fault, and what helps: a test that holds
-/// a good part of it itself is never excused so. It only seems so, since what
-/// is compiled can make a compiler grow.
-///
-/// Fewer build jobs help where the compilers and linkers beside the largest
-/// held a tenth of it or more together. A linker is never alone, since the
-/// compiler that started it waits for it, but that one holds little.
-/// `can_build_before` is whether an ordinary build is not held to the limit, so
-/// that one before the job helps.
+/// that it was the build and no test: a test that holds a good part of it
+/// itself is never excused so. It only seems so, since what is compiled can
+/// make a compiler grow. What may help is always the same, and no promise:
+/// whether it does depends on more than can be seen here. Only a job that
+/// `is_build` itself is not told to have an ordinary build before it.
 fn most_held(
 	all: &[(String, u64)],
-	can_build_before: bool,
+	is_build: bool,
 	is_windows: bool,
 ) -> Option<String> {
 	let mut by_name: BTreeMap<String, (usize, u64)> = BTreeMap::new();
@@ -967,7 +939,7 @@ fn most_held(
 		.take(TOLD)
 		.map(|(name, (count, held))| {
 			let name = match name.as_str() {
-				"" => "a program without a name",
+				"" => "a program whose name is not known",
 				name => name,
 			};
 			let several = if *count > 1 {
@@ -980,23 +952,13 @@ fn most_held(
 		.collect();
 	let mut told = told.join(", ");
 	if is_of_build {
-		let largest = all
-			.iter()
-			.filter(|(name, _)| {
-				is_compiler(&crate::text::line(name), is_windows)
-			})
-			.map(|(_, held)| u128::from(*held))
-			.max();
-		let beside = sum_of(false).saturating_sub(largest.unwrap_or(0));
-		told.push_str("; that is the build and no test, as it seems");
-		told.push_str(match (beside * 10 >= sum_of(true), can_build_before) {
-			(true, true) => {
-				": fewer build jobs help, or an ordinary build before it"
-			}
-			(true, false) => ": fewer build jobs help",
-			(false, true) => ": an ordinary build before it helps",
-			(false, false) => "",
-		});
+		told.push_str(
+			"; mostly compilers and linkers, so the build and no test, as it \
+			 seems: fewer build jobs may help",
+		);
+		if !is_build {
+			told.push_str(", or an ordinary build before it");
+		}
 	}
 	Some(told)
 }
@@ -1081,16 +1043,16 @@ mod tests {
 			("cat", 0, 1),
 		]);
 		assert_eq!(
-			most_held(&all, true, false).as_deref(),
+			most_held(&all, false, false).as_deref(),
 			Some(
 				"rustc (5 processes) held 6.0 GB, tests held 1.4 GB, \
-				 cargo held 120 MB; that is the build and no test, as it \
-				 seems: fewer build jobs help, or an ordinary build \
-				 before it"
+				 cargo held 120 MB; mostly compilers and linkers, so the \
+				 build and no test, as it seems: fewer build jobs may help, \
+				 or an ordinary build before it"
 			)
 		);
-		assert_eq!(most_held(&held(&[("cat", 0, 2)]), true, false), None);
-		assert_eq!(most_held(&[], true, false), None);
+		assert_eq!(most_held(&held(&[("cat", 0, 2)]), false, false), None);
+		assert_eq!(most_held(&[], false, false), None);
 	}
 
 	/// A test that holds a good part is not excused by the compilers beside it.
@@ -1109,35 +1071,17 @@ mod tests {
 		assert!(!said(100, 1000).contains("build"));
 	}
 
-	/// Fewer build jobs are no help where one process holds the memory by
-	/// itself, whatever small ones wait beside it, nor is an ordinary build where
-	/// that is held to the same limit.
+	/// What is an ordinary build itself is not told to have one before it.
 	#[test]
-	fn only_what_helps_is_advised() {
-		let said = |all: &[(&str, u64, usize)], can_build_before| {
-			let said = most_held(&held(all), can_build_before, false);
-			let said = said.expect("something was held");
-			let (_, after) = said.split_once("; ").expect("it is the build");
-			after.to_owned()
+	fn a_build_is_not_told_to_build_before() {
+		let all = held(&[("ld", 5300, 1), ("rustc", 800, 1)]);
+		let said = |is_build| {
+			most_held(&all, is_build, false).expect("something was held")
 		};
-		let seems = "that is the build and no test, as it seems";
-		let before = format!("{seems}: an ordinary build before it helps");
-		let fewer = format!("{seems}: fewer build jobs help");
-		let both = format!("{fewer}, or an ordinary build before it");
-		let alone = [("rustc", 2000, 1)];
-		// The compiler and its driver wait for the linker that they started.
-		let linker = [("ld", 5800, 1), ("clang", 20, 1), ("rustc", 400, 1)];
-		let tests = [("rustc", 2000, 1), ("tests", 300, 2)];
-		for one in [&alone[..], &linker, &tests] {
-			assert_eq!(said(one, true), before, "{one:?}");
-			assert_eq!(said(one, false), seems, "{one:?}");
-		}
-		let small = [("rustc", 150, 40)];
-		let two = [("ld", 1500, 1), ("rustc", 1500, 1)];
-		for several in [&small[..], &two] {
-			assert_eq!(said(several, true), both, "{several:?}");
-			assert_eq!(said(several, false), fewer, "{several:?}");
-		}
+		let end = "as it seems: fewer build jobs may help";
+		assert!(said(true).ends_with(end), "{}", said(true));
+		let both = format!("{end}, or an ordinary build before it");
+		assert!(said(false).ends_with(&both), "{}", said(false));
 	}
 
 	/// The project's own programs may be called much like a compiler.
@@ -1157,6 +1101,8 @@ mod tests {
 			"clang-1234",
 			"linker-tests",
 			"cargo",
+			"swift-frontend",
+			"rustdoc",
 			"link",
 			"cl",
 			"rustc.exe",
@@ -1178,23 +1124,22 @@ mod tests {
 		assert_eq!(
 			most_held(&all, false, false).as_deref(),
 			Some(
-				"a program without a name (2 processes) held 3.9 GB, \
-				 a b held 2.9 GB"
+				"a program whose name is not known (2 processes) held \
+				 3.9 GB, a b held 2.9 GB"
 			)
 		);
 	}
 
-	/// What this very process is called as a job's, by what it was called at
-	/// first and what the system tells later, with how often it was asked.
-	fn called(first: &str, tell: impl Fn(u32, u64) -> Names) -> (String, u32) {
+	/// What this very process is called as a job's that was a shell at first, by
+	/// what the system tells later, with how often it was asked.
+	fn called(tell: impl Fn(u32, u64) -> Names) -> (String, u32) {
 		let pid = std::process::id();
 		let mut family = Family::of(pid, "none", &[]).expect("it is told");
-		family.gate = Some("foreman-of-a-long-name".into());
 		let start = 7;
 		let member = Member {
 			start,
 			is_apart: false,
-			name: first.into(),
+			name: "sh".into(),
 			held: 2 << 30,
 		};
 		family.members.insert(pid, member);
@@ -1209,24 +1154,17 @@ mod tests {
 		(all[0].0.clone(), asked.get())
 	}
 
-	/// The gate before a job's command held nothing, so it is not blamed where
-	/// nothing else is known; any other name from before is better than none.
+	/// A shell may have become the test since it was first seen, so its first
+	/// name is never said where the system does not tell the present one.
 	#[test]
-	fn the_gate_is_never_said_to_have_held_the_memory() {
-		let none = |_, _| Names::new();
-		assert_eq!(called("sh", none).0, "sh");
-		assert_eq!(called("foreman-of-a-long-name", none).0, "");
-		assert_eq!(called("foreman-of-a-lo", none).0, "", "Linux cuts it");
-		assert_eq!(called("foreman", none).0, "foreman", "it is another");
+	fn a_name_from_before_is_never_said() {
+		assert_eq!(called(|_, _| Names::new()).0, "");
 		let now = |start, name: &str| {
 			Names::from([(std::process::id(), (start, name.to_owned()))])
 		};
-		assert_eq!(called("sh", |_, start| now(start, "tests")).0, "tests");
-		let other = called("sh", |_, start| now(start + 1, "other"));
-		assert_eq!(other.0, "sh", "its number is another's since");
-		// A job that runs foreman itself is told so by the system.
-		let own = "foreman-of-a-long-name";
-		assert_eq!(called(own, |_, start| now(start, own)).0, own);
+		assert_eq!(called(|_, start| now(start, "tests")).0, "tests");
+		let other = called(|_, start| now(start + 1, "other"));
+		assert_eq!(other.0, "", "its number is another's since");
 	}
 
 	/// What Windows does not tell of has ended.
@@ -1239,28 +1177,15 @@ mod tests {
 				.into_iter()
 				.collect()
 		};
-		assert_eq!(called("sh", later), ("tests".to_owned(), 2));
+		assert_eq!(called(later), ("tests".to_owned(), 2));
 		// However long an answer takes, the time in all is what counts.
 		let slow = |_, _| {
 			thread::sleep(CALLED_WITHIN);
 			Names::new()
 		};
-		assert_eq!(called("sh", slow), ("sh".to_owned(), 1));
-		let (_, asked) = called("sh", |_, _| Names::new());
+		assert_eq!(called(slow), (String::new(), 1));
+		let (_, asked) = called(|_, _| Names::new());
 		assert!((2..=5).contains(&asked), "{asked}");
 		assert!(CALLED_WITHIN <= Duration::from_millis(50));
-	}
-
-	/// The gate is this very program, by the name that the system tells of it.
-	#[cfg(unix)]
-	#[test]
-	fn the_gate_is_known_by_its_name() {
-		let pid = std::process::id();
-		let mut family = Family::of(pid, "none", &[]).expect("it is told");
-		family.look();
-		family.members.retain(|it, _| *it == pid);
-		assert!(!family.members[&pid].name.is_empty());
-		let all = family.called(|_| Names::new());
-		assert_eq!(all[0].0, "");
 	}
 }
