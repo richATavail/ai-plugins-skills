@@ -24,8 +24,8 @@
       "description": "For work with many agents: see in a terminal where each piece stands, keep a plan that updates as work lands, and have builds and tests take turns within your computer's memory. Brings ledger-pane and adversarial-review with it.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.12.0/foreman.zip",
-        "sha256": "ce978bf4360edee94f9845eb7855aab2c4865168ddc0a5dbc69e1b551074358b"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.13.0/foreman.zip",
+        "sha256": "6c1f084d11a6996ad6d88c69c202be17b3cb779975ffe3624fee25862270ef55"
       }
     },
     {
@@ -33,8 +33,8 @@
       "description": "Keeps the decisions Claude asks you for, and your tickets from any tracker, across sessions: in a pane beside the chat and in any terminal.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.13.0/ledger-pane.zip",
-        "sha256": "b7de5e04d50c69b166008378fe8436604571b891410ae95a243b196a87be302b"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.14.0/ledger-pane.zip",
+        "sha256": "9abf0f41b837d6815a9ba6e70147fda0dac58599d22b6f82a098b18b5ee94081"
       }
     }
   ]
