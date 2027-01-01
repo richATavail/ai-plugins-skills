@@ -9,7 +9,7 @@ export type AskedQuestion = {
   options: string[]
   // The person's answer; null when they left it unanswered.
   answer: string | null
-  // What they wrote in place of answering it, which settles nothing by itself; null when nothing.
+  // What they wrote where they did not answer it, which settles nothing by itself; null when nothing.
   said: string | null
 }
 
@@ -19,35 +19,56 @@ export type AskedQuestion = {
  * multi-select's options joined by commas; a question left out of it was
  * not answered. A dialog that was refused or dismissed answered nothing.
  *
+ * A note is what they typed beside one question, and goes with that one. With an
+ * answer it may be the condition on which that holds, so it is kept in it.
+ *
  * `response` is what they wrote in place of picking. It is on the whole dialog
  * and may ask something back, so it goes with each question left unanswered and
  * answers none. Where none was, it goes with each answer, so as not to be lost.
+ * The topic question counts for that, though it is not listed: words that may be
+ * about it are left out of a decision.
+ *
+ * Where the dialog ran out of time, neither was sent, so neither is read.
  */
 export const askedQuestions = (
   questions: readonly { question: string; header?: string; options?: readonly { label: string }[] }[],
-  answers: Readonly<Record<string, unknown>> | undefined,
-  response?: string,
+  dialog: DialogResult | undefined,
 ): AskedQuestion[] => {
-  const asked = questions.filter(one => !isTopicQuestion(one)).map(one => ({ one, answer: wordsOf(answers?.[one.question]) }))
-  const written = wordsOf(response)?.trim() ?? null
-  const isAllAnswered = asked.every(({ answer }) => answer !== null)
+  const answerTo = (one: { question: string }): string | null => wordsOf(dialog?.answers?.[one.question])
+  const isSent = dialog?.afkTimeoutMs === undefined
+  const written = isSent ? trimmed(dialog?.response) : null
+  const isAllAnswered = questions.every(one => answerTo(one) !== null)
 
-  return asked.map(({ one, answer }) => ({
-    title: one.question,
-    options: (one.options ?? []).map(option => option.label),
-    answer: answer !== null && written !== null && isAllAnswered ? `${answer} (also wrote: ${written})` : answer,
-    said: answer === null ? written : null,
-  }))
+  return questions.filter(one => !isTopicQuestion(one)).map(one => {
+    const answer = answerTo(one)
+    const note = isSent ? trimmed(noteIn(dialog?.annotations?.[one.question])) : null
+    const words = [note, answer === null || isAllAnswered ? written : null].filter(said => said !== null)
+
+    return {
+      title: one.question,
+      options: (one.options ?? []).map(option => option.label),
+      answer: answer === null ? null : [answer, ...words.map(said => `(also wrote: ${said})`)].join(' '),
+      said: answer === null && words.length > 0 ? words.join('\n') : null,
+    }
+  })
 }
 
 /** What a field of the dialog's result says, as it stands there; null where it says nothing. */
 const wordsOf = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
+
+/** The same without the space around it, for what the person typed. */
+const trimmed = (value: unknown): string | null => wordsOf(value)?.trim() ?? null
+
+/** The note in what the dialog's result holds on one question, whatever its shape, which the tool's types leave open. */
+const noteIn = (annotation: unknown): unknown => (annotation as { notes?: unknown } | null | undefined)?.notes
 
 /** What came of a dialog, as far as the plugin reads it. */
 export type DialogResult = {
   answers?: Readonly<Record<string, unknown>>
   // What the person wrote in place of picking an option.
   response?: string
+  // By a question's text, what they typed beside it, as `notes`.
+  annotations?: Readonly<Record<string, unknown>>
   // Whether they asked for other questions instead.
   followUp?: boolean
   // Set where it ran out of time.
@@ -74,7 +95,8 @@ export const isMalformed = (outcome: { isError?: boolean | undefined; result?: u
 export const isAnswered = (result: DialogResult | undefined): boolean =>
   result !== undefined &&
   result.afkTimeoutMs === undefined &&
-  (result.followUp === true || [result.response, ...Object.values(result.answers ?? {})].some(answer => typeof answer === 'string' && answer.trim() !== ''))
+  (result.followUp === true ||
+    [result.response, ...Object.values(result.answers ?? {}), ...Object.values(result.annotations ?? {}).map(noteIn)].some(said => wordsOf(said) !== null))
 
 /**
  * The topic question's chip and wording. The plugin asks Claude to put it

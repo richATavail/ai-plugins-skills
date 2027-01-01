@@ -11,7 +11,7 @@ describe('questions the dialog put', () => {
   // An answered question is a settled decision; an unanswered one is still
   // waiting on the person and must stay open in the ledger.
   test('answered questions carry their answer, unanswered ones none', () => {
-    expect(askedQuestions(questions, { 'Which store?': 'SQLite' })).toEqual([
+    expect(askedQuestions(questions, { answers: { 'Which store?': 'SQLite' } })).toEqual([
       { title: 'Which store?', options: ['SQLite', 'JSON'], answer: 'SQLite', said: null },
       { title: 'Which keys?', options: ['r', 'd'], answer: null, said: null },
     ])
@@ -20,22 +20,68 @@ describe('questions the dialog put', () => {
   // A refused or dismissed dialog has no answers at all.
   test('a dialog with no answers leaves every question open', () => {
     expect(askedQuestions(questions, undefined).map(one => one.answer)).toEqual([null, null])
-    expect(askedQuestions(questions, { 'Which store?': '  ' })[0]?.answer).toBeNull()
+    expect(askedQuestions(questions, { answers: { 'Which store?': '  ' } })[0]?.answer).toBeNull()
   })
 
   // Written in place of picking, they are on the whole dialog and may ask
   // something back: they decide nothing, and go where an answer is missing.
   test('words of their own stand with what was left unanswered', () => {
-    const asked = askedQuestions(questions, { 'Which store?': 'SQLite' }, ' The keys can wait. ')
+    const asked = askedQuestions(questions, { answers: { 'Which store?': 'SQLite' }, response: ' The keys can wait. ' })
     expect(asked.map(({ answer, said }) => [answer, said])).toEqual([['SQLite', null], [null, 'The keys can wait.']])
-    expect(askedQuestions(questions, {}, 'Why ask?').map(({ answer, said }) => [answer, said])).toEqual([[null, 'Why ask?'], [null, 'Why ask?']])
-    expect(askedQuestions(questions, {}, ' \n').map(one => one.said)).toEqual([null, null])
+    expect(askedQuestions(questions, { answers: {}, response: 'Why ask?' }).map(({ answer, said }) => [answer, said])).toEqual([[null, 'Why ask?'], [null, 'Why ask?']])
+    expect(askedQuestions(questions, { answers: {}, response: ' \n' }).map(one => one.said)).toEqual([null, null])
   })
 
   // With every question answered, no open one is there to hold them.
   test('words beside answers to all go with each answer', () => {
-    const asked = askedQuestions(questions, { 'Which store?': 'SQLite', 'Which keys?': 'r' }, 'For now.')
+    const asked = askedQuestions(questions, { answers: { 'Which store?': 'SQLite', 'Which keys?': 'r' }, response: 'For now.' })
     expect(asked.map(({ answer, said }) => [answer, said])).toEqual([['SQLite (also wrote: For now.)', null], ['r (also wrote: For now.)', null]])
+  })
+
+  // The words may be about the topic question, so they are put with an answer
+  // only where that one was answered as well.
+  test('words beside an unanswered topic question go with no answer', () => {
+    const topic = { question: TOPIC_QUESTION, header: TOPIC_HEADER, options: [] }
+    const put = [topic, { question: 'Which store?', options: [] }]
+    const said = (answers: Record<string, string>) => askedQuestions(put, { answers, response: 'Put it under Parser' }).map(one => [one.answer, one.said])
+    expect(said({ 'Which store?': 'SQLite' })).toEqual([['SQLite', null]])
+    expect(said({ 'Which store?': 'SQLite', [TOPIC_QUESTION]: ' ' })).toEqual([['SQLite', null]])
+    expect(said({ 'Which store?': 'SQLite', [TOPIC_QUESTION]: 'Parser' })).toEqual([['SQLite (also wrote: Put it under Parser)', null]])
+    // A decision left unanswered holds them, as without the topic question.
+    expect(said({})).toEqual([[null, 'Put it under Parser']])
+    expect(askedQuestions([topic], { answers: {}, response: 'Parser work' })).toEqual([])
+  })
+
+  // A note is on one question, so it needs no guess: it goes with that one only.
+  test('a note goes with the question it was written beside', () => {
+    const annotations = { 'Which store?': { notes: ' only until March ', preview: 'a table' } }
+    const said = (dialog: object) => askedQuestions(questions, { annotations, ...dialog }).map(one => [one.answer, one.said])
+    expect(said({ answers: { 'Which store?': 'SQLite', 'Which keys?': 'r' } })).toEqual([['SQLite (also wrote: only until March)', null], ['r', null]])
+    expect(said({ answers: { 'Which store?': 'SQLite' } })).toEqual([['SQLite (also wrote: only until March)', null], [null, null]])
+    expect(said({ answers: { 'Which keys?': 'r' } })).toEqual([[null, 'only until March'], ['r', null]])
+    // With words on the whole dialog too, both are there and can be told apart.
+    expect(said({ answers: { 'Which store?': 'SQLite', 'Which keys?': 'r' }, response: 'For now.' })).toEqual([
+      ['SQLite (also wrote: only until March) (also wrote: For now.)', null],
+      ['r (also wrote: For now.)', null],
+    ])
+    expect(said({ answers: {}, response: 'For now.' })).toEqual([[null, 'only until March\nFor now.'], [null, 'For now.']])
+  })
+
+  // The tool's types say nothing of what an annotation holds.
+  test('an annotation without words is no note', () => {
+    for (const one of [undefined, null, 'notes', {}, { notes: ' ' }, { notes: 3 }, { preview: 'a table' }]) {
+      const asked = askedQuestions(questions, { answers: { 'Which store?': 'SQLite' }, annotations: { 'Which store?': one, 'Which keys?': one } })
+      expect(asked.map(({ answer, said }) => [answer, said])).toEqual([['SQLite', null], [null, null]])
+    }
+  })
+
+  // The person went away, and may not have been done: what stood there was
+  // never sent, so it is nobody's.
+  test('of a dialog that ran out of time no words are read', () => {
+    const left = { response: 'yes but only if', annotations: { 'Which store?': { notes: 'until' }, 'Which keys?': { notes: 'until' } }, afkTimeoutMs: 60_000 }
+    for (const answers of [{}, { 'Which store?': 'SQLite' }, { 'Which store?': 'SQLite', 'Which keys?': 'r' }]) {
+      expect(askedQuestions(questions, { ...left, answers })).toEqual(askedQuestions(questions, { answers }))
+    }
   })
 })
 

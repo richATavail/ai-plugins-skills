@@ -552,10 +552,9 @@ describe('capture', () => {
 
   // Some of Claude Code's dialogs give what was written in place of a pick
   // apart from the answers. It may ask something back, so it settles nothing.
-  for (const [how, extra, source] of [
-    ['', {}, 'question'],
-    [' and asked for other questions', { followUp: true }, 'question'],
-    [' and the dialog ran out of time', { afkTimeoutMs: 60_000 }, 'timeout'],
+  for (const [how, extra] of [
+    ['', {}],
+    [' and asked for other questions', { followUp: true }],
   ] as const) {
     test(`what the person wrote in place of picking stands with the question${how}`, async ($, on) => {
       const calls = world(on, empty)
@@ -567,11 +566,58 @@ describe('capture', () => {
       expect(others).toEqual([])
       expect(script).toMatch(/"status":"open"/)
       expect(script).toMatch(/"resolution":null/)
-      expect(script).toContain(`"source":"${source}"`)
+      expect(script).toContain('"source":"question"')
       // In the one transaction, so that neither is there without the other.
       expect(script).toMatch(/"action":"replied","detail":"Neither: use Postgres"/)
     })
   }
+
+  // The person went away in the middle of it. A reply in the ledger is their
+  // answer, by which others may act, so what was never sent must not be one.
+  test('what stood in a dialog that ran out of time is not recorded', async ($, on) => {
+    const calls = world(on, empty)
+    const annotations = { 'Which store?': { notes: 'yes but only if' }, 'Which copy?': { notes: 'yes but only if' } }
+    on('tool.call', { tool: 'AskUserQuestion' }, () => ({
+      result: { questions: [], answers: { 'Which copy?': 'JSON' }, response: 'yes but only if', annotations, afkTimeoutMs: 60_000 },
+    }))
+    await start($)
+
+    await $.tool.call({ tool: 'AskUserQuestion', questions: [asking('Which store?', 'Store'), asking('Which copy?', 'Copy')] })
+    const [store] = recordedIn(calls, 'Which store?')
+    expect(store).toMatch(/"status":"open"/)
+    expect(store).toContain('"source":"timeout"')
+    expect(recordedIn(calls, 'Which copy?')[0]).toMatch(/"resolution":"JSON"/)
+    expect(calls.sql.some(sql => sql.includes('"action":"replied"') || sql.includes('yes but only if'))).toBe(false)
+  })
+
+  // Typed beside a pick, it may be the condition on which the pick holds.
+  test('a note beside a pick is kept with the answer, and one without a pick with the question', async ($, on) => {
+    const calls = world(on, empty)
+    on('tool.call', { tool: 'AskUserQuestion' }, () => ({
+      result: { questions: [], answers: { 'Which store?': 'SQLite' }, annotations: { 'Which store?': { notes: 'only until March' }, 'Which copy?': { notes: 'ask Ops' } } },
+    }))
+    await start($)
+
+    await $.tool.call({ tool: 'AskUserQuestion', questions: [asking('Which store?', 'Store'), asking('Which copy?', 'Copy')] })
+    expect(recordedIn(calls, 'Which store?')[0]).toMatch(/"resolution":"SQLite \(also wrote: only until March\)"/)
+    const [copy] = recordedIn(calls, 'Which copy?')
+    expect(copy).toMatch(/"status":"open"/)
+    expect(copy).toMatch(/"action":"replied","detail":"ask Ops"/)
+  })
+
+  // They may be about the topic, and may ask something back: a topic made of
+  // them, or a decision that holds them, would be a guess.
+  test('words beside an unanswered topic question are left out', async ($, on) => {
+    const calls = world(on, empty)
+    on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: { questions: [], answers: { 'Which store?': 'SQLite' }, response: 'Put it under Parser' } }))
+    await start($)
+
+    const topic = asking('Which ledger topic should this session belong to?', 'Topic')
+    await $.tool.call({ tool: 'AskUserQuestion', questions: [topic, asking('Which store?', 'Store')] })
+    expect(recordedIn(calls, 'Which store?')[0]).toMatch(/"resolution":"SQLite"/)
+    expect(calls.sql.some(sql => sql.includes('Put it under Parser') || sql.includes('INSERT INTO topics'))).toBe(false)
+    expect(calls.sql.some(sql => sql.includes('topic_asked_at = COALESCE'))).toBe(true)
+  })
 
   test('with one question answered, what the person wrote stands with the other', async ($, on) => {
     const calls = world(on, empty)
@@ -632,6 +678,21 @@ describe('capture', () => {
     expect(recorded).not.toMatch(/"resolution":"SQLite"/)
   })
 
+  // A note of Claude's comes back the same way, and would be read as the person's.
+  test('a note that Claude filled in itself is not recorded', async ($, on) => {
+    const calls = world(on, empty)
+    on('tool.call', { tool: 'AskUserQuestion' }, (_$, e) => ({
+      result: { questions: [], answers: { 'Which store?': 'SQLite' }, annotations: (e as { annotations?: object }).annotations ?? {} },
+    }))
+    await start($)
+
+    const annotations = { 'Which store?': { notes: 'small' }, 'Which copy?': { notes: 'small' } }
+    await $.tool.call({ tool: 'AskUserQuestion', questions: [asking('Which store?', 'Store'), asking('Which copy?', 'Copy')], annotations } as never)
+    expect(recordedIn(calls, 'Which store?')[0]).toMatch(/"resolution":"SQLite"/)
+    expect(recordedIn(calls, 'Which copy?')[0]).toMatch(/"status":"open"/)
+    expect(calls.sql.some(sql => sql.includes('small'))).toBe(false)
+  })
+
   // Which topic a session belongs to is the person's choice, not Claude's.
   test('a topic that Claude filled in itself files the session nowhere', async ($, on) => {
     const calls = world(on, sql => (sql.includes('SELECT id FROM topics') ? '[{"id":"T-0001"}]' : ''))
@@ -656,10 +717,10 @@ describe('capture', () => {
     expect(recorded).toMatch(/"resolution":"SQLite"/)
   })
 
-  // Only the answers are left out; the person is asked what Claude asked.
+  // Only the answers and notes are left out; the person is asked what Claude asked.
   // A ledger that cannot be opened must not let them through either.
   for (const [how, answer] of [['', empty], [' where the ledger cannot be opened', () => null]] as const) {
-    test(`a question goes on without Claude’s answers, and is otherwise as it was${how}`, async ($, on) => {
+    test(`a question goes on without Claude’s answers and notes, and is otherwise as it was${how}`, async ($, on) => {
       world(on, answer)
       const got: Record<string, unknown>[] = []
       on('tool.call', { tool: 'AskUserQuestion' }, (_$, e) => {
@@ -668,17 +729,20 @@ describe('capture', () => {
       })
       await start($)
 
-      const { answers, ...asked } = {
+      const { answers, annotations, ...asked } = {
         ...filledIn('Which store?', 'Store', 'SQLite'),
         annotations: { 'Which store?': { notes: 'small' } },
         metadata: { source: 'remember' },
       }
+      await $.tool.call({ ...asked, answers, annotations })
+      // Each by itself, and neither.
       await $.tool.call({ ...asked, answers })
+      await $.tool.call({ ...asked, annotations })
       await $.tool.call(asked)
-      expect(got).toHaveLength(2)
+      expect(got).toHaveLength(4)
       for (const one of got) {
         expect(one).toMatchObject(asked)
-        expect('answers' in one).toBe(false)
+        expect('answers' in one || 'annotations' in one).toBe(false)
       }
     })
   }
@@ -3706,6 +3770,7 @@ describe('answering a decision from the pane', () => {
     ['words of their own', { answers: {}, response: 'Neither' }, false, true],
     ['words that Claude took as settling it', { answers: {}, response: 'Neither' }, true, false],
     ['words that they had not sent', { answers: {}, response: 'Neither', afkTimeoutMs: 60_000 }, false, false],
+    ['a note and no pick', { answers: {}, annotations: { 'Which way?': { notes: 'Neither' } } }, false, true],
     ['a pick', { answers: { 'Which way?': '(a) Up' }, response: 'For now' }, false, false],
     ['nothing', { answers: {} }, false, false],
   ] as const) {
@@ -7674,7 +7739,9 @@ describe('the questions for the agent, given to it', () => {
       ['answered', { result: { questions: [], answers: { 'Which?': 'A' } } }, true],
       ['answered with words of their own', { result: { questions: [], answers: {}, response: 'Neither: do C' } }, true],
       ['answered by asking for other questions', { result: { questions: [], answers: {}, followUp: true } }, true],
-      ['whose words ran out of time', { result: { questions: [], answers: {}, response: 'A', followUp: true, afkTimeoutMs: 60_000 } }, false],
+      ['answered with a note alone', { result: { questions: [], answers: {}, annotations: { 'Which?': { notes: 'Neither: do C' } } } }, true],
+      ['whose words ran out of time', { result: { questions: [], answers: {}, response: 'A', annotations: { 'Which?': { notes: 'A' } }, followUp: true, afkTimeoutMs: 60_000 } }, false],
+      ['left with an empty note', { result: { questions: [], answers: {}, annotations: { 'Which?': { notes: ' ' } } } }, false],
       ['left with empty words', { result: { questions: [], answers: {}, response: ' ', followUp: false } }, false],
       ['that ran out of time', { result: { questions: [], answers: { 'Which?': 'A' }, afkTimeoutMs: 60_000 } }, false],
       ['left without an answer', { result: { questions: [], answers: {} } }, false],

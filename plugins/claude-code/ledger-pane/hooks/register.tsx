@@ -1274,7 +1274,7 @@ async function answerTopic($: EngineInterface, current: SessionKey, name: string
  * or open when they left it unanswered. Claude saw the answers, so these
  * are not told back to it. The topic question is acted on, not recorded.
  *
- * What they wrote in place of picking is kept with an open one, for Claude to
+ * What they wrote without answering it is kept with an open one, for Claude to
  * judge. It has read the words but knows neither the decision's ID nor that it is
  * open, so it is asked to settle it as the turn ends ({@link remind}).
  */
@@ -1289,7 +1289,7 @@ async function captureQuestions(
   const named = topicAnswer(questions, dialog?.answers, isIdleTimeout)
   if (named !== undefined) await answerTopic($, current, named)
   const run = runner($)
-  for (const asked of askedQuestions(questions, dialog?.answers, dialog?.response)) {
+  for (const asked of askedQuestions(questions, dialog)) {
     const id = await store.openDecision(
       run,
       {
@@ -1307,8 +1307,7 @@ async function captureQuestions(
       'agent',
       now(),
     )
-    // Not of words that a dialog running out of time gave: the person may not have been done.
-    if (asked.said === null || isIdleTimeout) continue
+    if (asked.said === null) continue
     const answered: AsRead = { project: current.project, tracker: '', id, raiser: sessionId, editedAt: null }
     toSettle = { decisions: [...(toSettle?.decisions ?? []), answered], isTurnOver: false }
   }
@@ -4245,10 +4244,10 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     if (e.tool !== 'AskUserQuestion') return next(e)
-    // The input has `answers` too, for the dialog to fill. Claude may fill it itself, and where a hook of the person's hands
-    // the input back, Claude Code asks nobody and gives that as the result, in which it cannot be told from an answer.
-    const { answers: filledIn, ...asked } = e
-    const result = await next(filledIn === undefined ? e : asked)
+    // The input has `answers` and `annotations` too, for the dialog to fill. Claude may fill them itself, and where a hook of the
+    // person's hands the input back, Claude Code asks nobody and gives them as the result, in which nothing tells whose they are.
+    const { answers, annotations, ...asked } = e
+    const result = await next(answers === undefined && annotations === undefined ? e : asked)
     // The person never saw it, and Claude asks again.
     if (isMalformed(result)) return result
     const answered = 'deny' in result ? undefined : (result.result as DialogResult)

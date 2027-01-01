@@ -270,7 +270,7 @@ person's own words.
 
 Items are written to the ledger session linked to the Claude Code
 session that captured them. Every capture hook passes the call on
-unconditionally, as it came but for the one field of §4.2, and swallows
+unconditionally, as it came but for the two fields of §4.2, and swallows
 its own failures into the debug log: a broken ledger must never block,
 alter or fail a tool call.
 
@@ -323,23 +323,34 @@ decision: each question left unanswered is recorded `open`, with the words as a
 reply of the person's (§5.6), in one transaction. Claude has read them as the
 dialog's result, so they are not sent to it. But it knows neither the decision's
 ID nor that it is open, so once the turn has ended it gets the reminder of §5.6,
-unless the decision is settled by then. Where the dialog ran out of time the
-words are kept, but nobody is reminded, since the person may not have been done.
-Where every question was answered as well, the words go into each resolution:
-`SQLite (also wrote: only for now)`.
+unless the decision is settled by then. Where every question was answered as
+well, the words go into each resolution: `SQLite (also wrote: only for now)`.
+Words that may be about the topic question are left out: where that is the only
+one unanswered they stay out of the ledger, since they may ask something back
+and a topic made of them would be a guess, and Claude has read them.
+
+**What the person types beside a question** comes as its `notes` in the result's
+`annotations`. It is about that question alone: with an answer it goes into the
+resolution, `SQLite (also wrote: only until March)`, and without one it stands
+with the open question as the words above do. Where there are words on the whole
+dialog too, the note comes first and each is kept apart. A note on the topic
+question is not kept.
+
+**Where the dialog ran out of time,** neither is read. They were never sent, and
+in the ledger they would be the person's answer, by which others may act.
 
 **A call that Claude Code refuses as malformed** is not recorded: it is checked
 before a dialog is shown, and Claude sends it again. Its result is an error whose
 text begins with `InputValidationError`. A dialog left with Esc gives an error
 too, in other words, and its questions are recorded `open`.
 
-The tool's input has a field `answers` as well, meant for the dialog to
-fill. Claude can fill it in itself, and with some hooks of the person's
-Claude Code then shows no dialog and returns those answers as the result
-(§13). The result does not say whose they are, so the hook leaves
-`answers` out of the call before it goes on, also while the ledger cannot
-be opened. It changes nothing else in a call, and one without `answers`
-goes on as it is. Comparing the result with what Claude filled in would
+The tool's input has the fields `answers` and `annotations` as well, meant
+for the dialog to fill. Claude can fill them in itself, and with some hooks
+of the person's Claude Code then shows no dialog and returns them as the
+result (§13). The result does not say whose they are, so the hook leaves
+both out of the call before it goes on, also while the ledger cannot be
+opened. It changes nothing else in a call, and one without either goes on as
+it is. Comparing the result with what Claude filled in would
 not do: the person may pick the same. An answer that another hook or a
 program gives of its own counts as the person's, since it may have asked
 them in a window of its own.
@@ -1834,6 +1845,11 @@ was written.
   ledger's hook passed the call on without them, the result's `answers` was
   empty. A plain `claude -p` is not offered the tool. §4.2 follows from
   this.
+- **Notes that Claude fills in.** The tool's types have `annotations` in the input
+  and in the result, by question text, with `notes` in each. Seen on 2.1.358, with
+  such a hook: a note of Claude's came back in the result, and did not once the
+  ledger's hook left it out. A note that a program gave with its answer came back
+  too. `questions` is the only other field in both; `metadata` is in the input alone.
 - **Words in place of a pick, and refused calls.** Seen on Claude Code
   2.1.358. The terminal's dialog has `Type something else`, and what is typed
   there is that question's entry in `answers`, also beside other questions and

@@ -47,7 +47,7 @@ The install may say two things that need nothing of you:
 - **"A hook may approve or rewrite every tool call before you're asked."** Claude Code
   says so of any plugin whose code it cannot check. This one approves none, and changes
   one thing only: where Claude puts a question to you and has filled in the answer
-  itself, that answer is left out, so that it is never recorded as yours. Otherwise it lets
+  or a note on it itself, that is left out, so that it is never recorded as yours. Otherwise it lets
   Claude's shell commands and question dialogs run as they are, with the permissions you
   gave, and reads what came of them, to record beads and your answers. Only its own three
   tools are answered by it.
@@ -121,7 +121,8 @@ Work with Claude as you do. What it asks you and the beads it creates go into th
   your answer, or open when you left a question unanswered. Some of Claude Code's
   dialogs, though not the terminal's, let you write a message in place of picking. The
   question then stays open with your words, and Claude is reminded to settle it
-  if they decide it.
+  if they decide it. A note that you type beside an answer is kept with it. What you
+  had typed in a dialog that closed by itself while you were away is not.
 - **Decisions raised in prose**, which Claude records with the
   `record_decision` tool the plugin gives it: opened before it asks you,
   resolved or dropped once you answer. It can settle a decision of
