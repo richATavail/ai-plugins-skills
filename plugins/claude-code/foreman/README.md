@@ -152,7 +152,7 @@ should have had, or with one that failed, the session is asked once why, and its
 - **`T`, or a click on the topic at the top, picks what the board shows**: [all chats, one chat, or another topic](#several-chats-in-one-project).
   Esc on the board goes back to all.
 - **What work costs** is shown where [Claude is billed by use](#what-work-costs).
-- `p` shows [the plan](#the-plan), `e` the events, with what is still to be done and your standing approvals, `s` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `$` [cost and use](#what-work-costs), `w` [the worktrees](#the-projects-worktrees), `,` [the settings](#seeing-what-is-set), `?` every key of the screen you are on, to press or to click. `?` once more shows the whole help and the versions, also whether a newer foreman was installed since you opened the view.
+- `p` shows [the plan](#the-plan), `e` the events, with what is still to be done and your standing approvals, `s` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `$` [cost and use](#what-work-costs), `w` [the worktrees](#the-projects-worktrees), `,` [the settings](#seeing-what-is-set), `?` every key of the screen you are on, to press or to click, and this version of foreman. `?` once more shows the whole help and the versions of all three tools, also whether a newer foreman was installed since you opened the view.
 - **The keys at the bottom take a second line** where one is too short; in a window of fewer than 24 rows they stay on one. `? all keys` and `q quit` are always there.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.

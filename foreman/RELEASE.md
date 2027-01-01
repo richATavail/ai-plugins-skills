@@ -5,6 +5,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 **New in 0.14.4**
 
 - **When memory runs out, one job is stopped, and never two at once.** Until now two could go in the same moment, or none where a small job ran beside a large one. A `break` job goes first, and else the one furthest over what it expected.
+- **The box with the keys, `?`, says which version of foreman this is.** Until now only the whole help did, behind a second `?`.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew. A job that runs already still goes by the old rule, and while one of those runs, two can still be stopped.
 
