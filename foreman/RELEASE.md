@@ -4,13 +4,13 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.14.3**
 
-- **On a Mac with much memory free, no job is stopped any more for want of memory,** though macOS may go on warning for minutes after a large program has ended. One is stopped only when less than a sixth is free, and macOS has also warned for ten seconds or calls it critical. Until that is over no other job begins.
+- **On a Mac with a sixth or more of its memory free, no job is stopped any more because the computer is short of it.** macOS may go on warning for minutes after a large program has ended, and that alone stopped jobs. Now one is stopped only when less than a sixth is free, and macOS has also warned for ten seconds or calls it critical. While it is so short no other job begins, whatever `wait_minutes` says. The limit of each job, and that of all together, are the same as before.
 - **Close views that you opened before foreman 0.5.0 and never closed.** One in which the ledger or a review was opened, and left open, holds more memory by the hour: one had reached 12 GB after five days. Later versions do not do that.
-- **An agent that handed in, and that only the end of its own shell woke, is no longer told of as silent.** It counts as at work while it gives signs of life, and as over again after that. One that was given something is told of as before.
+- **An agent that handed in, and that only the end of its own shell woke, is no longer told of as silent.** It counts as at work while it gives signs of life, and as over again once it has been silent for too long. One that was given something new is told of as before.
 - **A standing approval is marked as done also where it names a closed `bd` ticket** that is on no row of the plan.
 - **Counts read right:** `2 processes`, and `1 more line`.
 
-After the update, type `/reload-plugins` in every open chat, and open the view anew. A job that runs already still goes by the old rule.
+After the update, type `/reload-plugins` in every open chat, and open the view anew. A job that runs already still goes by the old rule. Your settings and the record stay as they are.
 
 **New in 0.14.2**
 

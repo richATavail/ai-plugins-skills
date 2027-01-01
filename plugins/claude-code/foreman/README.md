@@ -792,7 +792,8 @@ foreman worker forget 3                       # watch it no longer
 ### What it cannot do
 
 - A job goes on when its `foreman run` is paused, as with Ctrl-Z, and ends when that is closed.
-- What is started without `foreman run` is neither in line nor limited. Jobs only [wait for it](#running-builds-and-tests) for a while.
+- What is started without `foreman run` is neither in line nor limited. Jobs only [wait for it](#running-builds-and-tests) for a while,
+  and on a Mac for as long as memory is so short that they would be stopped.
 - It looks several times a second, and once a second at a job that has done nothing for half a minute, so a job can pass its limit
   for a moment before it is stopped. When less than a twelfth of
   all memory is left, foreman stops a job whatever its limit. On a Mac it goes by macOS's own word as well: there it stops one when less
@@ -823,7 +824,7 @@ project's file may choose among Zed, VS Code and its like, the JetBrains IDEs an
 [machine]                       # only in ~/.claude/foreman.toml
 share_gb = 72                   # for all jobs together; without it, three quarters
 cores = 12                      # for all jobs together; without it, all there are
-wait_minutes = 10               # how long a job waits for memory and cores that something else uses; 0 for not at all
+wait_minutes = 10               # how long a job waits for memory and cores that something else uses; 0 for not at all, but for a Mac that is short of memory
 leaves_running = ["sccache"]    # may go on in the background after a job
 
 [limits]
@@ -1245,7 +1246,8 @@ the chat, or nobody, when the question closed by itself.
 
 **Fewer empty wake-ups.** When an agent stops only to wait for its own build, Claude Code wakes the session with a fixed notice.
 foreman holds back that notice and nothing else: whatever an agent says in its own words gets through. If an agent then
-stays silent too long, the session is told.
+stays silent too long, the session is told. One that had handed in, and that only the end of its own shell woke, counts as over again
+instead, and nobody is told.
 
 **Agents that run out of room.** Each agent's line on the state page says how full its context is and at which size it
 compacts, where that is less than its model's window, and how often it did: `context 88k, compacts at 117k (75%), compacted 2×`. The
