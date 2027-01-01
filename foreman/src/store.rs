@@ -613,10 +613,12 @@ PRAGMA user_version = 18;
 ",
 	// The step that only mends with which a piece is to go on, and the one that it
 	// mends for, a line each. Whoever does not know this goes on with the steps
-	// alone.
+	// alone, and does not note that the one that mends was done, so that it may be
+	// done twice: open chats are to be loaded anew before such a piece goes on.
 	//
 	// And when whoever coordinates heard what a run found. They did of those of a
-	// flow that they were told of.
+	// flow that they were told of. An older program notes that on the flow alone,
+	// so what it told may be said once more.
 	"
 ALTER TABLE flows ADD COLUMN begins TEXT;
 ALTER TABLE flow_runs ADD COLUMN told_at INTEGER;
@@ -627,7 +629,8 @@ WHERE ended_at IS NOT NULL AND EXISTS (SELECT 1 FROM flows
 PRAGMA user_version = 19;
 ",
 	// What a review that was made left to be judged: how many findings, and what
-	// its reviewer concluded. Its result stays `failed`, as older programs take
+	// its reviewer concluded, and what is said of both, which `found` has behind the
+	// words of its worker. Its result stays `failed`, as older programs take
 	// it, which know no other word for that.
 	//
 	// And the session that had a job stopped. Whoever does not know this leaves it
@@ -635,6 +638,7 @@ PRAGMA user_version = 19;
 	"
 ALTER TABLE flow_runs ADD COLUMN findings INTEGER;
 ALTER TABLE flow_runs ADD COLUMN concluded TEXT;
+ALTER TABLE flow_runs ADD COLUMN judged TEXT;
 ALTER TABLE jobs ADD COLUMN stopped_by TEXT;
 PRAGMA user_version = 20;
 ",

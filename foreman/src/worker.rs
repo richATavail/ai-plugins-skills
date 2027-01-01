@@ -976,8 +976,7 @@ fn own_news(
 	let said = it.said.as_ref();
 	let said = said.map_or_else(String::new, |it| format!(" Of it: {it}."));
 	let report = own::report(home, it);
-	let judged =
-		flow::judged_beyond(read, it.id, report.as_deref().unwrap_or(""))?;
+	let judged = flow::judged_beyond(read, it.id)?;
 	let report = report.map_or_else(
 		|| " It said nothing.".to_owned(),
 		|it| {

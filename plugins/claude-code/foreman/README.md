@@ -711,7 +711,7 @@ if_failed = "build"
   where it is not the first. Where a step changes the code each time, the piece stops and says so. A file that git does not know yet is not
   seen by this; you are told of such at the end.
 - **Results are read.** A command passes with exit code 0. A step named `review` goes by what adversarial-review recorded: it passes with no
-  finding open, where the reviewer found the change ready and looked at all of it. Of a pair of reviews both count. A review that was made and
+  finding open, where the reviewer found the change ready and looked at all of it, whatever the last word of its agent is. Of a pair of reviews both count. A review that was made and
   left findings has not failed: where no `if_failed` is named, or findings are left after the mend, the piece stops with
   `3 findings to judge` and what the reviewer concluded, and the step has a `!`. They are the session's to judge. It has them mended, or
   settles them in adversarial-review as fixed, deferred or invalid. Once all are settled and the code is still the same, the piece goes on
@@ -730,10 +730,11 @@ if_failed = "build"
   comes, since the piece landed, was dropped or its steps were stopped by the session, it is told of each worker that ended without
   `passed`, also of one whose finding was being mended or had been; of a review also what it left open. Where the session has the piece go
   on past a step that did not pass, the answer to that says what was found there, unless the session has heard it. That goes for a check too.
+  If you have it go on in the view, the session hears of each worker as ever, but not what a check found that it goes past.
 - **A stopped piece goes on by the steps that its kind has now.** So the session can give it another kind, or you can change the workflow:
   what was done of the steps that stay counts. A piece that goes keeps the steps it began with until it is stopped.
 - **The session can have a stopped piece go on with any step,** also with one that only an `if_failed` names. That one gets what the step
-  found at which the piece stopped, and then the piece is judged again. So you can leave out the `if_failed` of a review where the session is
+  found at which the piece stopped, also where the piece has another kind now that lacks this step, and then the piece is judged again. So you can leave out the `if_failed` of a review where the session is
   to see its findings first, and still have them mended by the step that is made for it.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
   what runs; Enter has it go on.

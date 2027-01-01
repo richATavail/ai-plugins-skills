@@ -1538,3 +1538,141 @@ fn what_a_check_found_is_told_where_it_is_passed_over() {
 	let said = goes_on(&site, Some("look")).expect("it goes on");
 	assert!(!said.contains("UNIQUE-fault"), "{said}");
 }
+
+/// What was found where the piece stopped goes to the step that mends, also where
+/// its new kind lacks the step that found it, and where the mend has to be tried
+/// again. That the next step was never done before is not said to be "again".
+#[test]
+fn a_step_that_mends_gets_what_a_step_of_the_old_kind_found() {
+	let site = Site::new();
+	site.set(KINDS);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a1", "A hole.\nfailed");
+	until(&site, "stopped: look failed");
+	becomes(&site, "chore");
+	let said = goes_on(&site, Some("fix")).expect("it goes on");
+	assert!(said.contains("with fix, and then quick is done"), "{said}");
+	assert!(!said.contains("done again"), "{said}");
+	until(&site, "fix mends what was found before quick");
+	assert!(site.file("args.a2").contains("A hole."));
+	ends(&site, "a2", "I could not.\nfailed");
+	until(
+		&site,
+		"stopped: fix did not mend what was found before quick",
+	);
+	goes_on(&site, Some("fix")).expect("it goes on");
+	until(&site, "fix mends");
+	let args = site.file("args.a3");
+	assert_eq!(args.matches("A hole.").count(), 1, "{args}");
+	ends(&site, "a3", "passed");
+	until(&site, "✓ build  ✓ quick  ▶ review");
+}
+
+/// Both kinds have the step that found it, and the new one has another before
+/// that, which was never done. What was found is mended all the same, and both
+/// are done then.
+#[test]
+fn a_step_that_mends_does_so_for_the_step_that_found_it() {
+	let site = Site::new();
+	site.set(KINDS);
+	go(&site).expect("it goes");
+	for (id, words) in [
+		("a0", "passed"),
+		("a1", "passed"),
+		("a2", "A hole.\nfailed"),
+	] {
+		news(&site);
+		ends(&site, id, words);
+	}
+	until(&site, "stopped: review failed");
+	becomes(&site, "chore");
+	let said = goes_on(&site, Some("fix")).expect("it goes on");
+	assert!(said.contains("then review is done again"), "{said}");
+	until(&site, "fix mends what review found");
+	assert!(site.file("args.a3").contains("A hole."));
+	ends(&site, "a3", "passed");
+	until(&site, "✓ build  ✓ quick  ▶ review");
+	ends(&site, "a4", "passed");
+	until(&site, "ready to merge");
+}
+
+/// What a review left open is told whole, whatever words its worker's report
+/// shares with it.
+#[test]
+fn a_short_report_cuts_nothing_of_what_a_review_left() {
+	let mends = "run = \"my-reviewer\"\nif_failed = \"build\"\n[steps.last]";
+	let settings = JUDGED.replace("run = \"my-reviewer\"\n[steps.last]", mends);
+	for (report, told_more) in
+		[("passed", false), ("", false), ("passed", true)]
+	{
+		let site = Site::new();
+		site.set(&settings);
+		go(&site).expect("it goes");
+		ends(&site, "a0", "passed");
+		until(&site, "▶ review");
+		let concluded = "not yet: what passed before may lose data";
+		has_review(&site, &review_of(&site, "complete", 3, concluded));
+		ends(&site, "a1", report);
+		until(&site, "build mends what review found");
+		piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+			.expect("it is stopped");
+		if told_more {
+			let more = json!({"action": "tell", "worker": 2, "task": "More."});
+			site.tool("one", "worker", &more).expect("it is told");
+			ends(&site, "a1", "Something else.");
+		}
+		let told = news(&site);
+		let whole = format!(
+			"Its step review: 3 findings to judge. The review r1 left 3 \
+			 findings open. Its reviewer concluded: {concluded}"
+		);
+		assert_eq!(told.contains(&whole), !told_more, "{report:?}: {told}");
+	}
+}
+
+/// A review that was made is no failure, whatever its agent's last word is: with
+/// nothing open and a yes it passed. Of one that saw only a part it is not known
+/// how the rest is.
+#[test]
+fn a_review_that_was_made_has_not_failed_by_its_agents_word() {
+	for is_part in [false, true] {
+		let site = Site::new();
+		site.set(JUDGED);
+		go(&site).expect("it goes");
+		commit(&site.tree, "retry.txt", "once");
+		ends(&site, "a0", "passed");
+		until(&site, "▶ review");
+		let mut review = review_of(&site, "complete", 0, "ready");
+		if is_part {
+			review["paths"] = json!(["retry.txt"]);
+		}
+		has_review(&site, &review);
+		ends(&site, "a1", "I found three, all settled.\nfailed");
+		if is_part {
+			let told = until(&site, "stopped: how review ended is not known");
+			assert!(!told.contains("✗ review"), "{told}");
+		} else {
+			until(&site, "✓ build  ✓ review  ▶ last");
+		}
+	}
+}
+
+/// Nothing was found by a step that was only stopped, and nothing is said of it
+/// to the one that mends.
+#[test]
+fn a_step_that_mends_is_told_of_no_step_that_was_only_stopped() {
+	let site = Site::new();
+	site.set(KINDS);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+		.expect("it is stopped");
+	becomes(&site, "chore");
+	goes_on(&site, Some("fix")).expect("it goes on");
+	until(&site, "fix mends");
+	let args = site.file("args.a2");
+	assert!(!args.contains("Found by the step"), "{args}");
+}

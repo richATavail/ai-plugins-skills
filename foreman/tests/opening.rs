@@ -160,6 +160,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		let nineteenth = "ALTER TABLE flow_runs DROP COLUMN told_at;
 			ALTER TABLE flow_runs DROP COLUMN findings;
 			ALTER TABLE flow_runs DROP COLUMN concluded;
+			ALTER TABLE flow_runs DROP COLUMN judged;
 			ALTER TABLE flows DROP COLUMN begins;";
 		let twentieth = "ALTER TABLE jobs DROP COLUMN stopped_by;";
 		let before = if version < 16 {
@@ -334,6 +335,7 @@ fn old_workers_of_steps_count_as_told() {
 		ALTER TABLE flow_runs DROP COLUMN told_at;
 		ALTER TABLE flow_runs DROP COLUMN findings;
 		ALTER TABLE flow_runs DROP COLUMN concluded;
+		ALTER TABLE flow_runs DROP COLUMN judged;
 		ALTER TABLE flows DROP COLUMN begins;
 		ALTER TABLE jobs DROP COLUMN stopped_by;"
 		.to_owned();
