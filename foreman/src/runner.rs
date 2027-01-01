@@ -256,6 +256,10 @@ struct Running {
 	spared: Vec<String>,
 	/// Which of its processes it left running, by what they are called.
 	left: Vec<String>,
+	/// Why the command that runs now, or ran last, was ended at a limit of
+	/// memory, with what held the most then: `ended at its memory limit: rustc
+	/// held 5.9 GB`. `None` where it was not, or nothing is known to have.
+	most_held: Option<String>,
 	/// The process that ends the job if this one is ended.
 	guard: Option<Guard>,
 	/// What its commands are run with, as it was ordered.
@@ -1218,6 +1222,7 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		ran: Duration::ZERO,
 		spared: plan.settings.leaves_running.clone(),
 		left: Vec::new(),
+		most_held: None,
 		guard,
 		ordered: order.wrap.clone(),
 		wrap: Wrap::default(),
@@ -1808,10 +1813,11 @@ impl Running {
 			});
 			let ended = self.step(step, here, &file, log)?;
 			if ended.exit != 0 || ended.by.is_some() {
-				let how = ended.by.map_or_else(
-					|| format!("exit {}", ended.exit),
-					|by| by.words().to_owned(),
-				);
+				let how = match (&self.most_held, ended.by) {
+					(Some(most_held), _) => most_held.clone(),
+					(None, Some(by)) => by.words().to_owned(),
+					(None, None) => format!("exit {}", ended.exit),
+				};
 				failed.push(format!("{} ({how})", step.text()));
 				all.exit = if is_one { ended.exit } else { 1 };
 			}
@@ -1911,6 +1917,8 @@ impl Running {
 		file: &File,
 		log: &Path,
 	) -> Result<Ended> {
+		// Nothing of the command before is to be said of this one.
+		self.most_held = None;
 		let failed = |error| Trouble::File(log.display().to_string(), error);
 		let output = || file.try_clone().map(Stdio::from).map_err(failed);
 		let is_low = self.wrap.is_low;
@@ -1975,6 +1983,13 @@ impl Running {
 		let stop_with = self.wrap.stop_with.clone();
 		// The guard would else take this runner for gone.
 		wrap::end_with(&stop_with, || self.tell_guard("beat"));
+		// Last in the log, where all who are told how it ended read it. It is
+		// no loss where that cannot be written.
+		if let Some(most_held) = &self.most_held {
+			let mut file = file;
+			let _ =
+				file.write_all(format!("\nforeman: {most_held}\n").as_bytes());
+		}
 		self.cpu_before = self.cpu_ms;
 		self.tell_guard("over");
 		// What had to be ended is not waited for by anyone else.
@@ -2082,6 +2097,13 @@ impl Running {
 				by = by.or(Some(EndedBy::CutOff));
 			}
 			if let Some(by) = by {
+				// Once they are ended nobody can tell any more.
+				if matches!(by, EndedBy::Memory | EndedBy::Share) {
+					let is_build = self.kind == JobKind::Build;
+					let most_held = family.most_held(is_build);
+					self.most_held =
+						most_held.map(|it| format!("{}: {it}", by.words()));
+				}
 				// What grows is not given time to grow on.
 				let is_polite = matches!(
 					by,

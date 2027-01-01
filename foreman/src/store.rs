@@ -38,10 +38,10 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   piece in any number: tickets, sections, files to read, decisions that
 ///   hold it up, and steps left out.
 /// - `agents` are those a session started; the size of an agent's context is
-///   the last that was told, also once it ended. `full_told_at` is when its
-///   session was told that it is nearly full, `compacts_at` the size at which
-///   it compacts where that is less than its model's window, and `keep` what
-///   its session wants kept then.
+///   the last that was told, also once it ended. `full_told_at` is when it was
+///   reminded of its notes as it filled up, and null again once it was
+///   compacted; `compacts_at` the size at which it compacts where that is less
+///   than its model's window, and `keep` what its session wants kept then.
 /// - `workers` are those with a `job` that foreman had Claude Code start in the
 ///   background, and programs that were started outside of a chat and named to
 ///   foreman, which only watches them.
@@ -58,7 +58,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   were mended for one and are in no row.
 /// - `landings` has what each landing lacked: null until somebody looked, and
 ///   empty where all was there.
-/// - `told` has what a session was told once of what it took over.
+/// - `told` has what a session was told once: of what it took over, of full
+///   checks of a commit that is behind, and of agents compacted often.
 /// - `happened` has what the person can look back on.
 const SCHEMA: &str = "
 CREATE TABLE sessions (

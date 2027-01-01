@@ -373,12 +373,15 @@ and, in Claude Code's `/config`, "Push when Claude decides". Without Remote Cont
 
 - Claude is asked to send it as it records the decision. If it did not, and a minute later the decision still waits and you wrote nothing
   in the chat since, Claude is woken for it, once, also in the middle of its work. If it does not send it then either, it is let go.
+  A session in the background (`claude --bg`) does the same, but `claude -p` tells you of nothing.
 - While you are at the terminal none is sent, and Claude is not woken. If you leave without an answer, it is woken for it then. Claude
   Code goes by whether the chat's window has the focus, so click on another window before you go. If you come back after Claude was
   woken and before it sends the notification, none is sent, and you are not told of that decision again once you leave.
-- A message of yours in the chat calls off the waking. One that Claude was already asked for may still come.
+- A message of yours in the chat calls off the waking, and so does `/clear`, or going on with another conversation. One that Claude was
+  already asked for may still come, also after you answered the decision in the pane or the terminal view.
 - Several become one, and the plugin asks for at most one in ten minutes from each chat; one that you called off, or that Claude could
-  not be woken for, does not count. After `/reload-plugins`, nobody sees any more to what still waited; `/ledger notifications` names it.
+  not be woken for, does not count, unless the request for it reaches Claude only afterwards. After `/reload-plugins`,
+  nobody sees any more to what still waited; `/ledger notifications` names it.
 - It costs a little usage, as Claude makes the call, and a turn where it has to be woken. The plugin never keeps Claude
   waiting for it.
 - Before it wakes Claude, the plugin tries to send one itself, which shows whether you are at the terminal. Those do not reach the phone,

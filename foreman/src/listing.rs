@@ -162,7 +162,8 @@ fn about(path: &[&str]) -> Option<&'static str> {
 			 end."
 		}
 		["agents", "full_percent"] => {
-			"How full an agent's context is when its session is told."
+			"How full an agent's context is when it is reminded to keep a note, \
+			 and shown in another color."
 		}
 		["agents", "without_notes"] => {
 			"The types of agent that get no notes of earlier ones on their \

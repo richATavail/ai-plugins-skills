@@ -21,13 +21,20 @@ type World = {
   // What the program was asked, and how it answers; a thrown error is its refusal.
   asks: { what: string; given: Record<string, unknown> }[]
   answer: (what: string, given: Record<string, unknown>) => unknown
+  // Whether Claude Code does not say which agents there are.
+  isListLost?: boolean
   // The prompts that went in, and why none does, when none does.
   prompts: string[]
+  // What was added to the conversation of an agent, or of the session, and why that fails.
+  appended: { to: string | undefined; text: string }[]
+  refusal: string | null
+  // What such an addition waits for before it is in.
+  hold?: Promise<void>
   drop: string | null
   // What each compaction was to keep, and how one ends.
   compacted: (string | undefined)[]
   compact: () => { skip: string } | { messages: (typeof SUMMARY)[] }
-  agents: { id: string; tokenCount: number; taskStatus: string; status?: string; cost?: { usd: number } }[]
+  agents: { id: string; tokenCount: number; taskStatus: string; status?: string; contextWindowSize?: number; cost?: { usd: number } }[]
   // The tasks that agents were started with.
   spawned: string[]
   // The session that the process is at.
@@ -49,6 +56,8 @@ const world = (part: Partial<World> = {}): World => ({
   asks: [],
   answer: what => ({ tick: { orchestrates: true, news: [] }, agents: { orchestrates: true }, compacted: { text: 'THE PAGE' } })[what] ?? { text: `${what} done` },
   prompts: [],
+  appended: [],
+  refusal: null,
   drop: null,
   compacted: [],
   compact: () => ({ messages: [SUMMARY] }),
@@ -98,7 +107,10 @@ function stand(on: On, it: World) {
     return { model: 'claude-opus-5-6', agentId: 'a1' }
   })
   on('agent.report', (_$, e) => ({ text: e.text }))
-  on('agent.list', () => ({ value: it.agents.map(agent => ({ ...agent, description: 'x', cwd: `${ROOT}-side`, type: 'general-purpose' })) as never }))
+  on('agent.list', () => {
+    if (it.isListLost === true) throw new Error('no list')
+    return { value: it.agents.map(agent => ({ ...agent, description: 'x', cwd: `${ROOT}-side`, type: 'general-purpose' })) as never }
+  })
   on('session.compact', (_$, e) => {
     it.compacted.push(e.instructions)
     return it.compact()
@@ -108,13 +120,20 @@ function stand(on: On, it: World) {
     it.prompts.push([e.text, ...(e.context ?? [])].join(' + '))
     return { text: e.text }
   })
-  on('process.run', (_$, e) => {
+  on('session.append', async (_$, e, next) => {
+    if (it.refusal !== null) return { deny: it.refusal }
+    const [part] = (e.message as { content: { text: string }[] }).content
+    it.appended.push({ to: e.agentId, text: part?.text ?? '' })
+    await it.hold
+    return next(e)
+  })
+  on('process.run', async (_$, e) => {
     const [, , what = ''] = e.argv
     const given = JSON.parse(e.init?.stdin ?? '{}') as Record<string, unknown>
     it.asks.push({ what, given })
     const said = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
     try {
-      return said(0, JSON.stringify(it.answer(what, given)))
+      return said(0, JSON.stringify(await it.answer(what, given)))
     } catch (error) {
       return said(1, '', `foreman: ${(error as Error).message}\n`)
     }
@@ -409,6 +428,185 @@ test('an agent is compacted with words on what to keep, and at any rate', async 
   expect(it.compacted).toEqual(['Keep the task.', 'Be short.\n\nKeep the task.', undefined])
 })
 
+/** A session with an agent at work, to which the program has something to say once. */
+const reminding = (part: Partial<World> = {}): World => {
+  let remind = [{ id: 'a1', text: 'foreman: 72% full' }]
+  const answer = (what: string) => {
+    const now = remind
+    if (what === 'tick') remind = []
+    return what === 'tick' ? { orchestrates: true, news: [], remind: now } : { orchestrates: true, text: '' }
+  }
+
+  return world({ agents: [{ id: 'a1', tokenCount: 144_000, taskStatus: 'running', status: 'running' }], answer, ...part })
+}
+
+test('an agent is reminded in its own conversation, and the session gets no turn by it', async ($, on) => {
+  const it = reminding()
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(3 * TICK_MS)
+  expect(it.appended).toEqual([{ to: 'a1', text: 'foreman: 72% full' }])
+  expect(it.prompts).toEqual([])
+})
+
+test('a reminder that does not go in is tried again', async ($, on) => {
+  const it = reminding({ refusal: 'no running loop' })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(3 * TICK_MS)
+  expect([it.appended, it.prompts]).toEqual([[], []])
+  it.refusal = null
+  await clock.advance(2 * TICK_MS)
+  expect(it.appended.length).toBe(1)
+})
+
+test('a reminder that is still going in is not sent again', async ($, on) => {
+  let letIn = () => {}
+  const it = reminding({ hold: new Promise(resolve => (letIn = resolve)) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(4 * TICK_MS)
+  expect(it.appended.length).toBe(1)
+  letIn()
+  await clock.advance(2 * TICK_MS)
+  expect(it.appended.length).toBe(1)
+})
+
+test('a reminder of a look that began before its agent was compacted is dropped, and that of a later look counts', async ($, on) => {
+  let isHeld = false
+  let answerLook: (value: unknown) => void = () => {}
+  const said = (text: string) => ({ orchestrates: true, news: [], remind: [{ id: 'a1', text }] })
+  const it = reminding({
+    answer: what => {
+      if (what !== 'tick') return { orchestrates: true, text: '' }
+      return isHeld ? new Promise(resolve => (answerLook = resolve)) : { orchestrates: true, news: [] }
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  isHeld = true
+  it.asks.length = 0
+  await clock.advance(TICK_MS)
+  expect(it.asks.map(({ what }) => what)).toContain('tick')
+  await $.session.compact({ trigger: 'auto', agentId: 'a1', messages: [SUMMARY] } as never)
+  answerLook(said('of before'))
+  // The next look begins, and waits for its answer.
+  await clock.advance(TICK_MS)
+  expect(it.appended).toEqual([])
+  answerLook(said('of after'))
+  await clock.advance(TICK_MS)
+  expect(it.appended).toEqual([{ to: 'a1', text: 'of after' }])
+})
+
+for (const [whose, words, workflow, count] of [
+  ['with words of foreman', 'Keep notes.', undefined, 1],
+  ['of a workflow', 'Keep notes.', { runId: 'w1' }, 0],
+  ['that nothing could be added to', null, undefined, 0],
+] as const) {
+  test(`an agent ${whose} is reminded ${count} times`, async ($, on) => {
+    const it = world()
+    let remind: { id: string; text: string }[] = []
+    it.answer = what => (what === 'tick' ? { orchestrates: true, news: [], remind: remind.splice(0) } : { orchestrates: true, text: what === 'starting' ? words : '' })
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(TICK_MS)
+    it.agents = [{ id: 'a1', tokenCount: 144_000, taskStatus: 'running', status: 'running' }]
+    await $.agent.spawn({ prompt: 'W-01', description: 'x', ...(workflow === undefined ? {} : { workflow }) } as never)
+    expect(told(it)[0]).toMatchObject({ what: 'began', id: 'a1' })
+    remind = [{ id: 'a1', text: 'foreman: 72% full' }]
+    await clock.advance(2 * TICK_MS)
+    expect([remind.length, it.appended.length]).toEqual([0, count])
+  })
+}
+
+test('a reminder is dropped once its agent was compacted, has ended or is gone, or the chat is another', async ($, on) => {
+  const it = reminding({ refusal: 'no running loop' })
+  const again = it.answer
+  const clock = stand(on, it)
+  await start($)
+  const cases: (() => unknown)[] = [
+    () => $.session.compact({ trigger: 'auto', agentId: 'a1', messages: [SUMMARY] } as never),
+    () => (it.agents = [{ id: 'a1', tokenCount: 144_000, taskStatus: 'completed', status: 'completed' }]),
+    () => (it.agents = []),
+    () => (it.session = 'chat-2'),
+  ]
+  for (const change of cases) {
+    const agents = it.agents
+    let isNew = true
+    it.answer = (what, given) => {
+      if (what !== 'tick' || !isNew) return again(what, given)
+      isNew = false
+      return { orchestrates: true, news: [], remind: [{ id: 'a1', text: 'late' }] }
+    }
+    it.refusal = 'no running loop'
+    await clock.advance(2 * TICK_MS)
+    await change()
+    await clock.advance(TICK_MS)
+    it.refusal = null
+    it.agents = [{ id: 'a1', tokenCount: 144_000, taskStatus: 'running', status: 'running' }]
+    await clock.advance(2 * TICK_MS)
+    expect(it.appended).toEqual([])
+    it.agents = agents
+  }
+})
+
+test('the state page is asked for with the sizes of that moment, and comes though they cannot be had', async ($, on) => {
+  const agent = { id: 'a1', tokenCount: 100_000, taskStatus: 'running', status: 'running', contextWindowSize: 200_000 }
+  const it = world({ agents: [agent] })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(2 * TICK_MS)
+  const state = async () => (await $.tool.call({ tool: 'mcp__foreman__state' } as never)).result as unknown
+  it.asks.length = 0
+  // Too little to be passed on by a look.
+  it.agents = [{ ...agent, tokenCount: 100_400 }]
+  await state()
+  expect(it.asks.map(({ what }) => what)).toEqual(['agents', 'tool'])
+  expect(told(it)).toEqual([{ what: 'sizes', sizes: [{ id: 'a1', tokens: 100_400, window: 200_000 }] }] as never)
+  it.isListLost = true
+  expect(await state()).toBe('tool done')
+})
+
+test('the page after a compaction, and words for an agent, are asked for with the sizes of that moment too', async ($, on) => {
+  const agent = { id: 'a1', tokenCount: 100_000, taskStatus: 'running', status: 'running', contextWindowSize: 200_000 }
+  const it = world({ agents: [agent] })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(2 * TICK_MS)
+  // Each time it grew by too little to be passed on by a look.
+  const asked = async (tokenCount: number, does: () => Promise<unknown>) => {
+    it.agents = [{ ...agent, tokenCount }]
+    it.asks.length = 0
+    await does()
+    return it.asks.map(({ what, given }) => (what === 'agents' ? (given['told'] as { sizes?: { tokens: number }[] }[])[0]?.sizes?.[0]?.tokens : what))
+  }
+  const compact = () => $.session.compact({ trigger: 'auto', messages: [SUMMARY] } as never)
+  expect(await asked(100_400, compact)).toEqual([100_400, 'compacted'])
+  expect(await asked(100_800, () => $.tool.call({ tool: 'mcp__foreman__compact', agent: 'a1', keep: 'x' } as never))).toEqual([100_800, 'compacting'])
+  it.isListLost = true
+  const { messages } = (await compact()) as { messages?: { text: string }[] }
+  expect(messages?.at(-1)?.text).toBe('THE PAGE')
+})
+
+test('the size of before is not passed on once an agent was compacted', async ($, on) => {
+  const agent = { id: 'a1', tokenCount: 144_000, taskStatus: 'running', status: 'running', contextWindowSize: 200_000 }
+  const it = world({ agents: [agent] })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(2 * TICK_MS)
+  // More than at the last look, and told by none.
+  it.agents = [{ ...agent, tokenCount: 145_000 }]
+  await $.session.compact({ trigger: 'auto', agentId: 'a1', messages: [SUMMARY] } as never)
+  it.asks.length = 0
+  await $.tool.call({ tool: 'mcp__foreman__state' } as never)
+  await clock.advance(TICK_MS)
+  expect(told(it)).toEqual([])
+  it.agents = [{ ...agent, tokenCount: 30_000 }]
+  await clock.advance(TICK_MS)
+  expect(told(it)).toEqual([{ what: 'sizes', sizes: [{ id: 'a1', tokens: 30_000, window: 200_000 }] }] as never)
+})
+
 test('words for an agent compact nobody', async ($, on) => {
   const it = world({ answer: what => (what === 'tick' ? { orchestrates: true, news: [] } : { text: 'kept', is_for_agent: true }) })
   const clock = stand(on, it)
@@ -537,14 +735,14 @@ test('after a compaction the page comes first, in one turn with the news that wa
   await start($)
   await clock.advance(TICK_MS)
   const end = await turn($)
-  news = ['An agent is filling up.']
+  news = ['An agent is silent.']
   await clock.advance(TICK_MS)
   news = []
   await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'my rules' } as never)
   await end()
   await clock.advance(TICK_MS)
   expect(it.prompts.length).toBe(1)
-  expect(it.prompts[0]).toMatch(/^You asked to be compacted[^]*THE PAGE[^]*An agent is filling up\.$/)
+  expect(it.prompts[0]).toMatch(/^You asked to be compacted[^]*THE PAGE[^]*An agent is silent\.$/)
 })
 
 describe('where Claude Code compacts no session for a plugin', () => {

@@ -363,8 +363,11 @@ sends it, in up to three steps:
 
 1. **Asked as it records.** What `open` returns goes on with a request to call
    that tool once, with the message to send. Claude is not asked where
-   notifications are off, in a chat in the background, for a decision that an agent
-   recorded, while it is sending one, or within ten minutes of the last.
+   notifications are off, in a session that nobody can be at, as `claude -p` runs one,
+   for a decision that an agent recorded, while it is sending one, while a prompt of
+   step 3 has yet to enter, or within ten minutes of the last. A session in the
+   background (`claude --bg`) is asked, and woken, like any other: its decisions wait
+   for the person too.
    Whether they are off is asked for a limited time, so recording is never held up.
 2. **The plugin looks a minute later.** A `tool.call` hook sees what Claude sent,
    and changes nothing of it. Where Claude sent none and the decision still waits,
@@ -375,10 +378,17 @@ sends it, in up to three steps:
    running turn. It cannot be taken back, and Claude may have followed the first
    request before it reads this one, so it names the decisions and says that nothing
    is to be done if they were told of. What Claude does not send then is let go,
-   also where the person had come back in between.
+   also where the person had come back in between. The prompt may have to wait for a
+   long tool call. Until it enters no other is submitted, since Claude would read both
+   together, and the ten minutes begin as it enters. One that is dropped, or not in
+   20 seconds after the turn ended, holds the next back no longer.
 
-A message of the person's calls off what is not sent yet. Where no notification goes out
-because it was called off, or Claude could not be woken, no ten minutes begin.
+A message of the person's calls off what is not sent yet, and so does `/clear` or a resume
+of another conversation, which knows nothing of the decision; the steps of the old one say
+so. A reload of the plugin is not that. Where no notification goes out because it was called
+off, or Claude could not be woken, no ten minutes begin, unless the prompt enters all the
+same. Where Claude sent one while the plugin tried, the decisions left over wait ten minutes
+from then.
 `/ledger notifications` shows the steps of the last ones.
 
 The plugin's own call does not do in place of Claude's: Claude Code answers that
