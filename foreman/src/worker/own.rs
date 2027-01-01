@@ -954,11 +954,14 @@ pub fn tell(
 	let told = go_on(store, whose, &settings, (&worker, what), now);
 	if let Err(why) = told {
 		// Whoever wanted it told hears it now, and it stands as it did: an end
-		// that nobody heard of is still to be told. What came meanwhile is handed
-		// over next: it is not over before that.
+		// that nobody heard of is still to be told, with what stood on it, as who
+		// stopped it. What came meanwhile is handed over next: it is not over
+		// before that.
 		let write = store.write()?;
 		write.execute(
-			"UPDATE workers SET state = ?3, said = ?5, is_done = ?4,
+			"UPDATE workers SET state = ?3, is_done = ?4,
+				said = CASE WHEN to_say IS NULL THEN ?7 ELSE ?5 END,
+				said_at = CASE WHEN to_say IS NULL THEN ?8 ELSE said_at END,
 				ended_at = CASE WHEN to_say IS NULL THEN ?2 END,
 				told_at = CASE WHEN to_say IS NULL THEN ?6 END,
 				turn = turn + 1
@@ -969,7 +972,9 @@ pub fn tell(
 				own.does.word(),
 				worker.is_done,
 				notice,
-				told_at
+				told_at,
+				worker.said,
+				worker.said_at.map(|it| it.0)
 			],
 		)?;
 		write.commit()?;
@@ -1228,7 +1233,14 @@ pub(super) fn update(
 		let end = if may_be_over(state, &known)
 			&& flow::is_at_step(read, worker.id)?
 		{
-			worker.end_of_turn(home)
+			// Words that are newer than a text whose teller was cut off are of
+			// that text, and no end of the step before it.
+			let is_cut_off = own.does == Does::Begins
+				&& worker.said.as_ref().is_some_and(|it| it.contains(CUT_OFF));
+			let told_at = worker.said_at.filter(|_| is_cut_off);
+			worker
+				.end_of_turn(home)
+				.filter(|(_, at)| told_at.is_none_or(|told| *at <= Some(told)))
 		} else {
 			None
 		};

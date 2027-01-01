@@ -786,6 +786,145 @@ fn what_was_not_mended_is_told_where_the_steps_end() {
 	}
 }
 
+/// Three steps by agents, where the first mends what the second finds.
+const PAST: &str = "on = true
+[workflows.code]
+steps = [\"build\", \"look\", \"last\"]
+[steps.build]
+run = \"worker-120k\"
+[steps.look]
+run = \"my-reviewer\"
+if_failed = \"build\"
+[steps.last]
+run = \"my-reviewer\"
+";
+
+/// The same, where nobody mends it.
+fn unmended() -> String {
+	PAST.replace("if_failed = \"build\"\n", "")
+}
+
+/// W-01 with these settings at its second step, whose worker ended so.
+fn looked(settings: &str, words: &str) -> Site {
+	let site = Site::new();
+	site.set(settings);
+	go(&site);
+	ends(&site, "a0", "passed");
+	told(&site);
+	ends(&site, "a1", words);
+	site
+}
+
+/// Has the session have W-01 go on from a step.
+fn goes_on_from(site: &Site, step: &str) {
+	let input = json!({"action": "go_on", "piece": "W-01", "step": step});
+	site.tool("one", "piece", &input).expect("it goes on");
+}
+
+/// Has each step that is begun from this worker on pass, and the piece land, and
+/// gives all that the session was told.
+fn passes_from(site: &Site, first: usize) -> String {
+	let mut all = told(site);
+	for id in first.. {
+		let id = format!("a{id}");
+		if site.file(&format!("args.{id}")).is_empty() {
+			break;
+		}
+		ends(site, &id, "passed");
+		all += &told(site);
+	}
+	assert!(all.contains("ready to merge"), "{all}");
+	lands(site);
+	all + &told(site) + &told(site)
+}
+
+/// Once the piece goes on past a step, its steps say no more of it than that it
+/// was left out. What its worker found is told all the same, whether the steps
+/// had read it, were having it mended or had failed to, and from wherever else
+/// they go on.
+#[test]
+fn what_a_step_found_is_told_where_the_piece_goes_on_past_it() {
+	let no_word = "I found a hole in it.";
+	for (words, from, is_read) in [
+		(HOLE, "last", true),
+		(HOLE, "last", false),
+		(no_word, "last", true),
+		(HOLE, "look", false),
+		(HOLE, "build", true),
+	] {
+		let site = looked(&unmended(), words);
+		if is_read {
+			views(&site, |_, _| ());
+		} else {
+			does(&site, "stop");
+		}
+		goes_on_from(&site, from);
+		let all = passes_from(&site, 2);
+		let case = format!("{words:?} {from} {is_read}: {all}");
+		assert_eq!(holes(&all), 1, "{case}");
+		let mark = if from == "last" {
+			"– look"
+		} else {
+			"✓ look"
+		};
+		let marks = format!("(✓ build  {mark}  ✓ last)");
+		assert!(all.contains(&marks), "{case}");
+	}
+	for is_over in [true, false] {
+		let site = looked(PAST, HOLE);
+		assert_eq!(holes(&told(&site)), 0, "it is being mended");
+		if is_over {
+			ends(&site, "a2", "I could not mend it.\nfailed");
+			views(&site, |_, _| ());
+		} else {
+			does(&site, "stop");
+		}
+		goes_on_from(&site, "last");
+		let all = passes_from(&site, 3);
+		assert_eq!(holes(&all), 1, "{is_over}: {all}");
+		let mends = all.matches("I could not mend it.").count();
+		assert_eq!(mends, usize::from(is_over), "{all}");
+	}
+}
+
+/// What the session heard as the steps stopped is not told again because they go
+/// on past it.
+#[test]
+fn what_was_heard_is_not_told_again_where_the_piece_goes_on_past_it() {
+	let site = looked(&unmended(), HOLE);
+	let first = told(&site);
+	assert_eq!(holes(&first), 1, "{first}");
+	goes_on_from(&site, "last");
+	let all = passes_from(&site, 2);
+	assert_eq!(holes(&all), 0, "{all}");
+}
+
+/// A step that a limit cut off is done anew, and nobody has to hear of it. Where
+/// the piece goes on past it, it is not.
+#[test]
+fn a_step_that_a_limit_cut_off_is_told_where_it_is_passed_over() {
+	for (from, count) in [("last", 1), ("look", 0)] {
+		let site = Site::new();
+		site.set(&unmended());
+		go(&site);
+		ends(&site, "a0", "passed");
+		told(&site);
+		is_near_a_limit(&site);
+		ends(&site, "a1", "UNIQUE limit.");
+		let first = told(&site);
+		assert!(!first.contains("UNIQUE limit."), "{first}");
+		assert!(site.file("args.a2").is_empty(), "it waits");
+		does(&site, "stop");
+		let limits = json!([{"kind": "seven_day", "percentUsed": 5,
+			"resetsAt": "2099-02-01T00:00:00Z"}]);
+		goes_on_from(&site, from);
+		let first = site.ask("one", "tick", &json!({"limits": limits}));
+		let first = first.expect("it is heard").to_string();
+		let all = first + &passes_from(&site, 2);
+		assert_eq!(all.matches("UNIQUE limit.").count(), count, "{all}");
+	}
+}
+
 /// The steps are stopped before they read how the last one went, which a look
 /// may have seen or not. Going on at once takes nothing back.
 #[test]
@@ -939,14 +1078,8 @@ fn a_report_before_a_kept_text_is_not_lost() {
 	assert_eq!(kept(&site).matches("UNIQUE report.").count(), 1);
 }
 
-/// Telling it more before the session heard how it ended, which fails, is no
-/// word of that end.
-#[test]
-fn a_telling_that_failed_keeps_no_end_back() {
-	let site = Site::new();
-	site.start().expect("it is started");
-	ends(&site, "a0", "UNIQUE report.");
-	site.tool("one", "state", &json!({})).expect("a page");
+/// Has the session tell the first worker more, which Claude Code does not take.
+fn is_refused(site: &Site) {
 	// It has a process again, so Claude Code would start a copy.
 	fs::write(site.claude().join("slow.--resume"), "2").expect("it is written");
 	thread::scope(|scope| {
@@ -955,8 +1088,71 @@ fn a_telling_that_failed_keeps_no_end_back() {
 		fs::write(site.claude().join("there.a0"), "").expect("it is there");
 		first.join().expect("it ran").expect_err("it did not go on");
 	});
+}
+
+/// Telling it more before the session heard how it ended, which fails, is no
+/// word of that end.
+#[test]
+fn a_telling_that_failed_keeps_no_end_back() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	ends(&site, "a0", "UNIQUE report.");
+	site.tool("one", "state", &json!({})).expect("a page");
+	is_refused(&site);
 	let all = told(&site) + &told(&site);
 	assert_eq!(all.matches("UNIQUE report.").count(), 1, "{all}");
+}
+
+/// The person stopped it, and the session told it more before it heard of that,
+/// which failed: what it hears then still says who stopped it.
+#[test]
+fn a_telling_that_failed_keeps_who_stopped_it() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.says("a0", "UNIQUE report.");
+	views(&site, |store, at| {
+		let now = foreman::text::Moment::now();
+		foreman::worker::own::stop(store, at, 1, None, now)
+			.expect("it is stopped");
+	});
+	is_refused(&site);
+	let all = told(&site) + &told(&site);
+	assert_eq!(all.matches("the person stopped it").count(), 1, "{all}");
+	assert_eq!(all.matches("UNIQUE report.").count(), 1, "{all}");
+}
+
+/// Whoever told it more after its step was cut off. It has new words since, so
+/// what it asks in them is the person's, whatever its last line is. Where the
+/// text never reached it, its old words still say how its step went.
+#[test]
+fn a_question_after_a_text_by_hand_is_no_end_of_a_step() {
+	for is_reached in [true, false] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site);
+		site.says("a0", "Shall I go on?\npassed");
+		does(&site, "stop");
+		told(&site);
+		let slow = if is_reached {
+			"slow.--resume"
+		} else {
+			"slow.stop"
+		};
+		fs::write(site.claude().join(slow), "2").expect("it is written");
+		let input = json!({"action": "tell", "worker": 1, "task": "More."});
+		site.cut_off("tool", &json!({"tool": "worker", "input": input}));
+		if is_reached {
+			site.waits_for("told.a0");
+			site.says("a0", "May I delete the old log?\npassed");
+		}
+		site.does("a0", "blocked");
+		site.waits_long_enough();
+		let all = told(&site) + &told(&site);
+		let waits = all.matches("waits for the person").count();
+		assert_eq!(waits, usize::from(is_reached), "{all}");
+		let is_done = all.contains("is done after");
+		assert_eq!(is_done, !is_reached, "{all}");
+	}
 }
 
 /// Another chat ordered the job, as the record has it. Then no agent of this one

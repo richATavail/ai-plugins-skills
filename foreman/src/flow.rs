@@ -60,7 +60,8 @@ const AT_LIMIT: &str = "a limit cut it off";
 
 /// That a run read how its worker ended, as a condition on both: what its piece
 /// says at the end then stands for that worker too. It does not where the worker
-/// was told more since, or where the piece began anew before anybody heard.
+/// was told more since, or where the piece began anew or went on past the step
+/// before anybody heard.
 const HAS_READ: &str = "(flow_runs.worker = workers.id
 	AND (flow_runs.counts OR flow_runs.found = 'a limit cut it off')
 	AND flow_runs.ended_at >= workers.ended_at)";
@@ -860,6 +861,17 @@ pub fn go_on(
 	}
 	for step in &flow.steps[..at] {
 		if !is_settled(&flow, step) {
+			if flow.came_to(step) != Some(Outcome::Passed) {
+				// Its steps say nothing more of what it found, nor is it done
+				// anew after a limit: so its workers' ends are told by
+				// themselves, where nobody heard of them yet.
+				write.execute(
+					"UPDATE flow_runs SET counts = 0, found = NULLIF(found, ?4)
+					 WHERE project = ?1 AND piece = ?2 AND result <> 'passed'
+						AND (mends = ?3 OR (mends IS NULL AND step = ?3))",
+					params![project, id.0, step, AT_LIMIT],
+				)?;
+			}
 			write.execute(
 				"INSERT INTO flow_runs (project, piece, step, began_at, ended_at,
 					result) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",

@@ -716,7 +716,8 @@ if_failed = "build"
   there. A worker still at one is not stopped.
 - **The session hears once how each worker of a step ended.** Mostly the one message at the end of the steps says it. Where that no longer
   comes, since the piece landed, was dropped or its steps were stopped by the session, it is told of each worker that ended without
-  `passed`, also of one whose finding was being mended or had been.
+  `passed`, also of one whose finding was being mended or had been. So it is where the session has the piece go on past a step that did
+  not pass, before it heard of that.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
   what runs; Enter has it go on.
 - **It waits** while a usage limit is nearly used up or a budget is reached, and while a worker needs an answer from you. Then it goes on
