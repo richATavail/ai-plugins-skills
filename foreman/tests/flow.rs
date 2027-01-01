@@ -804,3 +804,297 @@ fn a_long_task_with_long_findings_is_handed_over() {
 	ends(&site, "a0", &format!("{long}\npassed"));
 	until(&site, "build mends what quick found");
 }
+
+/// Has a worker end with these words where Claude Code takes them for a
+/// question to the person.
+fn ends_as_blocked(site: &Site, id: &str, text: &str) {
+	site.says(id, text);
+	site.does(id, "blocked");
+}
+
+/// Claude Code marks one as blocked whose last words ask something. Its last
+/// line says all the same that the step is over, and the session gets the
+/// report, which stands on the piece as any other.
+#[test]
+fn a_step_that_failed_with_a_question_is_over() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	let report = "The brief is wrong.\n\nTo be decided: a or b?\n\nfailed";
+	ends_as_blocked(&site, "a0", report);
+	let told = until(&site, "stopped: build failed");
+	assert!(told.contains("To be decided: a or b?"), "{told}");
+	assert!(!told.contains("waits for the person"), "{told}");
+	assert_eq!(news(&site), "");
+	let page = site.tool("one", "state", &json!({"piece": "W-01"}));
+	let page = page.expect("a page");
+	assert!(page.contains("The brief is wrong."), "{page}");
+	assert!(!page.contains("waits for the person"), "{page}");
+}
+
+/// The same line has the next step begin, or the one that mends.
+#[test]
+fn a_blocked_worker_with_its_last_line_has_the_piece_go_on() {
+	let site = looked_at();
+	ends_as_blocked(&site, "a1", "Shall it retry for good?\n\n**failed**");
+	assert_eq!(until(&site, "build mends what look found"), "");
+	assert!(site.file("args.a2").contains("Shall it retry for good?"));
+	ends_as_blocked(&site, "a2", "Is once enough?\npassed");
+	assert_eq!(until(&site, "▶ look"), "");
+}
+
+/// One whose process Claude Code has ended meanwhile was not stopped: it had
+/// said how its step went.
+#[test]
+fn a_blocked_worker_without_a_process_has_ended_as_it_said() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	ends_as_blocked(&site, "a0", "Which one?\nfailed");
+	fs::remove_file(site.claude().join("there.a0")).expect("it is gone");
+	until(&site, "stopped: build failed");
+}
+
+/// What it left running may still change the code, so its step is not over; and
+/// that may be what waits for a permission, which nobody else would tell of.
+#[test]
+fn a_blocked_worker_that_left_something_running_waits_for_the_person() {
+	for in_flight in [json!({"tasks": 1}), json!({"tasks": 0, "queued": 1})] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site).expect("it goes");
+		let needs = "permission to use Bash";
+		site.keeps("a0", &json!({"needs": needs, "inFlight": in_flight}));
+		ends_as_blocked(&site, "a0", "Which one?\nfailed");
+		let told = news(&site);
+		let words = format!("waits for the person: {needs}");
+		assert!(told.contains(&words), "{in_flight}: {told}");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert!(page.contains("▶ build"), "{page}");
+		site.keeps("a0", &json!({"inFlight": {"tasks": 0, "queued": 0}}));
+		until(&site, "stopped: build failed");
+	}
+}
+
+/// Claude Code goes by how the words sound, and calls one at work whose report
+/// says that something is still to come. Its last line ends the step at once.
+#[test]
+fn a_worker_whose_turn_is_over_has_ended_though_it_is_called_working() {
+	let site = looked_at();
+	site.is_idle("a1");
+	site.says("a1", "The review is still to come.\n\nfailed");
+	assert_eq!(until(&site, "build mends what look found"), "");
+	assert!(
+		site.file("args.a2")
+			.contains("The review is still to come.")
+	);
+	site.is_idle("a2");
+	site.says("a2", "Waiting on its report.\npassed");
+	assert_eq!(until(&site, "▶ look"), "");
+}
+
+/// It is taken for done only where all says so: what Claude Code keeps, which
+/// may be of another form, and the conversation, whichever was written first.
+#[test]
+fn a_worker_that_may_still_do_something_is_at_work() {
+	let idle =
+		|| json!({"tempo": "idle", "inFlight": {"tasks": 0, "queued": 0}});
+	let with = |key: &str, value: Value| {
+		let mut all = idle();
+		all[key] = value;
+		all
+	};
+	let user = json!({"type": "user", "message":
+		{"content": [{"type": "text", "text": "And the log?"}]}});
+	let tool = json!({"type": "assistant", "message":
+		{"stop_reason": "tool_use",
+			"content": [{"type": "tool_use", "name": "Bash"}]}});
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	for (what, kept, more) in [
+		("nothing is kept", Value::Null, None),
+		("no tempo", with("tempo", Value::Null), None),
+		("in its turn", with("tempo", json!("active")), None),
+		("no word of what runs", with("inFlight", Value::Null), None),
+		(
+			"an agent runs",
+			with("inFlight", json!({"tasks": 1, "queued": 0})),
+			None,
+		),
+		(
+			"it is to hear more",
+			with("inFlight", json!({"tasks": 0, "queued": 1})),
+			None,
+		),
+		("a new turn", idle(), Some(user)),
+		("a tool", idle(), Some(tool)),
+	] {
+		site.keeps("a0", &kept);
+		site.said("a0", "It is built.\npassed", 3600);
+		if let Some(more) = more {
+			site.adds("a0", &[more]);
+		}
+		assert_eq!(news(&site) + &news(&site), "", "{what}");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert!(page.contains("▶ build"), "{what}: {page}");
+	}
+}
+
+/// One that forgot the line goes on no more either. That is said only after a
+/// while, since it may still be about to begin with something.
+#[test]
+fn a_worker_that_forgot_its_line_has_ended_after_five_minutes() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	// Its agent may have run on long after its words, and it goes on with what
+	// that one says.
+	for (words, still) in [(4 * 60, 3600), (20 * 60, 0), (20 * 60, 4 * 60)] {
+		site.is_idle_since("a0", still);
+		site.said("a0", "Waiting on the report.", words);
+		assert_eq!(news(&site) + &news(&site), "", "{words}, {still}");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert!(page.contains("▶ build"), "{words}, {still}: {page}");
+	}
+	site.is_idle_since("a0", 5 * 60 + 5);
+	site.said("a0", "Waiting on the report.", 5 * 60 + 5);
+	let told = until(&site, "stopped: how build ended is not known");
+	assert!(told.contains("Waiting on the report."), "{told}");
+}
+
+/// One whose process is gone in the middle of its work was cut off, whatever it
+/// had said before; and so was what one had left running.
+#[test]
+fn a_worker_that_was_cut_off_has_not_ended_as_it_said() {
+	for (state, kept) in [
+		(
+			"working",
+			json!({"tempo": "active", "inFlight": {"tasks": 0, "queued": 0}}),
+		),
+		("blocked", json!({"inFlight": {"tasks": 1}})),
+	] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site).expect("it goes");
+		site.keeps("a0", &kept);
+		site.says("a0", "It is built.\npassed");
+		site.does("a0", state);
+		fs::remove_file(site.claude().join("there.a0")).expect("it is gone");
+		until(&site, "stopped: the worker of build was stopped");
+	}
+}
+
+/// One that really needs an answer waits for the person: where its last words
+/// have no such line, and where that line is older than what it waits with.
+#[test]
+fn a_step_that_waits_for_the_person_is_not_over() {
+	let text = |text: &str| {
+		json!({"type": "assistant", "message": {"stop_reason": "end_turn",
+			"content": [{"type": "text", "text": text}]}})
+	};
+	let wants = |tool: &str| {
+		json!({"type": "assistant", "message": {"stop_reason": "tool_use",
+			"content": [{"type": "tool_use", "name": tool}]}})
+	};
+	let told = json!({"type": "user", "message": {"content": "And the log?"}});
+	let beside = json!({"type": "assistant", "isSidechain": true,
+		"message": {"stop_reason": "end_turn",
+			"content": [{"type": "text", "text": "passed"}]}});
+	let before_tool = json!({"type": "assistant",
+		"message": {"stop_reason": "tool_use",
+			"content": [{"type": "text", "text": "They passed:\npassed"}]}});
+	for (what, lines) in [
+		("no such line", vec![text("Shall I go on?")]),
+		("a permission", vec![told.clone(), wants("Bash")]),
+		(
+			"words, then a permission",
+			vec![told.clone(), text("I look."), wants("Bash")],
+		),
+		("told more, and nothing said", vec![told.clone()]),
+		("words before a tool", vec![told.clone(), before_tool]),
+		("an agent of its own", vec![told, wants("Agent"), beside]),
+		(
+			"choices",
+			vec![text("How does it end?\n- passed\n- failed")],
+		),
+	] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site).expect("it goes");
+		site.says("a0", "It is built.\npassed");
+		site.adds("a0", &lines);
+		site.does("a0", "blocked");
+		let told = news(&site);
+		assert!(told.contains("waits for the person"), "{what}: {told}");
+		assert_eq!(news(&site), "", "{what}");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert!(page.contains("▶ build"), "{what}: {page}");
+	}
+}
+
+/// Two steps by agents, where the first mends what the second finds.
+const LOOKED: &str = "on = true
+[workflows.code]
+steps = [\"build\", \"look\"]
+[steps.build]
+run = \"worker-120k\"
+[steps.look]
+run = \"my-reviewer\"
+if_failed = \"build\"
+";
+
+/// How many messages the session has in so many looks.
+fn messages(site: &Site, looks: usize) -> Vec<String> {
+	(0..looks)
+		.flat_map(|_| {
+			let told = ask(site, "tick", &json!({})).expect("it looks");
+			told["news"].as_array().expect("there is a list").clone()
+		})
+		.map(|it| it.as_str().unwrap_or_default().to_owned())
+		.collect()
+}
+
+/// Of a whole run of steps the session has one message, at its end: none on a
+/// worker whose finding was mended, and none on one that a limit cut off. Where
+/// the steps stop it is one too, and going on brings none of them back.
+#[test]
+fn a_run_of_steps_gives_one_message() {
+	for is_mended in [true, false] {
+		let site = Site::new();
+		site.set(LOOKED);
+		go(&site).expect("it goes");
+		let limits = json!([{"kind": "seven_day", "percentUsed": 95,
+			"resetsAt": "2099-01-01T00:00:00Z"}]);
+		ask(&site, "tick", &json!({"limits": limits})).expect("it is heard");
+		ends(&site, "a0", "You have hit your limit.");
+		let mut all = messages(&site, 3);
+		site.set(&LOOKED.replace("on = true", "on = true\nuntil_percent = 99"));
+		all.extend(messages(&site, 3));
+		ends(&site, "a1", "passed");
+		all.extend(messages(&site, 3));
+		ends(&site, "a2", "I found a hole in it.\nfailed");
+		all.extend(messages(&site, 3));
+		assert!(site.file("args.a3").contains("I found a hole in it."));
+		ends(&site, "a3", "Mended.\npassed");
+		all.extend(messages(&site, 3));
+		assert_eq!(all, Vec::<String>::new());
+		let last = if is_mended { "passed" } else { "failed" };
+		ends(&site, "a4", last);
+		let all = messages(&site, 3);
+		assert_eq!(all.len(), 1, "{all:?}");
+		if is_mended {
+			assert!(all[0].contains("ready to merge"), "{all:?}");
+			continue;
+		}
+		assert!(all[0].contains("look failed twice"), "{all:?}");
+		assert!(all[0].contains("I found a hole in it."), "{all:?}");
+		let input = json!({"action": "go_on", "piece": "W-01"});
+		piece(&site, &input).expect("it goes on");
+		assert_eq!(messages(&site, 3), Vec::<String>::new());
+		ends(&site, "a5", "passed");
+		let all = messages(&site, 3);
+		assert_eq!(all.len(), 1, "{all:?}");
+		assert!(all[0].contains("ready to merge"), "{all:?}");
+	}
+}

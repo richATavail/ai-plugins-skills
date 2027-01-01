@@ -885,6 +885,9 @@ pub fn land(
 			&detail,
 		)?;
 		crate::landing::note(write, project, subject, *at)?;
+		if let Subject::Piece(id) = subject {
+			crate::flow::has_landed(write, project, *id)?;
+		}
 	}
 	Ok(count > 0)
 }

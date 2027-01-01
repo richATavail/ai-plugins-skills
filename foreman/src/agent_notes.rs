@@ -227,9 +227,35 @@ fn cut(text: &str, most: usize) -> String {
 pub fn keep(
 	write: &Connection,
 	project: &str,
+	whose: (&Subject, &Writer),
+	what: (NoteKind, &str),
+	now: Moment,
+) -> Result<()> {
+	put(write, project, whose, what, (now, false))
+}
+
+/// Keeps one also where it says the same as the last of its writer, who is known
+/// to have been at work since.
+///
+/// # Errors
+/// That it could not be written.
+pub(crate) fn keep_anew(
+	write: &Connection,
+	project: &str,
+	whose: (&Subject, &Writer),
+	what: (NoteKind, &str),
+	now: Moment,
+) -> Result<()> {
+	put(write, project, whose, what, (now, true))
+}
+
+/// Does that; `is_new` where it is kept whatever its writer said before.
+fn put(
+	write: &Connection,
+	project: &str,
 	(subject, by): (&Subject, &Writer),
 	(kind, text): (NoteKind, &str),
-	now: Moment,
+	(now, is_new): (Moment, bool),
 ) -> Result<()> {
 	let text = cut(plain(text).trim(), MOST);
 	if text.is_empty() {
@@ -240,7 +266,7 @@ pub fn keep(
 		"INSERT INTO agent_notes (project, piece, wave, agent, name, kind, text,
 			at)
 		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
-		 WHERE ?7 IS NOT (SELECT text FROM agent_notes WHERE project = ?1
+		 WHERE ?9 OR ?7 IS NOT (SELECT text FROM agent_notes WHERE project = ?1
 			AND piece IS ?2 AND wave IS ?3 AND agent IS ?4 AND kind = ?6
 			ORDER BY id DESC LIMIT 1)",
 		params![
@@ -251,7 +277,8 @@ pub fn keep(
 			by.name,
 			kind.name(),
 			text,
-			now.0
+			now.0,
+			is_new
 		],
 	)?;
 	Ok(())

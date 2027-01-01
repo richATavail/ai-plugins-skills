@@ -1832,6 +1832,8 @@ fn the_end_of_a_job_that_was_let_go_is_heard_by_somebody() {
 	);
 	let run = |over: usize| {
 		let mut command = yard.act("burn 1", &["--as", "quick"]);
+		// As an agent of that session has it, which is how it is known as one.
+		command.env("CLAUDE_CODE_SESSION_ID", "one");
 		let (code, said) = done(command.env("CLAUDECODE", "1"));
 		assert_eq!(code, 75, "{said}");
 		yard.until("is over", |jobs| jobs[over].ended_at.is_some());

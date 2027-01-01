@@ -26,7 +26,7 @@ use self::own::{Does, Own};
 
 use crate::{
 	agent_notes::{self, NoteKind},
-	git, happened,
+	flow, git, happened,
 	piece::{self, Piece, PieceId, Subject},
 	runner::processes,
 	session,
@@ -195,6 +195,34 @@ fn last_text(transcript: &str) -> Option<String> {
 	})
 }
 
+/// What a session said at the end of its turn, and when, by the end of its
+/// transcript; `None` where it was told something since, or stands before a tool
+/// that it wants to use, as while it waits for a permission: what it said before
+/// that is older.
+fn end_of_turn(transcript: &str) -> Option<(String, Option<Moment>)> {
+	for text in transcript.lines().rev().filter(|it| !it.is_empty()) {
+		// Half a line may be anything.
+		let entry: Value = serde_json::from_str(text).ok()?;
+		// What Claude Code notes for itself, and what an agent of it says.
+		let is_beside = entry["isSidechain"] == true
+			|| !(entry["type"] == "assistant" || entry["type"] == "user");
+		if is_beside {
+			continue;
+		}
+		let message = &entry["message"];
+		if entry["type"] == "user" || message["stop_reason"] == "tool_use" {
+			return None;
+		}
+		let last = message["content"].as_array()?.last()?;
+		if last["type"] == "thinking" {
+			continue;
+		}
+		let at = entry["timestamp"].as_str().and_then(Moment::written);
+		return last["text"].as_str().map(|it| (it.to_owned(), at));
+	}
+	None
+}
+
 /// Where Claude Code keeps what a session said and did.
 fn transcript_of(home: &Path, session: &str) -> Option<PathBuf> {
 	// It becomes part of a path.
@@ -294,6 +322,31 @@ impl Worker {
 			words: words.map(|it| clip(&line(&it), WHOLE)),
 			waits,
 		})
+	}
+}
+
+impl Worker {
+	/// The latest words of it and where its log is, each as a sentence after a
+	/// space: all that a session can read of one that foreman only watches.
+	fn known(&self, words: Option<String>) -> String {
+		let latest = words
+			.map(|words| clip(&words, SHOWN))
+			.map(|words| format!(" The latest known of it: \"{words}\"."));
+		let log = self.log.as_ref().map(|at| format!(" Log: {at}."));
+		latest.unwrap_or_default() + &log.unwrap_or_default()
+	}
+
+	/// The same with the words as they are now.
+	///
+	/// # Errors
+	/// That the notes on its piece could not be read.
+	pub(crate) fn known_now(
+		&self,
+		read: &Connection,
+		project: &str,
+		home: &Path,
+	) -> Result<String> {
+		Ok(self.known(self.latest(read, project, home)?.words))
 	}
 }
 
@@ -665,7 +718,11 @@ pub fn look(
 						END, claude = COALESCE(claude, ?7),
 					job = COALESCE(?8, job), said = CASE WHEN ?9 IS ?10
 						THEN said ELSE ?9 END,
-					told_at = CASE WHEN ?9 IS ?10 THEN told_at END
+					told_at = CASE WHEN ?9 IS ?10 THEN told_at END,
+					-- Whoever told it something is gone, and it has that.
+					tasked_at = CASE WHEN state = 'begins'
+						AND ?5 IN ('works', 'waits')
+						THEN COALESCE(said_at, tasked_at) ELSE tasked_at END
 				 WHERE id = ?1 AND ended_at IS NULL AND turn = ?11
 					AND (?2 IS NULL OR to_say IS NULL)",
 				params![
@@ -748,19 +805,17 @@ pub fn news(
 	now: Moment,
 ) -> Result<Vec<String>> {
 	let mut asked = write.prepare(&format!(
-		"SELECT {WORKER} FROM workers AS it WHERE project = ?1 AND session = ?2
-			AND ((ended_at IS NOT NULL AND told_at IS NULL
-					AND NOT EXISTS (SELECT 1 FROM flow_runs
-						WHERE worker = it.id AND (flow_runs.ended_at IS NULL
-							OR flow_runs.ended_at >= it.ended_at)))
+		"SELECT {WORKER} FROM workers WHERE project = ?1 AND session = ?2
+			AND ((ended_at IS NOT NULL AND told_at IS NULL AND NOT {})
 				OR (ended_at IS NULL AND needs IS NOT NULL
 					AND waits_told_at IS NULL)
 				OR (needs IS NULL AND ended_at IS NULL AND silence_told_at IS NULL
 					AND NOT EXISTS (SELECT 1 FROM jobs
-						WHERE jobs.project = it.project
-						AND jobs.piece = it.piece
+						WHERE jobs.project = workers.project
+						AND jobs.piece = workers.piece
 						AND jobs.ended_at IS NULL)))
-		 ORDER BY id"
+		 ORDER BY id",
+		flow::will_tell()
 	))?;
 	let rows = asked.query_map([project, session], worker_of)?;
 	let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -769,7 +824,8 @@ pub fn news(
 		let on = it.piece.map(|id| format!(" on {id}")).unwrap_or_default();
 		let who = format!("The worker {} \"{}\"{on}", it.id, it.name);
 		if let Some(own) = &it.own
-			&& let Some(words) = own_news(&it, own, (&who, home), now)
+			&& let Some(words) =
+				own_news(write, (home, project), (&it, own), &who, now)?
 		{
 			news.push(words);
 			write.execute(
@@ -781,12 +837,7 @@ pub fn news(
 			continue;
 		}
 		let Latest { words, waits } = it.latest(write, project, home)?;
-		let latest = words
-			.map(|words| clip(&words, SHOWN))
-			.map(|words| format!(" The latest known of it: \"{words}\"."))
-			.unwrap_or_default();
-		let log = it.log.as_ref();
-		let log = log.map(|at| format!(" Log: {at}.")).unwrap_or_default();
+		let known = it.known(words);
 		if let Some(at) = it.ended_at {
 			let ran = lasting(at.seconds_since(it.began_at));
 			let how = match (it.is_done, &it.done) {
@@ -801,7 +852,7 @@ pub fn news(
 				),
 			};
 			news.push(format!(
-				"{who}, started outside this chat, {how}.{latest}{log}"
+				"{who}, started outside this chat, {how}.{known}"
 			));
 			write.execute(
 				"UPDATE workers SET told_at = ?2 WHERE id = ?1",
@@ -827,7 +878,7 @@ pub fn news(
 			};
 			news.push(format!(
 				"{who} has given no sign for {quiet}{process}. See whether it \
-				 still works.{latest}{log}"
+				 still works.{known}"
 			));
 			write.execute(
 				"UPDATE workers SET silence_told_at = ?2 WHERE id = ?1",
@@ -841,18 +892,21 @@ pub fn news(
 /// What a session is told of one that foreman started: that it waits for the
 /// person, or how it ended. `None` while it works.
 fn own_news(
-	it: &Worker,
-	own: &Own,
-	(who, home): (&str, &Path),
+	read: &Connection,
+	(home, project): (&Path, &str),
+	(it, own): (&Worker, &Own),
+	who: &str,
 	now: Moment,
-) -> Option<String> {
+) -> Result<Option<String>> {
 	let Some(at) = it.ended_at else {
-		let needs = own.needs.as_ref()?;
-		return Some(format!(
+		let Some(needs) = &own.needs else {
+			return Ok(None);
+		};
+		return Ok(Some(format!(
 			"{who} waits for the person: {needs}. They see it \
 			 on foreman's board, and answer it there with Enter on the worker. \
 			 It is theirs to answer, and not yours: go on with other work."
-		));
+		)));
 	};
 	let ran = lasting(at.seconds_since(it.began_at));
 	let since = lasting(now.seconds_since(at));
@@ -873,10 +927,53 @@ fn own_news(
 			)
 		},
 	);
-	Some(format!(
+	let before = own::reported_before(read, project, it)?;
+	let before = before.map_or_else(String::new, |piece| {
+		format!(
+			" What it reported before is kept: foreman notes {piece} --agents."
+		)
+	});
+	Ok(Some(format!(
 		"{who} {how}.{said} It takes more with foreman's tool worker, action \
-		 tell, and goes on where it was.{report}"
-	))
+		 tell, and goes on where it was.{before}{report}"
+	)))
+}
+
+/// Which worker ran a job, where that is certain: the one in whose session it was
+/// ordered. That one was on the piece then says nothing, for a chat may have run
+/// it, or somebody who does not say who they are.
+///
+/// # Errors
+/// That it could not be read.
+pub(crate) fn that_ran(
+	read: &Connection,
+	project: &str,
+	session: Option<&str>,
+) -> Result<Option<Worker>> {
+	Ok(read
+		.prepare_cached(&format!(
+			"SELECT {WORKER} FROM workers WHERE project = ?1 AND claude = ?2
+			 ORDER BY id DESC LIMIT 1"
+		))?
+		.query_row(params![project, session], worker_of)
+		.optional()?)
+}
+
+/// The workers of a project that were at work at a moment, as far as is known.
+///
+/// # Errors
+/// That they could not be read.
+pub(crate) fn there_at(
+	read: &Connection,
+	project: &str,
+	at: Moment,
+) -> Result<Vec<Worker>> {
+	let mut asked = read.prepare_cached(&format!(
+		"SELECT {WORKER} FROM workers WHERE project = ?1 AND began_at <= ?2
+			AND (ended_at IS NULL OR ended_at >= ?2 OR {AT_WORK}) ORDER BY id"
+	))?;
+	let rows = asked.query_map(params![project, at.0], worker_of)?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The one worker that is watched on a piece, where there is only one.
@@ -936,6 +1033,34 @@ mod tests {
 		let last = last_said(&text.join("\n"));
 		assert_eq!(last.as_deref(), Some("Now the view."));
 		assert_eq!(last_said("x"), None);
+	}
+
+	/// Words count as the end of a turn only where nothing came after them.
+	#[test]
+	fn a_turn_has_ended_only_with_its_last_words() {
+		let end = r#"{"type":"assistant","message":{"stop_reason":"end_turn",
+			"content":[{"type":"text","text":"a\npassed"}]}}"#
+			.replace('\n', "");
+		let noted = r#"{"type":"system","subtype":"turn_duration"}"#;
+		let of = |lines: &[&str]| {
+			end_of_turn(&lines.join("\n")).map(|(text, _)| text)
+		};
+		assert_eq!(of(&[&end, noted, ""]).as_deref(), Some("a\npassed"));
+		let more = r#"{"type":"user","message":{"content":"More."}}"#;
+		let tool = r#"{"type":"assistant","message":{"stop_reason":"tool_use",
+			"content":[{"type":"tool_use","name":"Bash"}]}}"#
+			.replace('\n', "");
+		let parts = r#"{"type":"user","message":{"content":[
+			{"type":"text","text":"More."}]}}"#
+			.replace('\n', "");
+		for after in [more, &parts, &tool, r#"{"type":"assis"#] {
+			assert_eq!(of(&[&end, after, noted]), None, "{after}");
+		}
+		let thought = r#"{"type":"assistant","message":{"stop_reason":
+			"end_turn","content":[{"type":"thinking","thinking":"b"}]}}"#
+			.replace('\n', "");
+		assert_eq!(of(&[&end, &thought]).as_deref(), Some("a\npassed"));
+		assert_eq!(of(&[]), None);
 	}
 
 	#[test]

@@ -10,7 +10,7 @@ use std::{
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 	thread,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use foreman::ask;
@@ -158,11 +158,58 @@ impl Site {
 
 	/// Has a session say this.
 	pub fn says(&self, id: &str, text: &str) {
+		self.said(id, text, 0);
+	}
+
+	/// Has a session have said this so many seconds ago.
+	pub fn said(&self, id: &str, text: &str, seconds: i64) {
 		let folder = self.home().join(".claude/projects/it");
 		fs::create_dir_all(&folder).expect("it is made");
-		let said = json!({"type": "assistant",
-			"message": {"content": [{"type": "text", "text": text}]}});
+		let at =
+			jiff::Timestamp::now() - jiff::SignedDuration::from_secs(seconds);
+		let said = json!({"type": "assistant", "timestamp": at.to_string(),
+			"message": {"stop_reason": "end_turn",
+				"content": [{"type": "text", "text": text}]}});
 		fs::write(folder.join(format!("{id}-0000.jsonl")), said.to_string())
+			.expect("it is written");
+	}
+
+	/// Has a session go on with these lines in its conversation, each what the
+	/// real one writes for a message or a part of one.
+	pub fn adds(&self, id: &str, lines: &[Value]) {
+		let file = self
+			.home()
+			.join(format!(".claude/projects/it/{id}-0000.jsonl"));
+		let mut text = fs::read_to_string(&file).unwrap_or_default();
+		for line in lines {
+			text += &format!("\n{line}");
+		}
+		fs::write(file, text).expect("it is written");
+	}
+
+	/// Has Claude Code keep of a session that its turn is over and nothing of it
+	/// runs, whatever its list calls that.
+	pub fn is_idle(&self, id: &str) {
+		self.keeps(
+			id,
+			&json!({"tempo": "idle", "inFlight": {"tasks": 0, "queued": 0}}),
+		);
+	}
+
+	/// Has that be so for so many seconds, by when Claude Code last wrote it.
+	pub fn is_idle_since(&self, id: &str, seconds: u64) {
+		self.is_idle(id);
+		let file = self.home().join(".claude/jobs").join(id).join("state.json");
+		let at = SystemTime::now() - Duration::from_secs(seconds);
+		let file = fs::File::options().write(true).open(file);
+		file.expect("it opens").set_modified(at).expect("it is set");
+	}
+
+	/// Has Claude Code keep this of a session beside its list.
+	pub fn keeps(&self, id: &str, state: &Value) {
+		let folder = self.home().join(".claude/jobs").join(id);
+		fs::create_dir_all(&folder).expect("it is made");
+		fs::write(folder.join("state.json"), state.to_string())
 			.expect("it is written");
 	}
 

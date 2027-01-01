@@ -52,6 +52,20 @@ const LONGEST: usize = 12_000;
 /// How much is handed on of what a step found.
 const FOUND: usize = 6000;
 
+/// What stands on a run that ended only since its piece landed.
+const LANDED: &str = "the piece landed";
+
+/// What stands on one that is done anew, since its worker came to a limit.
+const AT_LIMIT: &str = "a limit cut it off";
+
+/// That a run read how its worker ended, as a condition on both: what its piece
+/// says at the end then stands for that worker too. It does not where the worker
+/// was told more since, or where the piece began anew or went on past the step
+/// before anybody heard.
+const HAS_READ: &str = "(flow_runs.worker = workers.id
+	AND (flow_runs.counts OR flow_runs.found = 'a limit cut it off')
+	AND flow_runs.ended_at >= workers.ended_at)";
+
 /// How the steps of a piece stand as a whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -213,6 +227,13 @@ impl Flow {
 	#[must_use]
 	pub fn running(&self) -> Option<&Run> {
 		self.runs.iter().rev().find(|it| it.outcome.is_none())
+	}
+
+	/// Whether it has its piece in hand with a step at work, whose end says what
+	/// whoever coordinates has to know.
+	#[must_use]
+	pub fn is_at_work(&self) -> bool {
+		self.state == State::Goes && self.running().is_some()
 	}
 
 	/// The runs of a step for its own sake, the oldest first.
@@ -509,6 +530,54 @@ pub fn of(
 	Ok(Some(flow))
 }
 
+/// The flow that has a piece in hand: one that goes. A piece that landed or was
+/// dropped is in nobody's, whatever stands there, for nothing looks at it again.
+///
+/// # Errors
+/// That it could not be read.
+pub fn in_hand(
+	read: &Connection,
+	project: &str,
+	id: PieceId,
+) -> Result<Option<Flow>> {
+	if piece::find(read, project, id)?.is_finished() {
+		return Ok(None);
+	}
+	Ok(of(read, project, id)?.filter(|it| it.state == State::Goes))
+}
+
+/// Ends the steps of a piece that landed, as far as the record goes. What still
+/// runs of them is left to end by itself, and whoever coordinates hears how a
+/// worker did: no step tells them any more.
+///
+/// # Errors
+/// That it could not be read or written.
+pub(crate) fn has_landed(
+	write: &Connection,
+	project: &str,
+	id: PieceId,
+) -> Result<()> {
+	// Not when it landed, which may be before the step began.
+	let now = Moment::now();
+	let Some(flow) = of(write, project, id)? else {
+		return Ok(());
+	};
+	if let Some(run) = flow.running() {
+		close(write, run.id, Outcome::Unknown, LANDED, now)?;
+	}
+	if flow.state == State::Goes {
+		set(
+			write,
+			project,
+			id,
+			(State::Stopped, Some(LANDED)),
+			true,
+			now,
+		)?;
+	}
+	Ok(())
+}
+
 /// The flows of the pieces that are not finished.
 ///
 /// # Errors
@@ -651,6 +720,30 @@ pub fn stop(
 	Ok(flow)
 }
 
+/// Ends a run that did not come to its own end. Where its worker had ended all
+/// the same, what that one said last stands there too: nothing reads it any
+/// more, and what is told of the piece is to have it.
+fn break_off(
+	write: &Connection,
+	at: (&Path, &str),
+	run: &Run,
+	why: &str,
+	now: Moment,
+) -> Result<()> {
+	let ended = run.worker.map(|id| own::ended(write, at, id));
+	// That it cannot be read keeps nothing from ending.
+	let said = match ended.and_then(Result::ok).flatten() {
+		Some(Ended::Done(said) | Ended::Failed(said)) => said,
+		_ => String::new(),
+	};
+	let found = if said.trim().is_empty() {
+		why.to_owned()
+	} else {
+		format!("{why}, and its worker had ended before that:\n{said}")
+	};
+	close(write, run.id, Outcome::Unknown, &found, now)
+}
+
 /// Ends the worker or the job of a flow that was stopped. Gives whether its step
 /// was just beginning, so that there is none yet: whoever began it ends it.
 ///
@@ -662,6 +755,8 @@ pub fn stop_running(
 	id: PieceId,
 	now: Moment,
 ) -> Result<bool> {
+	// One that is done is not stopped: that would lose what it reported.
+	worker::look(store, at, now)?;
 	let settings = Settings::of(at.0, Path::new(at.1));
 	let write = store.write()?;
 	let Some(flow) = of(&write, at.1, id)? else {
@@ -682,7 +777,7 @@ pub fn stop_running(
 		};
 		run.job = looked.job_since(&write, &run)?;
 	}
-	close(&write, run.id, Outcome::Unknown, "it was stopped", now)?;
+	break_off(&write, at, &run, "it was stopped", now)?;
 	write.commit()?;
 	end(store, at, id, (run.worker, run.job), now)?;
 	// One that is still there is just beginning.
@@ -766,6 +861,17 @@ pub fn go_on(
 	}
 	for step in &flow.steps[..at] {
 		if !is_settled(&flow, step) {
+			if flow.came_to(step) != Some(Outcome::Passed) {
+				// Its steps say nothing more of what it found, nor is it done
+				// anew after a limit: so its workers' ends are told by
+				// themselves, where nobody heard of them yet.
+				write.execute(
+					"UPDATE flow_runs SET counts = 0, found = NULLIF(found, ?4)
+					 WHERE project = ?1 AND piece = ?2 AND result <> 'passed'
+						AND (mends = ?3 OR (mends IS NULL AND step = ?3))",
+					params![project, id.0, step, AT_LIMIT],
+				)?;
+			}
 			write.execute(
 				"INSERT INTO flow_runs (project, piece, step, began_at, ended_at,
 					result) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
@@ -956,6 +1062,39 @@ fn verdict(report: &str) -> Outcome {
 		"failed" => Outcome::Failed,
 		_ => Outcome::Unknown,
 	}
+}
+
+/// Whether a worker ended its report with the word that says how its step went,
+/// where Claude Code has it that it waits for an answer. Stricter than
+/// [`verdict`], for here such a word may stand in the question itself: as one
+/// of its choices, `- failed`, quoted, or asked for, `failed?`.
+pub(crate) fn has_said_how(report: &str) -> bool {
+	let last = report.trim_end().lines().next_back().unwrap_or_default();
+	let marks = ['*', '_', '`'];
+	let word = last
+		.trim()
+		.trim_start_matches(marks)
+		.trim_end_matches(|it| marks.contains(&it) || matches!(it, '.' | '!'));
+	["passed", "failed"].contains(&&*word.to_lowercase())
+}
+
+/// Whether a worker does a step of a workflow, by what it was told last, and not
+/// by what was said for it since. So one still does whose step ended before it,
+/// as where the piece landed meanwhile; and one that goes on by hand after its
+/// step does none.
+///
+/// # Errors
+/// That it could not be read.
+pub(crate) fn is_at_step(read: &Connection, worker: i64) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM flow_runs
+				JOIN workers ON workers.id = worker
+			WHERE worker = ?1 AND (flow_runs.ended_at IS NULL
+				OR flow_runs.ended_at
+					> COALESCE(tasked_at, said_at, workers.began_at)))",
+		[worker],
+		|row| row.get(0),
+	)?)
 }
 
 /// How a step went that is a review.
@@ -1492,7 +1631,7 @@ pub fn tend_one(
 			if of.as_ref().is_some_and(|it| it.state == State::Goes) {
 				// What runs all the same is no step any more: its end is told.
 				if let Some(run) = of.as_ref().and_then(Flow::running) {
-					close(&write, run.id, Outcome::Unknown, &why, now)?;
+					break_off(&write, (home, project), run, &why, now)?;
 				}
 				let state = (State::Stopped, Some(&*why));
 				set(&write, project, id, state, false, now)?;
@@ -1548,13 +1687,7 @@ fn advance(
 				)?;
 			}
 			Seen::CutOff => {
-				close(
-					&write,
-					run.id,
-					Outcome::Unknown,
-					"a limit cut it off",
-					now,
-				)?;
+				close(&write, run.id, Outcome::Unknown, AT_LIMIT, now)?;
 				write.execute(
 					"UPDATE flow_runs SET counts = 0 WHERE id = ?1",
 					[run.id],
@@ -1571,6 +1704,11 @@ fn advance(
 				close(&write, run.id, outcome, &found, now)?;
 				if outcome == Outcome::Passed {
 					it.keep_step(&write, &run)?;
+					// There is nothing to hear of it.
+					write.execute(
+						"UPDATE workers SET told_at = ?2 WHERE id = ?1",
+						params![run.worker, now.0],
+					)?;
 				}
 				let ran = lasting(now.seconds_since(run.began_at));
 				let what = format!("{}: {}, {ran}", run.step, outcome.word());
@@ -1702,6 +1840,20 @@ fn could_not<T>(step: &str, why: &Trouble) -> Result<T> {
 	refused(format!("{step} could not begin: {why}"))
 }
 
+/// Whether the steps of its piece will still say how a worker ended, as a
+/// condition on `workers`. Those of a finished piece say nothing any more.
+pub(crate) fn will_tell() -> String {
+	format!(
+		"EXISTS (SELECT 1 FROM flow_runs JOIN flows USING (project, piece)
+			JOIN pieces ON pieces.project = flows.project
+				AND pieces.number = flows.piece
+			WHERE ((flow_runs.worker = workers.id
+					AND flow_runs.ended_at IS NULL) OR {HAS_READ})
+				AND pieces.landed_at IS NULL AND pieces.dropped_at IS NULL
+				AND (flows.state = 'goes' OR flows.told_at IS NULL))"
+	)
+}
+
 /// What a session is told of its pieces that went by themselves: those that are
 /// ready to merge, and those that need it. It counts as told by this.
 ///
@@ -1727,6 +1879,16 @@ pub fn news(
 		if !is_due {
 			continue;
 		}
+		// That is the word on the workers of its steps too.
+		write.execute(
+			&format!(
+				"UPDATE workers SET told_at = ?3
+				 WHERE project = ?1 AND told_at IS NULL AND EXISTS (
+					SELECT 1 FROM flow_runs WHERE flow_runs.project = ?1
+						AND flow_runs.piece = ?2 AND {HAS_READ})"
+			),
+			params![project, id.0, now.0],
+		)?;
 		let piece = piece::find(write, project, id)?;
 		let name = line(&piece.name);
 		news.push(if flow.state == State::Done {
@@ -2038,6 +2200,31 @@ mod tests {
 		for text in ["", "It passed", "passed\nBut look at this.", "not passed"]
 		{
 			assert_eq!(verdict(text), Outcome::Unknown, "{text}");
+		}
+	}
+
+	/// A question may hold the word, and is not to be taken for an end.
+	#[test]
+	fn a_word_within_a_question_ends_nothing() {
+		for text in [
+			"a or b?\n\nfailed",
+			"**Passed.**\n",
+			"x\n`failed`",
+			"passed",
+		] {
+			assert!(has_said_how(text), "{text}");
+		}
+		for text in [
+			"",
+			"It passed",
+			"passed\nShall I go on?",
+			"Which?\n- passed\n- failed",
+			"Did it say\n> failed",
+			"Is that\nfailed?",
+			"It ends with\n\"passed\"",
+			"```\npassed\n```",
+		] {
+			assert!(!has_said_how(text), "{text}");
 		}
 	}
 

@@ -214,9 +214,11 @@ fn a_project_without_work_says_how_it_begins() {
 
 #[test]
 fn the_board_has_each_piece_in_its_lane() {
+	let begun = Instant::now();
 	let project = Project::at_work();
 	let mut shown = Shown::new(&project, (128, 40));
 	let text = shown.see("Order totals");
+	let most = begun.elapsed().as_secs();
 	shown.keep("board");
 	let line = |name: &str| {
 		let found = text.lines().find(|line| line.contains(name));
@@ -238,7 +240,12 @@ fn the_board_has_each_piece_in_its_lane() {
 		assert_eq!(column(name), lane, "{name}:\n{text}");
 	}
 	assert!(line("May a refund").contains("holds Refund window"));
-	assert!(text.contains("Opus, 0 s, 72% full"), "{text}");
+	// On a busy computer seconds pass before the board is drawn, and it says so.
+	let is_timed = (0..=most).any(|seconds| {
+		let time = foreman::text::lasting(seconds);
+		text.contains(&format!("Opus, {time}, 72% full"))
+	});
+	assert!(is_timed, "at most {most} s:\n{text}");
 	assert!(
 		text.contains("orchestrator 358k of 1M · 2 agents"),
 		"{text}"
