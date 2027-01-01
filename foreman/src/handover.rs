@@ -28,7 +28,7 @@ use crate::{
 	text::{Moment, counted, lasting, line},
 	trouble::{Result, refused},
 	watcher,
-	worker::{self, Ran, Worker, own},
+	worker::{self, Worker, own},
 };
 
 /// For how many seconds an agent may wait before all it knows has to be loaded
@@ -329,24 +329,13 @@ struct Handed {
 }
 
 impl Handed {
-	/// Which worker ran its job, as far as that is known.
-	fn ran(&self, read: &Connection, project: &str) -> Result<Ran> {
-		let of = (self.session.as_deref(), self.subject.parts().0);
-		worker::that_ran(read, project, of, self.created_at)
-	}
-
-	/// The worker that ran its job, where it can only be the one. `whose` is the
-	/// session that has the work, and is no worker.
+	/// The worker that ran its job, where that is certain.
 	fn worker(
 		&self,
 		read: &Connection,
-		(project, session): (&str, &str),
+		project: &str,
 	) -> Result<Option<Worker>> {
-		Ok(match self.ran(read, project)? {
-			Ran::By(it) => Some(*it),
-			Ran::Perhaps(_) if self.session.as_deref() == Some(session) => None,
-			Ran::Perhaps(all) => all.into_iter().find(|it| self.is_named(it)),
-		})
+		worker::that_ran(read, project, self.session.as_deref())
 	}
 
 	/// Whether it has the name of this worker, which it got where nobody else
@@ -470,7 +459,7 @@ pub fn news(
 			&& is_left(
 				it,
 				&job,
-				(&open, &workers, &it.ran(write, project)?),
+				(&open, &workers, it.worker(write, project)?.as_ref()),
 				now,
 			) {
 			nobodys.push(it.id);
@@ -566,7 +555,7 @@ fn is_in_hand(
 fn is_left(
 	it: &Handed,
 	job: &job::Job,
-	(open, workers, ran): (&[agent::Agent], &[Worker], &Ran),
+	(open, workers, ran): (&[agent::Agent], &[Worker], Option<&Worker>),
 	now: Moment,
 ) -> bool {
 	let Some(ended_at) = job.ended_at else {
@@ -576,7 +565,7 @@ fn is_left(
 	let piece = it.subject.parts().0;
 	let is_on_it = |worker: &Worker| piece.is_some() && worker.piece == piece;
 	let may_ask = workers.iter().any(is_on_it);
-	if let Ran::By(worker) = ran {
+	if let Some(worker) = ran {
 		return worker.ended_at.is_some() && (!may_ask || has_had_time);
 	}
 	if let Some(own) = &it.agent {
@@ -675,7 +664,7 @@ fn of_code(it: &Handed, job: &job::Job) -> String {
 /// job over itself, and another agent may be on the piece by now.
 fn who(
 	read: &Connection,
-	whose @ (project, session): (&str, &str),
+	(project, session): (&str, &str),
 	its: &[(&Handed, job::Job)],
 	now: Moment,
 ) -> Result<String> {
@@ -687,7 +676,7 @@ fn who(
 		let workers = worker::there_at(read, project, it.created_at)?;
 		had_any |= !workers.is_empty()
 			|| agent::was_any(read, project, it.created_at)?;
-		had_agent |= it.worker(read, whose)?.is_some();
+		had_agent |= it.worker(read, project)?.is_some();
 		let Subject::Piece(id) = it.subject else {
 			// Which agent works for a wave as a whole is not known.
 			continue;
@@ -755,19 +744,18 @@ fn worker_words(it: &Worker) -> String {
 /// Who left a job running without notes, and where to read what they did.
 fn left_by(
 	read: &Connection,
-	(home, whose @ (project, session)): (&Path, (&str, &str)),
+	(home, (project, session)): (&Path, (&str, &str)),
 	(it, job): (&Handed, &job::Job),
 ) -> Result<String> {
 	const LEFT: &str = "left it running and did not say what comes next";
-	let Some(worker) = it.worker(read, whose)? else {
+	let Some(worker) = it.worker(read, project)? else {
 		// The name may be that of a worker which was only on the piece.
 		let there = worker::there_at(read, project, it.created_at)?;
-		let is_known = it.session.is_some();
-		if is_known && there.iter().any(|worker| it.is_named(worker)) {
-			let by = if it.session.as_deref() == Some(session) {
-				"this session, or an agent of it,"
-			} else {
-				"another session"
+		if there.iter().any(|worker| it.is_named(worker)) {
+			let by = match it.session.as_deref() {
+				Some(by) if by == session => "this session, or an agent of it,",
+				Some(_) => "another session",
+				None => "whoever ran it",
 			};
 			return Ok(format!(
 				"{by} {LEFT}. See what it was for before anything follows."

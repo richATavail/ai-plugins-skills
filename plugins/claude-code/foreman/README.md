@@ -506,7 +506,8 @@ foreman wait 197                   # watch on, for the result or another 4 minut
 
 If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes. Where a
 [worker](#workers-in-the-background) ran it, the message names that worker and says where its report is, if it left one since; of a worker that foreman only
-watches it gives the last words and the log. The session is not told while the agent or worker that is known to have run the job is still at
+watches it gives the last words and the log. A worker is named only where it is certain that it ran the job:
+one that foreman watches, only if you gave its session with `--session`. The session is not told while the agent or worker that is known to have run the job is still at
 work, nor while a step of the piece [runs by itself](#pieces-that-go-by-themselves). While another worker is at work on the piece, that one
 has five minutes to ask for the result first. The session is told nothing at all where an agent or a worker of that work has asked for the result. If you looked at it with `foreman wait` yourself, the session is told all the
 same. Both commands take only jobs of the project whose folder they run in. For a
@@ -704,9 +705,9 @@ if_failed = "build"
   come: it has passed or failed like any other, and you need not answer the worker. One that waits for a permission, whose last words are a
   question without that line, or that waits with something of it still running, waits for you.
 - **A worker that stopped without that line,** and that Claude Code still calls working, counts as over after five minutes with nothing of it
-  running.
+  running. They count from its last words, or from the end of the last thing it had running, whichever is later.
 - **foreman merges nothing.** After the last step the session is told that the piece is ready. If the piece lands before that, its steps end
-  there. A worker still at one is not stopped, and the session hears how it ended.
+  there. A worker still at one is not stopped. The session hears how it ended, also where that was just before the piece landed.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
   what runs; Enter has it go on.
 - **It waits** while a usage limit is nearly used up or a budget is reached, and while a worker needs an answer from you. Then it goes on

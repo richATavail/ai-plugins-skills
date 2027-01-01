@@ -52,6 +52,10 @@ const LONGEST: usize = 12_000;
 /// How much is handed on of what a step found.
 const FOUND: usize = 6000;
 
+/// What stands on a run that ended only since its piece landed. It says nothing
+/// of how its worker did, so that worker's own end is told.
+pub(crate) const LANDED: &str = "the piece landed";
+
 /// How the steps of a piece stand as a whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -543,17 +547,23 @@ pub(crate) fn has_landed(
 	project: &str,
 	id: PieceId,
 ) -> Result<()> {
-	const WHY: &str = "the piece landed";
 	// Not when it landed, which may be before the step began.
 	let now = Moment::now();
 	let Some(flow) = of(write, project, id)? else {
 		return Ok(());
 	};
 	if let Some(run) = flow.running() {
-		close(write, run.id, Outcome::Unknown, WHY, now)?;
+		close(write, run.id, Outcome::Unknown, LANDED, now)?;
 	}
 	if flow.state == State::Goes {
-		set(write, project, id, (State::Stopped, Some(WHY)), true, now)?;
+		set(
+			write,
+			project,
+			id,
+			(State::Stopped, Some(LANDED)),
+			true,
+			now,
+		)?;
 	}
 	Ok(())
 }
@@ -1021,9 +1031,10 @@ pub(crate) fn has_said_how(report: &str) -> bool {
 	["passed", "failed"].contains(&&*word.to_lowercase())
 }
 
-/// Whether a worker does a step of a workflow, by what it was told last. So one
-/// still does whose step ended before it, as where the piece landed meanwhile;
-/// and one that goes on by hand after its step does none.
+/// Whether a worker does a step of a workflow, by what it was told last, and not
+/// by what was said for it since. So one still does whose step ended before it,
+/// as where the piece landed meanwhile; and one that goes on by hand after its
+/// step does none.
 ///
 /// # Errors
 /// That it could not be read.
@@ -1032,7 +1043,8 @@ pub(crate) fn is_at_step(read: &Connection, worker: i64) -> Result<bool> {
 		"SELECT EXISTS (SELECT 1 FROM flow_runs
 				JOIN workers ON workers.id = worker
 			WHERE worker = ?1 AND (flow_runs.ended_at IS NULL
-				OR flow_runs.ended_at > COALESCE(said_at, workers.began_at)))",
+				OR flow_runs.ended_at
+					> COALESCE(tasked_at, said_at, workers.began_at)))",
 		[worker],
 		|row| row.get(0),
 	)?)

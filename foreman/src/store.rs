@@ -277,7 +277,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 16] = [
+const UPGRADES: [&str; 17] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -589,6 +589,12 @@ PRAGMA user_version = 16;
 	"
 ALTER TABLE flow_runs ADD COLUMN began_tree TEXT;
 PRAGMA user_version = 17;
+",
+	// When a worker was last given something to do. Whoever does not know this
+	// leaves it empty, and then `said_at` is the nearest to it.
+	"
+ALTER TABLE workers ADD COLUMN tasked_at INTEGER;
+PRAGMA user_version = 18;
 ",
 ];
 

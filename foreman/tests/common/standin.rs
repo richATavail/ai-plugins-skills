@@ -10,7 +10,7 @@ use std::{
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
 	thread,
-	time::{Duration, Instant},
+	time::{Duration, Instant, SystemTime},
 };
 
 use foreman::ask;
@@ -194,6 +194,15 @@ impl Site {
 			id,
 			&json!({"tempo": "idle", "inFlight": {"tasks": 0, "queued": 0}}),
 		);
+	}
+
+	/// Has that be so for so many seconds, by when Claude Code last wrote it.
+	pub fn is_idle_since(&self, id: &str, seconds: u64) {
+		self.is_idle(id);
+		let file = self.home().join(".claude/jobs").join(id).join("state.json");
+		let at = SystemTime::now() - Duration::from_secs(seconds);
+		let file = fs::File::options().write(true).open(file);
+		file.expect("it opens").set_modified(at).expect("it is set");
 	}
 
 	/// Has Claude Code keep this of a session beside its list.

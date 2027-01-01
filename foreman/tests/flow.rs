@@ -947,11 +947,16 @@ fn a_worker_that_forgot_its_line_has_ended_after_five_minutes() {
 	let site = Site::new();
 	site.set(STEPS);
 	go(&site).expect("it goes");
-	site.is_idle("a0");
-	site.said("a0", "Waiting on the report.", 4 * 60);
-	assert_eq!(news(&site) + &news(&site), "");
-	let page = site.tool("one", "state", &json!({})).expect("a page");
-	assert!(page.contains("▶ build"), "{page}");
+	// Its agent may have run on long after its words, and it goes on with what
+	// that one says.
+	for (words, still) in [(4 * 60, 3600), (20 * 60, 0), (20 * 60, 4 * 60)] {
+		site.is_idle_since("a0", still);
+		site.said("a0", "Waiting on the report.", words);
+		assert_eq!(news(&site) + &news(&site), "", "{words}, {still}");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert!(page.contains("▶ build"), "{words}, {still}: {page}");
+	}
+	site.is_idle_since("a0", 5 * 60 + 5);
 	site.said("a0", "Waiting on the report.", 5 * 60 + 5);
 	let told = until(&site, "stopped: how build ended is not known");
 	assert!(told.contains("Waiting on the report."), "{told}");

@@ -289,12 +289,17 @@ fn listed(home: &Path, settings: &Settings) -> Result<Vec<Listed>> {
 	}
 }
 
+/// The file of that which [`kept`] reads.
+fn kept_in(home: &Path, job: &str) -> Option<PathBuf> {
+	let is_plain = job.chars().all(|it| it.is_ascii_alphanumeric());
+	let folder = home.join(".claude/jobs").join(job);
+	is_plain.then(|| folder.join("state.json"))
+}
+
 /// What Claude Code keeps of one beside that, where it can be read: it is
 /// documented nowhere, so nothing rests on it.
 fn kept(home: &Path, job: &str) -> Value {
-	let is_plain = job.chars().all(|it| it.is_ascii_alphanumeric());
-	let file = home.join(".claude/jobs").join(job).join("state.json");
-	let text = is_plain.then(|| fs::read_to_string(file).ok()).flatten();
+	let text = kept_in(home, job).and_then(|it| fs::read_to_string(it).ok());
 	text.and_then(|it| serde_json::from_str(&it).ok())
 		.unwrap_or(Value::Null)
 }
@@ -611,8 +616,8 @@ pub fn reserve(
 	assert_free(write, project, piece)?;
 	write.execute(
 		"INSERT INTO workers (project, session, piece, name, process, folder,
-			began_at, seen_at, job, state, is_there, turn)
-		 VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?6, '', 'begins', 1, 1)",
+			began_at, seen_at, job, state, is_there, turn, tasked_at)
+		 VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?6, '', 'begins', 1, 1, ?6)",
 		params![
 			project,
 			session,
@@ -925,8 +930,8 @@ pub fn tell(
 	write.execute(
 		"UPDATE workers SET ended_at = NULL, told_at = NULL, is_done = 0,
 			state = 'begins', needs = NULL, waits_told_at = NULL, seen_at = ?2,
-			silence_told_at = NULL, said = ?3, said_at = ?2, is_there = 1,
-			to_say = NULL, turn = turn + 1 WHERE id = ?1",
+			silence_told_at = NULL, said = ?3, said_at = ?2, tasked_at = ?2,
+			is_there = 1, to_say = NULL, turn = turn + 1 WHERE id = ?1",
 		params![id, now.0, cut_off(text, notice)],
 	)?;
 	write.commit()?;
@@ -1207,9 +1212,14 @@ pub(super) fn update(
 		let has_said_how =
 			end.as_ref().is_some_and(|(it, _)| flow::has_said_how(it));
 		let is_long_over = state == "working"
-			&& end
-				.and_then(|(_, at)| at)
-				.is_some_and(|at| now.0 - at.0 >= SILENT_END_MS);
+			&& end.and_then(|(_, at)| at).is_some_and(|at| {
+				// Something of it may have run on after its words. That it
+				// ended changed the file.
+				let file = kept_in(home, &own.job);
+				let still = file.and_then(|it| super::changed_at(&it));
+				let since = still.map_or(at, |it| it.max(at));
+				now.0 - since.0 >= SILENT_END_MS
+			});
 		let does = match does {
 			Does::Waits | Does::Works | Does::Stopped if has_said_how => {
 				Does::Done
@@ -1268,7 +1278,8 @@ pub(super) fn report(home: &Path, worker: &Worker) -> Option<String> {
 	super::last_text(&super::tail(&file)?)
 }
 
-/// Keeps the report of one that is done on its piece, as an agent's is.
+/// Keeps the report of one that is done on its piece, as an agent's is, also
+/// where it says the same as the one before: it was given something in between.
 pub(super) fn keep_report(
 	write: &Connection,
 	project: &str,
@@ -1284,7 +1295,13 @@ pub(super) fn keep_report(
 		name: Some(worker.name.clone()),
 	};
 	let whose = (&Subject::Piece(piece), &by);
-	agent_notes::keep(write, project, whose, (NoteKind::Report, report), now)?;
+	agent_notes::keep_anew(
+		write,
+		project,
+		whose,
+		(NoteKind::Report, report),
+		now,
+	)?;
 	Ok(())
 }
 
@@ -1377,7 +1394,7 @@ pub fn tend(
 		let notice = notice.as_deref();
 		let is_mine = write.execute(
 			"UPDATE workers SET to_say = NULL, state = 'begins', seen_at = ?3,
-				said = ?4, said_at = ?3, turn = turn + 1
+				said = ?4, said_at = ?3, tasked_at = ?3, turn = turn + 1
 			 WHERE id = ?1 AND turn = ?5 AND to_say = ?2 AND ended_at IS NULL",
 			params![worker.id, text, now.0, cut_off(text, notice), own.turn],
 		)? > 0;

@@ -132,6 +132,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		(14, String::new()),
 		(15, String::new()),
 		(16, String::new()),
+		(17, String::new()),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());
@@ -155,15 +156,18 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 			""
 		};
 		let seventeenth = "ALTER TABLE flow_runs DROP COLUMN began_tree;";
+		let eighteenth = "ALTER TABLE workers DROP COLUMN tasked_at;";
 		let before = if version < 16 {
 			format!(
-				"ALTER TABLE sessions DROP COLUMN waits_since; {own}
+				"{eighteenth} ALTER TABLE sessions DROP COLUMN waits_since; {own}
 				 DROP TABLE plan_releases; DROP TABLE plan_mended;
 				 DROP TABLE flows; DROP TABLE flow_runs;
 				 {fifteenth} {fourteenth} {without}"
 			)
+		} else if version < 17 {
+			format!("{seventeenth} {eighteenth}")
 		} else {
-			seventeenth.to_owned()
+			eighteenth.to_owned()
 		};
 		raw.execute_batch(&format!(
 			"{before}

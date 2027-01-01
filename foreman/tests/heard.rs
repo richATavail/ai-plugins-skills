@@ -10,7 +10,7 @@ mod standin;
 
 use std::{
 	fs,
-	process::Command,
+	process::{Child, Command, Stdio},
 	thread,
 	time::{Duration, Instant},
 };
@@ -474,4 +474,211 @@ fn a_piece_that_lands_ends_its_steps() {
 	assert!(told.contains("is done after"), "{told}");
 	assert!(!told.contains("waits for the person"), "{told}");
 	assert!(told.contains("exit 1"), "{told}");
+}
+
+/// All that the session is told at its next look, as one text.
+fn told(site: &Site) -> String {
+	let told = site.ask("one", "tick", &json!({})).expect("it looks");
+	told.to_string()
+}
+
+/// Has the session note that W-01 landed.
+fn lands(site: &Site) {
+	let input = json!({"action": "landed", "piece": "W-01", "commit": "HEAD"});
+	site.tool("one", "piece", &input).expect("it is kept");
+}
+
+/// The landing ends the run and says nothing of how the worker did. So the
+/// worker's own end is told, whichever of the two was seen first, and once.
+#[test]
+fn a_step_that_a_landing_ended_keeps_no_report_back() {
+	for is_seen_first in [true, false] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site);
+		ends(&site, "a0", "I found a hole in it.\nfailed");
+		if is_seen_first {
+			// It looks at the workers, and not at the steps.
+			site.tool("one", "state", &json!({})).expect("a page");
+		}
+		lands(&site);
+		let all = told(&site) + &told(&site);
+		assert_eq!(
+			all.matches("I found a hole in it.").count(),
+			1,
+			"{is_seen_first}: {all}"
+		);
+		assert!(all.contains("is done after"), "{is_seen_first}: {all}");
+	}
+}
+
+/// One look may see both, as where the session merged meanwhile: first that the
+/// worker is over, and then that git has the branch.
+#[test]
+fn an_end_that_is_seen_with_the_landing_is_told() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site);
+	let git = |at: &std::path::Path, words: &[&str]| {
+		let ran = Command::new("git")
+			.arg("-C")
+			.arg(at)
+			.args(["-c", "user.name=a", "-c", "user.email=a@b"])
+			.args(["-c", "commit.gpgsign=false"])
+			.args(words)
+			.output()
+			.expect("it runs");
+		assert!(ran.status.success(), "{words:?}: {ran:?}");
+		String::from_utf8_lossy(&ran.stdout).trim().to_owned()
+	};
+	fs::write(site.tree.join("new.txt"), "x").expect("it is written");
+	git(&site.tree, &["add", "new.txt"]);
+	git(&site.tree, &["commit", "-m", "new"]);
+	site.tool("one", "state", &json!({})).expect("a page");
+	let tip = git(&site.tree, &["rev-parse", "HEAD"]);
+	git(&site.ground.root, &["merge", "--no-ff", "-m", "it", &tip]);
+	ends(&site, "a0", "I found a hole in it.\nfailed");
+	site.tool("one", "state", &json!({})).expect("a page");
+	let all = told(&site) + &told(&site);
+	assert_eq!(all.matches("I found a hole in it.").count(), 1, "{all}");
+}
+
+/// A status is said for a worker and not to it: it is still at the step that it
+/// was given. What it is told by hand is something else.
+#[test]
+fn a_status_takes_no_worker_from_its_step() {
+	for says in [false, true] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site);
+		lands(&site);
+		if says {
+			let words = ["worker", "says", "1", "tidying up"];
+			let (code, said) = foreman(&site, Some("a0-0000"), &words);
+			assert_eq!(code, 0, "{said}");
+		}
+		site.says("a0", "Shall I go on?\npassed");
+		site.does("a0", "blocked");
+		let all = told(&site);
+		assert!(all.contains("is done after"), "{says}: {all}");
+		assert!(!all.contains("waits for the person"), "{says}: {all}");
+	}
+	// The same words from one that was told more by hand.
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site);
+	site.tool("one", "piece", &json!({"action": "stop", "piece": "W-01"}))
+		.expect("it is stopped");
+	site.tell("See to the log.").expect("it is told");
+	site.says("a0", "Shall I go on?\npassed");
+	site.does("a0", "blocked");
+	let all = told(&site);
+	assert!(all.contains("waits for the person"), "{all}");
+	// And from one that was given it only once it was done with the step.
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site);
+	lands(&site);
+	let said = site.tell("See to the log.").expect("it is kept");
+	assert!(said.contains("once it is done"), "{said}");
+	ends(&site, "a0", "passed");
+	assert!(!told(&site).contains("is done after"));
+	assert_eq!(site.file("told.a0"), "See to the log.");
+	site.says("a0", "Shall I go on?\npassed");
+	site.does("a0", "blocked");
+	let all = told(&site);
+	assert!(all.contains("waits for the person"), "{all}");
+}
+
+/// It ran again and says the same again: that is a report on the job, though no
+/// word of it is new.
+#[test]
+fn a_report_in_the_same_words_is_a_new_one() {
+	let site = Site::new();
+	site.set(LET_GO);
+	site.start().expect("it is started");
+	ends(&site, "a0", "All checks pass.");
+	site.news("one");
+	site.tell("Run them again.").expect("it is told");
+	leaves_a_job(&site, Some("a0-0000"));
+	ends(&site, "a0", "All checks pass.");
+	let told = over(&site);
+	assert!(told.contains("foreman notes W-01 --agents"), "{told}");
+	assert!(!told.contains("left no report"), "{told}");
+}
+
+/// Of a worker whose session nobody named, being on the piece says nothing of
+/// who ran a job: another chat may have, or the session itself, or whoever does
+/// not say who it is.
+#[test]
+fn a_job_is_put_on_nobody_where_it_is_not_certain() {
+	for (orders, by) in [
+		(Some("two"), "another session left it"),
+		(Some("one"), "this session, or an agent of it, left it"),
+		(None, "whoever ran it left it"),
+	] {
+		let site = Site::new();
+		site.set(LET_GO);
+		let (mut works, words) = watched();
+		let (code, said) = foreman(&site, Some("one"), &as_words(&words));
+		assert_eq!(code, 0, "{said}");
+		// foreman knows it as a chat by that.
+		site.tool("two", "state", &json!({})).expect("a page");
+		leaves_a_job(&site, orders);
+		works.kill().expect("it is ended");
+		works.wait().expect("it is over");
+		let told = over(&site);
+		assert!(told.contains(by), "{orders:?}: {told}");
+		assert!(!told.contains("Watched"), "{orders:?}: {told}");
+	}
+}
+
+/// A process, and the words that have it watched as a worker on W-01 whose
+/// session is not named.
+fn watched() -> (Child, Vec<String>) {
+	// Where a test fails it goes on, and is not to hold up who reads the output.
+	let works = Command::new("sleep")
+		.arg("600")
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.spawn()
+		.expect("it runs");
+	let pid = works.id().to_string();
+	let words = ["worker", "add", "--pid", &pid, "--piece", "W-01"];
+	let words = [&words[..], &["--name", "Watched"]].concat();
+	(works, words.into_iter().map(str::to_owned).collect())
+}
+
+/// The same words, as a command takes them.
+fn as_words(words: &[String]) -> Vec<&str> {
+	words.iter().map(String::as_str).collect()
+}
+
+/// An agent of the chat left the job and is over. The worker that is on the
+/// piece beside it may want the result all the same, and has the time to ask.
+#[test]
+fn a_worker_may_wait_for_the_job_of_an_agent() {
+	let site = Site::new();
+	site.set(LET_GO);
+	site.sql(
+		"INSERT INTO agents (id, project, session, piece, title, task,
+			began_at, seen_at)
+		 SELECT 'g1', project, 'one', 1, 'Mend it', 'x', 1, 1 FROM pieces",
+	);
+	leaves_a_job(&site, Some("one"));
+	site.sql("UPDATE agents SET ended_at = 9999999999999");
+	let (mut works, words) = watched();
+	let (code, said) = foreman(&site, Some("one"), &as_words(&words));
+	assert_eq!(code, 0, "{said}");
+	let at_once = over(&site);
+	long_after(&site);
+	let told = over(&site);
+	works.kill().expect("it is ended");
+	works.wait().expect("it is over");
+	assert_eq!(at_once, "", "the worker may ask");
+	assert!(
+		told.contains("no notes on job 1: Mend it left it"),
+		"{told}"
+	);
 }
