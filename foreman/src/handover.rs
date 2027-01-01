@@ -484,7 +484,8 @@ fn settle(write: &Connection, ids: &[i64], now: Moment) -> Result<()> {
 /// What a session is told of the jobs handed over in its work: that somebody
 /// works in a folder that such a job still reads; and one message for each
 /// piece or wave, once none of its handed jobs is under way, with one more on
-/// those that the session ordered itself. What it had stopped is in neither.
+/// those that the session ordered itself. What it had stopped is in neither, but
+/// for a job with notes that an agent of it may have stopped.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -524,7 +525,9 @@ pub fn news(
 		}
 		let ran = it.worker(write, project)?;
 		let own = ran.as_ref().filter(|it| it.session == session);
-		if is_known_there(session, (it, &job), own) {
+		if is_known_there(session, (it, &job), own)
+			&& !may_be_an_agents(write, whose, (it, &job))?
+		{
 			idle.push(it.id);
 		}
 	}
@@ -604,9 +607,10 @@ pub fn news(
 
 /// Whether this session or `own`, its worker that ran the job, had it stopped:
 /// then that is known there, and word of it would only wake the session for
-/// what it did itself, with notes or without. One that ended by itself before
-/// the stop reached it was not stopped, and what came of it is news: so this is
-/// to be asked once it is over, for who asked is written before that.
+/// what it did itself. An agent of the session has its ID, and [may have been
+/// it](may_be_an_agents). One that ended by itself before the stop reached it was
+/// not stopped, and what came of it is news: so this is to be asked once it is
+/// over, for who asked is written before that.
 fn is_known_there(
 	session: &str,
 	(it, job): (&Handed, &job::Job),
@@ -616,6 +620,33 @@ fn is_known_there(
 		&& it.stopped_by.as_deref().is_some_and(|by| {
 			by == session || own.is_some() && it.session.as_deref() == Some(by)
 		})
+}
+
+/// Whether an agent may have been the one that stopped a job by the ID of its
+/// session, which both have: then the session may know nothing of it, and the
+/// notes would be lost to it where that agent ends without a report. So it is
+/// where one was at work on the piece as the job ended, and as it was asked to,
+/// which may be seconds before: an agent may be over by then, or be noted only
+/// after the stop. For a wave it is so where any was at work, since nobody knows
+/// which work for it. A worker has an ID of its own.
+fn may_be_an_agents(
+	read: &Connection,
+	(project, session): (&str, &str),
+	(it, job): (&Handed, &job::Job),
+) -> Result<bool> {
+	if it.stopped_by.as_deref() != Some(session) {
+		return Ok(false);
+	}
+	for at in [job.stop_asked_at, job.ended_at].into_iter().flatten() {
+		let was_there = match &it.subject {
+			Subject::Piece(id) => agent::was_on(read, project, *id, at)?,
+			Subject::Wave(_) => agent::was_any(read, project, at)?,
+		};
+		if was_there {
+			return Ok(true);
+		}
+	}
+	Ok(false)
 }
 
 /// Whether nothing can follow from a job that nobody left notes for, so that
@@ -982,19 +1013,47 @@ fn own_words(its: &[(&Handed, job::Job)]) -> String {
 	)
 }
 
-/// Whether the notes of one stand whole in those of another that is shown, so
-/// that they would only be read twice: a file of notes is often handed over
-/// again with lines added. Of equal ones the first is shown. Nothing is guessed:
-/// notes that differ in their middle stand in no others.
-fn stands_in_another(it: &Handed, shown: &[&Handed]) -> bool {
-	// The white space at their ends went as they were read.
-	shown.iter().any(|other| {
-		if other.notes == it.notes {
-			other.id < it.id
-		} else {
-			other.notes.contains(&it.notes)
-		}
-	})
+/// Whether the notes of another repeat those of one, as they are or with lines
+/// added at their end, so that these would only be read twice: a file of notes
+/// is often handed over again so. Of equal ones the first is read. Nothing is
+/// guessed: words that only stand somewhere in others may mean something else
+/// there.
+fn is_repeated_in(it: &Handed, other: &Handed) -> bool {
+	let Some(rest) = other.notes.strip_prefix(&it.notes) else {
+		return false;
+	};
+	if rest.is_empty() {
+		return other.id < it.id;
+	}
+	// The white space at the end of these went as they were read, and in the
+	// others it stands before the new line.
+	rest.split_once('\n')
+		.is_some_and(|(end, _)| end.trim().is_empty())
+}
+
+/// What is said in place of notes that these others repeat: for which code the
+/// job ran, or nothing where one of the others has the same. How the job ended
+/// stands with it, for the list of the jobs does not number them.
+fn in_place_of_notes(
+	(it, job): (&Handed, &job::Job),
+	others: &[&Handed],
+) -> Option<String> {
+	let first = others.first()?;
+	if others.iter().any(|other| other.code == it.code) {
+		return None;
+	}
+	let less = if first.notes == it.notes {
+		""
+	} else {
+		", but for the last lines there"
+	};
+	Some(format!(
+		"\n{}.\nJob {}, {}: the same notes as job {}{less}.\n",
+		it.code,
+		job.id,
+		job.how(),
+		first.job
+	))
 }
 
 /// The message on jobs that are over, with who is to go on.
@@ -1058,12 +1117,16 @@ fn words(
 	} else {
 		"\n"
 	};
-	let shown: Vec<&Handed> = its
+	let wanted: Vec<&Handed> = its
 		.iter()
 		.filter(|(it, _)| !it.notes.is_empty())
 		.filter(|(it, job)| !it.only_failed || wants_a_look(job))
 		.map(|(it, _)| *it)
 		.collect();
+	// Not in one that is left out itself.
+	let (left_out, shown): (Vec<&Handed>, Vec<&Handed>) = wanted
+		.iter()
+		.partition(|it| wanted.iter().any(|other| is_repeated_in(it, other)));
 	for (it, job) in its {
 		if it.notes.is_empty() {
 			text += &format!(
@@ -1073,12 +1136,16 @@ fn words(
 			);
 			continue;
 		}
-		if !shown.iter().any(|one| one.id == it.id)
-			|| stands_in_another(it, &shown)
-		{
-			continue;
+		if shown.iter().any(|one| one.id == it.id) {
+			text += &format!("\n{}.\nNotes:\n{}\n", it.code, it.notes);
+		} else if left_out.iter().any(|one| one.id == it.id) {
+			let others: Vec<&Handed> = shown
+				.iter()
+				.filter(|other| is_repeated_in(it, other))
+				.copied()
+				.collect();
+			text += &in_place_of_notes((it, job), &others).unwrap_or_default();
 		}
-		text += &format!("\n{}.\nNotes:\n{}\n", it.code, it.notes);
 	}
 	Ok(text)
 }

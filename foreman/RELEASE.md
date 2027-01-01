@@ -8,7 +8,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 - **A job that waits for other programs says what it needs:** whether it waits for memory, cores or both, and how much of it. The need is the one by which it really waits: on a smaller computer, foreman's guess of 8 GB waits for less than that to be free, and a job that takes all cores waits for three quarters of them. Where the need may be only that guess, the line says so; `--gb` tells better. What other programs hold is still for you alone, under `m` in the view.
 - **The box with the keys, `?`, says which version of foreman this is.** Until now only the whole help did, behind a second `?`.
 - **A new piece that is started with an ID of Claude's choice is refused,** since foreman gives the IDs. Until now it was started under another ID, and an agent could be sent to a piece that was not there.
-- **Your session is not told of handed-over jobs that it stopped itself,** and reads the same notes only once in a message, also where they were handed over again with lines added. `foreman notes W-12 --agents` still shows all of them.
+- **Your session is not told of handed-over jobs that it stopped itself,** unless an agent of it may have, and reads the same notes only once in a message, also with lines added at their end. `foreman notes W-12 --agents` still shows all.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew. A job that runs already still goes by the old rule, and while one of those runs, two can still be stopped.
 
