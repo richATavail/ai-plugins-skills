@@ -722,7 +722,31 @@ pub(crate) fn follow(
 
 #[cfg(test)]
 mod tests {
+	use std::iter;
+
 	use super::*;
+
+	/// How long a first page may take on a computer that is busy.
+	const PATIENCE: Duration = Duration::from_secs(30);
+
+	/// What the page of the board of a project asks for, as most pages do but
+	/// for one thing.
+	fn board(project: &str) -> Wanted {
+		Wanted {
+			project: project.to_owned(),
+			piece: None,
+			chat: None,
+			plan: None,
+			lists_plans: false,
+			cleans: None,
+			weighs: false,
+			spends: None,
+			helps: false,
+			trees: None,
+			sets: false,
+			paints: false,
+		}
+	}
 
 	/// One slow look does not have the page stand still for minutes.
 	#[test]
@@ -738,20 +762,7 @@ mod tests {
 	/// the page that was opened meanwhile.
 	#[test]
 	fn a_late_answer_does_not_empty_the_page_that_is_open() {
-		let board = Wanted {
-			project: "/app".to_owned(),
-			piece: None,
-			chat: None,
-			plan: None,
-			lists_plans: false,
-			cleans: None,
-			weighs: false,
-			spends: None,
-			helps: false,
-			trees: None,
-			sets: false,
-			paints: false,
-		};
+		let board = board("/app");
 		let piece = Wanted {
 			piece: Some(PieceId(4)),
 			..board.clone()
@@ -772,5 +783,27 @@ mod tests {
 		assert_eq!(next(&board), Err(TryRecvError::Empty));
 		drop(tell);
 		assert_eq!(next(&board), Err(TryRecvError::Disconnected));
+	}
+
+	/// While another program has the terminal nobody takes a page, and that may
+	/// be so for days: each page that waited would be held all that time.
+	#[test]
+	fn no_pages_pile_up_while_nobody_takes_them() {
+		let home = tempfile::tempdir().expect("it is made");
+		let wanted = board(&home.path().join("app").display().to_string());
+		let record = home.path().join("foreman.db");
+		let (ask, told) =
+			follow(home.path().to_owned(), record, wanted.clone());
+		// Each has it look at once, where it looks at all.
+		for _ in 0..30 {
+			ask.send(wanted.clone()).expect("it listens");
+			thread::sleep(Duration::from_millis(50));
+		}
+		drop(told.recv_timeout(PATIENCE).expect("it looked"));
+		// Shorter than the pause after a look, so that no later one counts.
+		let further = iter::from_fn(|| told.recv_timeout(EVERY / 4).ok());
+		// The one that waited, the one it held, and one for what was asked.
+		let count = 1 + further.count();
+		assert!(count <= 3, "{count} pages");
 	}
 }
