@@ -789,6 +789,76 @@ fn a_job_waits_while_it_would_be_ended_for_want_of_memory() {
 	assert!(!log.contains("foreman: "), "{log}");
 }
 
+/// A shortage is seen by every runner at the same moment, and only one job is to
+/// end for it: the one that breaks something, though the other holds more.
+#[cfg(target_os = "macos")]
+#[test]
+fn of_two_jobs_only_one_is_ended_for_want_of_memory() {
+	let yard = Yard::new();
+	let level = yard.ground.folder.join("level");
+	let says = |what: &str| fs::write(&level, what).expect("it is written");
+	// As usual, and half is free.
+	says("1 50");
+	let start = |act: &str, options: &[&str]| {
+		yard.act(act, options)
+			.env("FOREMAN_TEST_LEVEL", &level)
+			.spawn()
+			.expect("it starts")
+	};
+	let breaks = ["--as", "break", "--why", "a fault", "--gb", "1"];
+	let mut build = start("grow 900", &["--as", "build", "--gb", "1"]);
+	let mut fault = start("grow 601", &breaks);
+	let holds = |jobs: &[Job]| {
+		jobs.len() == 2 && jobs.iter().all(|job| job.held > 590 << 20)
+	};
+	yard.until("holds", holds);
+	// Critical, and a tenth is free.
+	says("4 10");
+	assert_eq!(fault.wait().expect("it ends").code(), Some(137));
+	// Many more looks, within the time that the computer has to recover.
+	thread::sleep(Duration::from_secs(4));
+	let jobs = yard.jobs();
+	let is_fault = |job: &&Job| job.why.is_some();
+	let ended = jobs.iter().find(is_fault).expect("it is there");
+	assert_eq!(ended.ended_by, Some(EndedBy::Low));
+	let other = jobs.iter().find(|job| !is_fault(job)).expect("it is there");
+	assert_eq!((other.ended_at, other.stop_asked_at), (None, None));
+	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE ended_at IS NULL");
+	assert_eq!(build.wait().expect("it ends").code(), Some(143));
+}
+
+/// Who is to end cannot be settled then, and waiting for it would let the
+/// computer run full.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_job_is_ended_for_want_of_memory_though_the_record_is_out_of_reach() {
+	let yard = Yard::new();
+	let level = yard.ground.folder.join("level");
+	let says = |what: &str| fs::write(&level, what).expect("it is written");
+	says("1 50");
+	let act = "grow 1501";
+	let mut run = yard
+		.act(act, &["--as", "build", "--gb", "1"])
+		.env("FOREMAN_TEST_LEVEL", &level)
+		.spawn()
+		.expect("it starts");
+	yard.until("holds", |jobs| {
+		jobs.first().is_some_and(|job| job.held > 1100 << 20)
+	});
+	let mut store = yard.ground.store();
+	let held = store.write().expect("it is held");
+	says("4 10");
+	let begun = Instant::now();
+	while still_there(act) > 0 {
+		// Long before it would end by itself.
+		assert!(begun.elapsed() < Duration::from_secs(30));
+		thread::sleep(Duration::from_millis(100));
+	}
+	drop(held);
+	assert_eq!(run.wait().expect("it ends").code(), Some(137));
+	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::Low));
+}
+
 /// What a job used is what the same command is taken to need the next time.
 #[test]
 fn the_cores_that_a_job_had_are_measured() {

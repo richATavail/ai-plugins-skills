@@ -244,6 +244,12 @@ struct Running {
 	most: Duration,
 	/// How much all jobs together may hold.
 	share: u64,
+	/// In a shortage of memory: which jobs it leaves it to, to be the one that
+	/// ends, each with since when.
+	left_to: Vec<(i64, Instant)>,
+	/// Whether the last look in a shortage could not use the record to settle
+	/// who ends.
+	is_unsettled: bool,
 	/// The most it held.
 	peak: u64,
 	/// How long the processes of its commands that are over had a core.
@@ -1216,6 +1222,8 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		most_bytes,
 		most: Duration::from_secs(plan.seconds),
 		share,
+		left_to: Vec::new(),
+		is_unsettled: false,
 		peak: 0,
 		cpu_before: 0,
 		cpu_ms: 0,
@@ -2111,9 +2119,6 @@ impl Running {
 			if held > self.share {
 				by = by.or(Some(EndedBy::Share));
 			}
-			if family.is_low && self.gives_way(held) {
-				by = by.or(Some(EndedBy::Low));
-			}
 			if self.most_bytes.is_some_and(|most| held > most) {
 				by = Some(EndedBy::Memory);
 			} else if took >= self.most {
@@ -2121,6 +2126,11 @@ impl Running {
 			}
 			if watcher::is_told() {
 				by = by.or(Some(EndedBy::CutOff));
+			}
+			// Last: one that ends anyway must make no claim, which would hold the
+			// others up.
+			if by.is_none() && self.gives_way(family.is_low, held) {
+				by = Some(EndedBy::Low);
 			}
 			if let Some(by) = by {
 				// Once they are ended nobody can tell any more.
@@ -2205,23 +2215,110 @@ impl Running {
 		}
 	}
 
-	/// Whether this job is the one to end when the computer has almost no
-	/// memory left: one that breaks something always, and else the one that is
-	/// furthest over what it expected; but none that holds next to nothing, and
-	/// none right after another was. Where the record does not tell which
-	/// that is, every one that is over.
-	fn gives_way(&mut self, held: u64) -> bool {
-		if held < WORTH || has_just_given_way(self.store.read(), Moment::now())
-		{
+	/// Whether this job is the one to end for want of memory, as it is where
+	/// [`Self::claim`] says so. None is that holds next to nothing, and none
+	/// right after another was.
+	///
+	/// Where the record cannot be used, every job is that is over what it
+	/// expected: better several than none. But only once two looks in a row
+	/// could not, since one may have failed for no more than another's claim
+	/// that took long.
+	fn gives_way(&mut self, is_low: bool, held: u64) -> bool {
+		let was_unsettled = std::mem::take(&mut self.is_unsettled);
+		if !is_low {
+			self.left_to.clear();
 			return false;
 		}
-		if self.kind == JobKind::Break {
-			return true;
+		if held < WORTH {
+			return false;
 		}
-		match self.furthest() {
-			Some((id, _)) => id == self.id,
-			None => held > self.expects,
+		// Most looks in a shortage end here, and take no lock.
+		if has_just_given_way(self.store.read(), Moment::now()) {
+			// Nobody may claim now, so none lets its time pass.
+			self.left_to
+				.retain(|(_, since)| since.elapsed() >= processes::WARNED);
+			return false;
 		}
+		// Whatever has the record, the job is looked at in time.
+		let _ = self.store.wait(false);
+		let claimed = self.claim(held);
+		let _ = self.store.wait(true);
+		claimed.unwrap_or_else(|_| {
+			self.is_unsettled = true;
+			was_unsettled && held > self.expects
+		})
+	}
+
+	/// Claims for this job that it is the one to end for want of memory, and
+	/// says whether it is. The others see that at once, before any of its
+	/// processes is ended.
+	///
+	/// A claim is what a session's stop leaves too: the job's own row, still
+	/// open, says why it ends and since when. So an older foreman on the same
+	/// record can read it. None claims for another job, whose older runner would
+	/// take that for the person's stop.
+	///
+	/// Of all that hold enough, one that breaks something goes first, and else
+	/// the one furthest over what it expected. One that does not claim within
+	/// [`processes::WARNED`], though it is first, is passed over: it may hang, or
+	/// be an older foreman's.
+	///
+	/// # Errors
+	/// That the record could not be read or written.
+	fn claim(&mut self, held: u64) -> Result<bool> {
+		let id = self.id;
+		// The system is asked before the lock is taken, since that takes a while.
+		let jobs = crate::job::open(self.store.read())?;
+		let runners: Vec<&str> =
+			jobs.iter().filter_map(|it| it.runner.as_deref()).collect();
+		let alive = processes::alive(&runners);
+		let write = self.store.write()?;
+		// Only now: a claim made while this one waited for the lock would be
+		// later than a time taken before, and not count.
+		let now = Moment::now();
+		if has_just_given_way(&write, now) {
+			return Ok(false);
+		}
+		let is_passed_over = |other: i64| {
+			self.left_to.iter().any(|(it, since)| {
+				*it == other && since.elapsed() >= processes::WARNED
+			})
+		};
+		let may_end = |job: &job::Job| {
+			// What another computer has is not taken from this one.
+			job.host.is_empty()
+				&& job.held >= WORTH
+				// It has claimed before, and is as good as over.
+				&& job.ended_by != Some(EndedBy::Low)
+				&& job.runner.as_ref().is_some_and(|it| alive.contains(it))
+				&& !is_passed_over(job.id)
+		};
+		let first = crate::job::open(&write)?
+			.into_iter()
+			.filter(|job| job.began_at.is_some())
+			.filter(|job| job.id == id || may_end(job))
+			.max_by_key(|job| {
+				// The record has what this one held up to a second ago.
+				let held = if job.id == id { held } else { job.held };
+				let over = i128::from(held) - i128::from(job.expects);
+				// Of two alike the one that came last.
+				(job.kind == JobKind::Break, over, job.id)
+			})
+			.map(|job| job.id);
+		if let Some(other) = first.filter(|it| *it != id) {
+			if !self.left_to.iter().any(|(it, _)| *it == other) {
+				self.left_to.push((other, Instant::now()));
+			}
+			return Ok(false);
+		}
+		// One that the person or a session stopped ends for that.
+		let count = write.execute(
+			"UPDATE jobs SET stop_asked_at = ?2, ended_by = ?3
+			 WHERE id = ?1 AND ended_at IS NULL AND stop_asked_at IS NULL",
+			params![id, now.0, EndedBy::Low.name()],
+		)?;
+		write.commit()?;
+		Ok(count > 0)
 	}
 
 	/// Which job of those at work is furthest over what it expected, and how
@@ -2526,12 +2623,13 @@ pub(crate) fn last_lines(log: &Path) -> String {
 const WORTH: u64 = GB / 4;
 
 /// Whether a job was ended just now since the computer had almost no memory
-/// left: whether that was enough shows only after a while.
+/// left, or has claimed to be the one: whether that is enough shows only after
+/// a while.
 fn has_just_given_way(read: &rusqlite::Connection, now: Moment) -> bool {
 	let since =
 		now.0 - i64::try_from(processes::WARNED.as_millis()).unwrap_or(0);
 	let asked = "SELECT EXISTS (SELECT 1 FROM jobs WHERE ended_by = ?1
-		AND ended_at BETWEEN ?2 AND ?3)";
+		AND COALESCE(ended_at, stop_asked_at) BETWEEN ?2 AND ?3)";
 	let low = EndedBy::Low.name();
 	read.query_row(asked, params![low, since, now.0], |row| row.get(0))
 		.unwrap_or(false)
@@ -2559,6 +2657,13 @@ mod tests {
 		assert!(!has(49_000));
 		assert!(has(50_500) && has(59_900));
 		assert!(!has(60_100) && !has(90_500));
+		// One that is only asked for counts from then on.
+		sql(
+			&mut store,
+			"UPDATE jobs SET ended_at = NULL, stop_asked_at = 70000",
+		);
+		let has = |now| has_just_given_way(store.read(), Moment(now));
+		assert!(!has(69_900) && has(70_100) && !has(80_100));
 	}
 
 	/// A program that is always there must not hold up a job for good.
@@ -2662,5 +2767,301 @@ mod tests {
 			begun,
 			"it says for what it waited"
 		);
+	}
+
+	/// A record with these jobs at work, each with its number, its kind, and how
+	/// many MB it held when it last said so and expected to. This process stands
+	/// for the runner of each.
+	fn at_work(path: &Path, jobs: &[(i64, &str, u64, u64)]) -> Store {
+		let runner = processes::own().expect("it has a name");
+		let mut store = Store::open(path).expect("opens");
+		let write = store.write().expect("it is written");
+		for &(id, kind, held, expects) in jobs {
+			let bytes = |mb: u64| signed(mb << 20);
+			write
+				.execute(
+					"INSERT INTO jobs (id, project, kind, command, folder,
+						expects, is_alone, most_seconds, asked_at, began_at,
+						runner, held)
+					 VALUES (?1, 'p', ?2, 'x', '/', ?3, 0, 1, 1, 1, ?4, ?5)",
+					params![id, kind, bytes(expects), runner, bytes(held)],
+				)
+				.expect("it is there");
+		}
+		write.commit().expect("it is kept");
+		store
+	}
+
+	/// The runner of one of these jobs, with a connection of its own.
+	fn runner(path: &Path, id: i64) -> Running {
+		let store = Store::open(path).expect("opens");
+		let job = job::find(store.read(), id).expect("it is there");
+		Running::afar(Path::new("/"), store, &job, String::new())
+	}
+
+	/// Whether a look in a shortage ends a job that holds so many MB now.
+	fn looks(running: &mut Running, mb: u64) -> bool {
+		running.gives_way(true, mb << 20)
+	}
+
+	/// Changes the record past the runners.
+	fn sql(store: &mut Store, script: &str) {
+		let write = store.write().expect("it is written");
+		write.execute_batch(script).expect("it is done");
+		write.commit().expect("it is kept");
+	}
+
+	/// What a job's row says of its end: when it was asked for, and why.
+	fn claim_of(path: &Path, id: i64) -> (Option<i64>, Option<String>) {
+		let store = Store::open(path).expect("opens");
+		let asked = "SELECT stop_asked_at, ended_by FROM jobs WHERE id = ?1";
+		store
+			.read()
+			.query_row(asked, [id], |row| Ok((row.get(0)?, row.get(1)?)))
+			.expect("it is there")
+	}
+
+	/// The tiny one is furthest over what it expected, and its end would help
+	/// nobody. Left to it, none would end.
+	#[test]
+	fn a_large_job_ends_though_a_tiny_one_is_further_over() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		at_work(&path, &[(1, "build", 610, 3000), (2, "build", 1, 1)]);
+		assert!(!looks(&mut runner(&path, 2), 1));
+		assert!(looks(&mut runner(&path, 1), 610));
+		let (at, by) = claim_of(&path, 1);
+		assert!(at.is_some() && by.as_deref() == Some("low"), "{by:?}");
+		assert_eq!(claim_of(&path, 2), (None, None));
+	}
+
+	/// Whichever looks first, and though the other is further over.
+	#[test]
+	fn one_that_breaks_something_ends_first_and_alone() {
+		for order in [[1, 2], [2, 1]] {
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			at_work(&path, &[(1, "break", 600, 6000), (2, "build", 900, 1)]);
+			let mut ended = Vec::new();
+			for id in order.into_iter().chain(order) {
+				let mb = if id == 1 { 600 } else { 900 };
+				if looks(&mut runner(&path, id), mb) {
+					ended.push(id);
+				}
+			}
+			assert_eq!(ended, [1], "asked in the order {order:?}");
+		}
+	}
+
+	/// Of two alike the one that came last goes, as it does for the share.
+	#[test]
+	fn the_one_furthest_over_ends_and_of_two_alike_the_last() {
+		for (first, ended) in [(900, 1), (600, 2)] {
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			at_work(&path, &[(1, "build", first, 500), (2, "build", 600, 500)]);
+			let is_first = looks(&mut runner(&path, 1), first);
+			let is_second = looks(&mut runner(&path, 2), 600);
+			assert_eq!((is_first, is_second), (ended == 1, ended == 2));
+		}
+	}
+
+	/// What a job holds now is known to its own runner alone: the record has
+	/// what it held up to a second ago.
+	#[test]
+	fn what_a_job_holds_now_counts_and_only_one_ends() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		at_work(&path, &[(1, "build", 10, 100), (2, "build", 10, 100)]);
+		assert!(looks(&mut runner(&path, 1), 900));
+		assert!(!looks(&mut runner(&path, 2), 900));
+	}
+
+	/// However many look at the same moment, and however long each waits for the
+	/// others.
+	#[test]
+	fn of_many_that_look_at_once_one_ends() {
+		const JOBS: usize = 6;
+		for round in 0..40 {
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			let jobs: Vec<_> =
+				(1..).take(JOBS).map(|id| (id, "build", 10, 1)).collect();
+			at_work(&path, &jobs);
+			let gate = std::sync::Barrier::new(JOBS);
+			let ended = thread::scope(|scope| {
+				let (gate, path) = (&gate, &path);
+				let all: Vec<_> = jobs
+					.iter()
+					.map(|&(id, ..)| {
+						scope.spawn(move || {
+							let mut running = runner(path, id);
+							gate.wait();
+							(0..3).any(|_| looks(&mut running, 1000))
+						})
+					})
+					.collect();
+				all.into_iter()
+					.map(|it| it.join().expect("it looks"))
+					.filter(|&is_ended| is_ended)
+					.count()
+			});
+			assert_eq!(ended, 1, "in round {round}");
+		}
+	}
+
+	/// The claim is later than the moment in which the other began to wait for
+	/// the lock, and counts for that one all the same.
+	#[test]
+	fn a_claim_made_while_another_waits_for_the_lock_counts() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let jobs = [(1, "build", 600, 500), (2, "build", 900, 500)];
+		let mut store = at_work(&path, &jobs);
+		let mut running = runner(&path, 2);
+		let write = store.write().expect("it is held");
+		let is_ended = thread::scope(|scope| {
+			let looks = scope.spawn(|| looks(&mut running, 900));
+			// Less than a look waits for the lock.
+			thread::sleep(Duration::from_millis(40));
+			let set = "UPDATE jobs SET ended_by = 'low', stop_asked_at = ?1
+				WHERE id = 1";
+			write.execute(set, [Moment::now().0]).expect("it is there");
+			write.commit().expect("it is kept");
+			looks.join().expect("it looks")
+		});
+		assert!(!is_ended);
+	}
+
+	/// A claim holds the others up while it may still help. One whose runner
+	/// hangs must not do so for good, nor be waited for once more.
+	#[test]
+	fn a_claim_holds_the_others_up_for_ten_seconds() {
+		for (age, is_over) in [(5_000, false), (11_000, true)] {
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			let jobs = [(1, "break", 900, 1), (2, "build", 600, 500)];
+			let mut store = at_work(&path, &jobs);
+			let at = Moment::now().0 - age;
+			let set = format!(
+				"UPDATE jobs SET ended_by = 'low', stop_asked_at = {at}
+				 WHERE id = 1"
+			);
+			sql(&mut store, &set);
+			assert_eq!(looks(&mut runner(&path, 2), 600), is_over, "{age}");
+		}
+	}
+
+	/// Sets back since when a job leaves it to others.
+	fn set_back(running: &mut Running, by: Duration) {
+		for (_, since) in &mut running.left_to {
+			*since = since.checked_sub(by).expect("the computer ran so long");
+		}
+	}
+
+	/// It may be an older foreman's, or hang: then the next one goes, and not
+	/// before.
+	#[test]
+	fn one_that_should_end_and_does_not_is_passed_over() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		at_work(&path, &[(1, "break", 900, 1), (2, "build", 600, 500)]);
+		let mut running = runner(&path, 2);
+		assert!(!looks(&mut running, 600));
+		let most = processes::WARNED - Duration::from_secs(2);
+		set_back(&mut running, most);
+		assert!(!looks(&mut running, 600));
+		// Once memory was free in between, the time begins anew.
+		assert!(!running.gives_way(false, 600 << 20));
+		assert!(!looks(&mut running, 600));
+		set_back(&mut running, most);
+		assert!(!looks(&mut running, 600));
+		set_back(&mut running, Duration::from_secs(2));
+		assert!(looks(&mut running, 600));
+	}
+
+	/// While a third one ends, the one that is next may not claim: that is no
+	/// time it let pass.
+	#[test]
+	fn one_that_waits_for_another_to_end_is_not_passed_over() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let jobs = [
+			(1, "break", 900, 1),
+			(2, "build", 600, 500),
+			(3, "break", 300, 290),
+		];
+		let mut store = at_work(&path, &jobs);
+		let mut running = runner(&path, 2);
+		assert!(!looks(&mut running, 600));
+		// It has grown since it last said so.
+		assert!(looks(&mut runner(&path, 3), 2000));
+		assert!(!looks(&mut running, 600));
+		set_back(&mut running, processes::WARNED);
+		sql(&mut store, "UPDATE jobs SET ended_at = 1 WHERE id = 3");
+		assert!(!looks(&mut running, 600));
+		assert!(looks(&mut runner(&path, 1), 900));
+	}
+
+	/// One look in vain may be another's claim that takes long. After the second
+	/// each goes by itself, and none waits for the record.
+	#[test]
+	fn without_the_record_each_job_over_what_it_expected_ends() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let jobs = [(1, "build", 900, 500), (2, "build", 600, 700)];
+		let mut store = at_work(&path, &jobs);
+		let (mut over, mut within) = (runner(&path, 1), runner(&path, 2));
+		let mut blind = runner(&path, 1);
+		let quick = |running: &mut Running, mb| {
+			let begun = Instant::now();
+			let is_ended = looks(running, mb);
+			let took = begun.elapsed();
+			assert!(took < Duration::from_secs(1), "it took {took:?}");
+			is_ended
+		};
+		let locked = store.write().expect("it is held");
+		assert!(!quick(&mut over, 900));
+		assert!(quick(&mut over, 900));
+		assert!(!quick(&mut within, 600) && !quick(&mut within, 600));
+		drop(locked);
+		// Only two in a row count.
+		assert!(!quick(&mut within, 600));
+		let locked = store.write().expect("it is held");
+		assert!(!quick(&mut within, 800));
+		assert!(quick(&mut within, 800));
+		drop(locked);
+		// It can be written here, and not be read.
+		sql(&mut store, "ALTER TABLE jobs RENAME TO gone");
+		assert!(!quick(&mut blind, 900));
+		assert!(quick(&mut blind, 900));
+	}
+
+	/// Told as a shortage, the person would not see that it was their own doing.
+	#[test]
+	fn a_job_that_the_person_stopped_makes_no_claim() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let mut store = at_work(&path, &[(1, "build", 900, 500)]);
+		sql(&mut store, "UPDATE jobs SET stop_asked_at = 7");
+		assert!(!looks(&mut runner(&path, 1), 900));
+		assert_eq!(claim_of(&path, 1), (Some(7), None));
+	}
+
+	/// The share has a rule of its own, by which small jobs count too, and no
+	/// kind goes first.
+	#[test]
+	fn who_ends_for_the_share_is_chosen_as_ever() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let mut jobs = vec![(1, "break", 7168, 7168)];
+		jobs.extend((2..=6).map(|id| (id, "build", 240, 50)));
+		at_work(&path, &jobs);
+		for (id, _, mb, _) in jobs {
+			let mut running = runner(&path, id);
+			running.share = 8 * GB;
+			let by = running.report(mb << 20);
+			assert_eq!(by, (id == 6).then_some(EndedBy::Share), "job {id}");
+		}
 	}
 }
