@@ -833,6 +833,14 @@ impl Asking {
 		let now = self.now;
 		let (project, session) = (self.project.clone(), self.session.clone());
 		let whose = (&*project, &*session);
+		let is_new = matches!(call.action.as_str(), "start" | "start_wave");
+		if is_new && call.piece.is_some() {
+			return refused(
+				"foreman gives a new piece its ID, and a wave has none: leave \
+				 piece out, and take the ID from the answer. For a piece that \
+				 is there, use change or go_on. So nothing was started",
+			);
+		}
 		let given = Given {
 			name: call.name.clone(),
 			kind: call.kind,
@@ -856,7 +864,7 @@ impl Asking {
 			(None, None) => None,
 		};
 		if let Some(subject) = &subject
-			&& !matches!(call.action.as_str(), "start" | "start_wave")
+			&& !is_new
 		{
 			self.assert_not_given(subject)?;
 		}

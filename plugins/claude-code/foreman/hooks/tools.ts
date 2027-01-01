@@ -62,7 +62,7 @@ export const TOOLS: readonly Tool[] = [
     inputSchema: object(
       {
         action: oneOf(['start', 'start_wave', 'change', 'go_on', 'stop', 'drop', 'landed', 'holds', 'did', 'explain', 'answer_flag'], 'what to do'),
-        piece: text('which piece, W-12; for all but start and start_wave'),
+        piece: text('which piece, W-12; for all but start and start_wave: a new one gets its ID in the answer'),
         wave: text('the wave it lands with; or, without piece, the wave that is meant'),
         name: text('a few words that the person will recognize'),
         kind: text(

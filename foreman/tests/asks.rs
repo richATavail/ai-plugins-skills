@@ -230,6 +230,24 @@ fn an_agent_reads_the_state_and_changes_nothing() {
 	}
 }
 
+/// Whoever gives an ID has named it to an agent already: another one in the
+/// answer is easily overlooked, and the agent then works on no piece or on a
+/// stranger's.
+#[test]
+fn a_new_piece_takes_no_id() {
+	let desk = Desk::new();
+	desk.ground.worktree("side");
+	for action in ["start", "start_wave"] {
+		let given = json!({"action": action, "piece": "W-26", "name": "Side",
+			"branch": "side"});
+		let why = desk.tool("piece", &given).expect_err("it is refused");
+		assert!(why.contains("nothing was started"), "{why}");
+	}
+	let given = json!({"action": "start", "name": "Side", "branch": "side"});
+	let said = desk.tool("piece", &given).expect("it starts");
+	assert!(said.starts_with("W-01 is started"), "{said}");
+}
+
 #[test]
 fn a_name_cannot_pass_for_another_line_of_the_page() {
 	let desk = Desk::new();
