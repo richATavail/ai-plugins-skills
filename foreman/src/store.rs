@@ -278,7 +278,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 20] = [
+const UPGRADES: [&str; 21] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -648,6 +648,28 @@ PRAGMA user_version = 20;
 	"
 ALTER TABLE flows ADD COLUMN found_bytes INTEGER NOT NULL DEFAULT 0;
 PRAGMA user_version = 21;
+",
+	// That a check failed is told by itself from now on where no step says it. So
+	// those that were over before count as told, but for what the steps are still
+	// to say: then the check did not pass since.
+	"
+UPDATE flow_runs SET told_at = COALESCE(ended_at, began_at)
+WHERE told_at IS NULL
+  AND EXISTS (SELECT 1 FROM jobs WHERE jobs.id = flow_runs.job
+    AND jobs.ended_at IS NOT NULL)
+  AND (NOT EXISTS (SELECT 1 FROM flows
+      JOIN pieces ON pieces.project = flows.project AND number = flows.piece
+      WHERE flows.project = flow_runs.project
+        AND flows.piece = flow_runs.piece
+        AND (flow_runs.counts OR flow_runs.ended_at IS NULL)
+        AND landed_at IS NULL AND dropped_at IS NULL
+        AND (flows.state = 'goes' OR flows.told_at IS NULL))
+    OR EXISTS (SELECT 1 FROM flow_runs AS later
+      WHERE later.project = flow_runs.project
+        AND later.piece = flow_runs.piece AND later.id > flow_runs.id
+        AND later.step = COALESCE(flow_runs.mends, flow_runs.step)
+        AND later.mends IS NULL AND later.result = 'passed'));
+PRAGMA user_version = 22;
 ",
 ];
 

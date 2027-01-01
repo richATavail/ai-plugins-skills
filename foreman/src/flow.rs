@@ -70,6 +70,35 @@ const HAS_READ: &str = "(flow_runs.worker = workers.id
 	AND (flow_runs.counts OR flow_runs.found = 'a limit cut it off')
 	AND flow_runs.ended_at >= workers.ended_at)";
 
+/// That the steps of a piece will still say something, as a condition on
+/// `flows` and `pieces`. Those of a finished one say nothing any more.
+const WILL_SPEAK: &str = "(pieces.landed_at IS NULL
+	AND pieces.dropped_at IS NULL
+	AND (flows.state = 'goes' OR flows.told_at IS NULL))";
+
+/// The runs of a session's pieces by a job that did not pass, of which nobody
+/// heard and the steps will say nothing any more: also those whose job is not
+/// over yet, or that the person stopped, for as long as nobody heard that. `?1`
+/// is the session. One that the session stopped is no news to it.
+const UNTOLD: &str = "FROM flow_runs
+		JOIN jobs ON jobs.id = flow_runs.job
+		JOIN flows USING (project, piece)
+		JOIN pieces ON pieces.project = flows.project
+			AND pieces.number = flows.piece
+	WHERE pieces.session = ?1 AND flow_runs.told_at IS NULL
+		AND flow_runs.result IS NOT 'passed'
+		AND NOT (jobs.exit IS 0 AND jobs.ended_by IS NULL)
+		AND jobs.ended_by IS NOT 'session'
+		AND (jobs.ended_by IS NOT 'person' OR jobs.stop_told_at IS NULL)";
+
+/// That the steps will say how a run ended that a job did: it is open, or counts
+/// still, as it does not where it is done again or passed over.
+fn is_said() -> String {
+	format!(
+		"((flow_runs.counts OR flow_runs.ended_at IS NULL) AND {WILL_SPEAK})"
+	)
+}
+
 /// What is left on a run whose worker or job somebody stopped.
 fn stopped_words(what: &str, step: &str, by: &str) -> String {
 	format!("the {what} of {step} was stopped{by}")
@@ -882,28 +911,46 @@ pub fn stop(
 	Ok(flow)
 }
 
-/// Ends a run that did not come to its own end. Where its worker had ended all
-/// the same, what that one said last stands there too: nothing reads it any
-/// more, and what is told of the piece is to have it.
+/// Ends a run that did not come to its own end. Where its worker or its job had
+/// ended all the same, what that one found stands there too, with what a review
+/// left open: nothing reads it any more, and what is told of the piece is to
+/// have it.
 fn break_off(
 	write: &Connection,
 	at: (&Path, &str),
-	run: &Run,
+	(id, run): (PieceId, &Run),
 	why: &str,
 	now: Moment,
 ) -> Result<()> {
 	let ended = run.worker.map(|id| own::ended(write, at, id));
 	// That it cannot be read keeps nothing from ending.
 	let said = match ended.and_then(Result::ok).flatten() {
-		Some(Ended::Done(said) | Ended::Failed(said)) => said,
+		Some(Ended::Done(said) | Ended::Failed(said)) => {
+			let of = (&*run.step, run.mends.as_deref(), run.began_at);
+			let left = left_open(write, at, id, of).ok().flatten();
+			let left =
+				left.map_or_else(String::new, |it| format!("\n\n{}", it.words));
+			said + &left
+		}
 		_ => String::new(),
 	};
-	let found = if said.trim().is_empty() {
+	let job = run.job.and_then(|id| job::find(write, id).ok());
+	let found = if let Some(job) = job.filter(has_failed) {
+		let said = said_of(&job);
+		format!("{why}, and its job was over before that:\n{said}")
+	} else if said.trim().is_empty() {
 		why.to_owned()
 	} else {
 		format!("{why}, and its worker had ended before that:\n{said}")
 	};
 	close(write, run.id, Outcome::Unknown, &found, now)
+}
+
+/// Whether a job is over and did not pass, and nobody stopped it.
+fn has_failed(job: &Job) -> bool {
+	let is_stopped =
+		matches!(job.ended_by, Some(EndedBy::Person | EndedBy::Session));
+	job.ended_at.is_some() && !job.has_passed() && !is_stopped
 }
 
 /// Ends the worker or the job of a flow that was stopped. Gives whether its step
@@ -938,8 +985,13 @@ pub fn stop_running(
 			now,
 		};
 		run.job = looked.job_since(&write, &run)?;
+		// How that one ended is told by this, should it have failed.
+		write.execute(
+			"UPDATE flow_runs SET job = ?2 WHERE id = ?1",
+			params![run.id, run.job],
+		)?;
 	}
-	break_off(&write, at, &run, STOPPED, now)?;
+	break_off(&write, at, (id, &run), STOPPED, now)?;
 	write.commit()?;
 	end(store, at, id, (run.worker, run.job), now)?;
 	// One that is still there is just beginning.
@@ -1013,8 +1065,7 @@ pub struct GoesOn {
 /// for. A review whose findings were all settled counts as passed. `seen` is what
 /// [`look`] gave: that takes a while, and nobody else can write meanwhile. The
 /// person is told nothing of what steps found that are passed over: whoever
-/// coordinates hears that of the workers. Of a check, which has none, they hear
-/// nothing then.
+/// coordinates hears that at their next look.
 ///
 /// # Errors
 /// That it never went by itself or does so now, or that there is no such step.
@@ -1316,10 +1367,21 @@ fn unheard(
 }
 
 /// Notes that whoever coordinates heard what a run found, and by that how its
-/// worker ended, unless that one was told more since.
+/// worker ended, unless that one was told more since; or its job, unless that
+/// one runs on, and then also who stopped it.
 fn heard(write: &Connection, run: i64, now: Moment) -> Result<()> {
 	write.execute(
-		"UPDATE flow_runs SET told_at = ?2 WHERE id = ?1",
+		"UPDATE flow_runs SET told_at = ?2 WHERE id = ?1
+			AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = flow_runs.job
+				AND (jobs.ended_at IS NULL
+					OR jobs.ended_at > flow_runs.ended_at))",
+		[run, now.0],
+	)?;
+	write.execute(
+		"UPDATE jobs SET stop_told_at = ?2
+		 WHERE ended_by = 'person' AND stop_told_at IS NULL
+			AND id = (SELECT job FROM flow_runs
+				WHERE id = ?1 AND told_at IS NOT NULL)",
 		[run, now.0],
 	)?;
 	write.execute(
@@ -1352,15 +1414,17 @@ pub(crate) fn has_heard(
 
 /// What a review left open that a worker did, which its own last words may say
 /// nothing of. `None` where the step passed, or the worker has done something
-/// else since.
+/// else since. Where the steps ended before they read the review, it is read
+/// now.
 ///
 /// # Errors
 /// That it could not be read.
 pub(crate) fn judged_beyond(
 	read: &Connection,
+	at: (&Path, &str),
 	worker: i64,
 ) -> Result<Option<String>> {
-	Ok(read
+	let known = read
 		.query_row(
 			"SELECT step, result, judged, findings, concluded
 			 FROM flow_runs JOIN workers ON workers.id = worker
@@ -1378,7 +1442,45 @@ pub(crate) fn judged_beyond(
 				Ok(format!("Its step {step}: {how}. {judged}"))
 			},
 		)
-		.optional()?)
+		.optional()?;
+	if known.is_some() || !is_at_step(read, worker)? {
+		return Ok(known);
+	}
+	let unread: Option<(u32, String, Option<String>, i64)> = read
+		.query_row(
+			"SELECT piece, step, mends, began_at FROM flow_runs
+			 WHERE worker = ?1 AND COALESCE(result, 'unknown') = 'unknown'
+				AND judged IS NULL ORDER BY id DESC LIMIT 1",
+			[worker],
+			|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+		)
+		.optional()?;
+	let Some((piece, step, mends, began_at)) = unread else {
+		return Ok(None);
+	};
+	let of = (&*step, mends.as_deref(), Moment(began_at));
+	let left = left_open(read, at, PieceId(piece), of)?;
+	Ok(left.map(|it| {
+		let how = how(it.outcome, it.verdict.as_ref());
+		format!("Its step {step}: {how}. {}", it.words)
+	}))
+}
+
+/// What the review left to judge that a run of a step made, which began then,
+/// where it is one: for a run whose end no step reads.
+fn left_open(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	id: PieceId,
+	(step, mends, began_at): (&str, Option<&str>, Moment),
+) -> Result<Option<Judged>> {
+	let settings = Settings::of(home, Path::new(project));
+	if !is_review(step) || mends.is_some() || !settings.reads_reviews {
+		return Ok(None);
+	}
+	let piece = piece::find(read, project, id)?;
+	let judged = review_of((home, project), &piece, began_at);
+	Ok(judged.filter(|it| it.verdict.is_some()))
 }
 
 /// What whoever changed the kind of a piece is told of its steps; nothing where
@@ -1608,9 +1710,11 @@ fn close(
 ) -> Result<()> {
 	write.execute(
 		// Not before its worker did, by the clock of whoever saw that: a later
-		// end of that one is of what it was told since.
+		// end of that one is of what it was told since. Nor before its job.
 		"UPDATE flow_runs SET ended_at = MAX(?2, COALESCE((SELECT ended_at
-				FROM workers WHERE id = flow_runs.worker), 0)),
+				FROM workers WHERE id = flow_runs.worker), 0),
+				COALESCE((SELECT ended_at FROM jobs
+					WHERE id = flow_runs.job), 0)),
 			result = ?3, found = ?4
 		 WHERE id = ?1 AND ended_at IS NULL",
 		params![run, now.0, outcome.word(), clip_end(found)],
@@ -1794,6 +1898,34 @@ fn by_review(
 	judged(Outcome::Passed, true, words)
 }
 
+/// How the review of a piece went that began since a moment, by what
+/// adversarial-review says now. `None` for whoever has no such tool: they have
+/// it done by an agent that says itself how it went.
+fn review_of(
+	(home, project): (&Path, &str),
+	piece: &Piece,
+	since: Moment,
+) -> Option<Judged> {
+	let root = Path::new(project);
+	match &reviews::read(home, project) {
+		Link::Read(all) => {
+			let own = (&*piece.base, &*git::main_tips(root));
+			let partly =
+				|it: &Review| outcome::assert_whole(root, all, it, own).err();
+			Some(by_review(all, (&piece.branch, since), partly))
+		}
+		Link::Off | Link::Absent => None,
+		other => Some(Judged {
+			outcome: Outcome::Unknown,
+			words: other
+				.trouble("the reviews are", "/adversarial-review")
+				.unwrap_or_default(),
+			is_settled: false,
+			verdict: None,
+		}),
+	}
+}
+
 /// Which checks a command is, by its step's name or by what the settings say
 /// that it counts as. One that is none of foreman's counts for no check.
 fn checks_of(
@@ -1923,30 +2055,8 @@ impl Looked<'_> {
 		// Whether it is known how it went, though not that it went well.
 		let mut is_settled = false;
 		if is_review && run.mends.is_none() && self.settings.reads_reviews {
-			let read = reviews::read(self.home, self.project);
-			let whose = (&*self.piece.branch, run.began_at);
-			let root = Path::new(self.project);
-			let own = (&*self.piece.base, &*git::main_tips(root));
-			let judged = match &read {
-				Link::Read(all) => {
-					let partly = |it: &Review| {
-						outcome::assert_whole(root, all, it, own).err()
-					};
-					Some(by_review(all, whose, partly))
-				}
-				// Whoever has no such tool has it done by an agent that says
-				// itself how it went.
-				Link::Off | Link::Absent => None,
-				other => Some(Judged {
-					outcome: Outcome::Unknown,
-					words: other
-						.trouble("the reviews are", "/adversarial-review")
-						.unwrap_or_default(),
-					is_settled: false,
-					verdict: None,
-				}),
-			};
-			if let Some(judged) = judged {
+			let at = (self.home, self.project);
+			if let Some(judged) = review_of(at, &self.piece, run.began_at) {
 				// A word of the agent's makes it worse, and never better. Of a
 				// review that was made it makes no failure, unless that left
 				// something to judge.
@@ -2277,6 +2387,7 @@ pub fn tend_one(
 			if of.as_ref().is_some_and(|it| it.state == State::Goes) {
 				// What runs all the same is no step any more: its end is told.
 				if let Some(run) = of.as_ref().and_then(Flow::running) {
+					let run = (id, run);
 					break_off(&write, (home, project), run, &why, now)?;
 				}
 				let state = (State::Stopped, Some(&*why));
@@ -2371,6 +2482,15 @@ fn advance(
 					write.execute(
 						"UPDATE workers SET told_at = ?2 WHERE id = ?1",
 						params![run.worker, now.0],
+					)?;
+					// Nor of what a check found before that, which was mended.
+					write.execute(
+						"UPDATE flow_runs SET told_at = ?4
+						 WHERE project = ?1 AND piece = ?2 AND counts
+							AND COALESCE(mends, step) = ?3
+							AND ?5 IS NULL AND job IS NOT NULL
+							AND told_at IS NULL AND ended_at IS NOT NULL",
+						params![project, id.0, run.step, now.0, run.mends],
 					)?;
 				}
 				let ran = lasting(now.seconds_since(run.began_at));
@@ -2505,7 +2625,7 @@ fn could_not<T>(step: &str, why: &Trouble) -> Result<T> {
 }
 
 /// Whether the steps of its piece will still say how a worker ended, as a
-/// condition on `workers`. Those of a finished piece say nothing any more.
+/// condition on `workers`.
 pub(crate) fn will_tell() -> String {
 	format!(
 		"EXISTS (SELECT 1 FROM flow_runs JOIN flows USING (project, piece)
@@ -2513,13 +2633,84 @@ pub(crate) fn will_tell() -> String {
 				AND pieces.number = flows.piece
 			WHERE ((flow_runs.worker = workers.id
 					AND flow_runs.ended_at IS NULL) OR {HAS_READ})
-				AND pieces.landed_at IS NULL AND pieces.dropped_at IS NULL
-				AND (flows.state = 'goes' OR flows.told_at IS NULL))"
+				AND {WILL_SPEAK})"
 	)
 }
 
+/// Whether the steps of its piece will still say that the person stopped a job,
+/// as a condition on `jobs`: the piece is about to stop by that, or did and
+/// nobody was told. One that goes on past it says nothing of it.
+pub(crate) fn will_tell_of_stop() -> String {
+	format!(
+		"EXISTS (SELECT 1 FROM flow_runs JOIN flows USING (project, piece)
+			JOIN pieces ON pieces.project = flows.project
+				AND pieces.number = flows.piece
+			WHERE flow_runs.job = jobs.id AND {}
+				AND (flow_runs.ended_at IS NULL OR flows.state <> 'goes'))",
+		is_said()
+	)
+}
+
+/// How many checks of a session's pieces failed, were stopped by the person or
+/// still run that no step will tell of, so that the session is to be told of
+/// them by themselves.
+///
+/// # Errors
+/// That it could not be read.
+pub(crate) fn untold_checks(read: &Connection, session: &str) -> Result<i64> {
+	Ok(read.query_row(
+		&format!("SELECT COUNT(*) {UNTOLD} AND NOT {}", is_said()),
+		[session],
+		|row| row.get(0),
+	)?)
+}
+
+/// What a session is told of the checks that failed and whose steps ended before
+/// they said so, or say nothing of it since it is done again or passed over.
+/// Each counts as told by this. That the person stopped one is no failure, and is
+/// told like that of any other job.
+fn news_of_checks(
+	write: &Connection,
+	(project, session): (&str, &str),
+	now: Moment,
+) -> Result<Vec<String>> {
+	let mut asked = write.prepare_cached(&format!(
+		"SELECT flow_runs.id, step, jobs.id, pieces.number, name {UNTOLD}
+			AND NOT {} AND flows.project = ?2 AND jobs.ended_at IS NOT NULL
+			AND jobs.ended_by IS NOT 'person'
+		 ORDER BY flow_runs.id",
+		is_said()
+	))?;
+	let rows = asked.query_map([session, project], |row| {
+		Ok((
+			row.get::<_, i64>(0)?,
+			row.get::<_, String>(1)?,
+			row.get::<_, i64>(2)?,
+			PieceId(row.get(3)?),
+			row.get::<_, String>(4)?,
+		))
+	})?;
+	let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+	let mut news = Vec::new();
+	for (run, step, job, piece, name) in all {
+		news.push(format!(
+			"The step {step} of {piece} \"{}\" did not pass, and the steps of \
+			 the piece say no more of that run. What was found, in the words \
+			 of the check, which approve nothing:\n{}",
+			line(&name),
+			clip_end(&said_of(&job::find(write, job)?))
+		));
+		write.execute(
+			"UPDATE flow_runs SET told_at = ?2 WHERE id = ?1",
+			[run, now.0],
+		)?;
+	}
+	Ok(news)
+}
+
 /// What a session is told of its pieces that went by themselves: those that are
-/// ready to merge, and those that need it. It counts as told by this.
+/// ready to merge, those that need it, and the checks that failed of which their
+/// steps say nothing. It counts as told by this.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -2585,6 +2776,8 @@ pub fn news(
 			stopped_in_words(&flow, &name)
 		});
 	}
+	// Only now: what the steps said just before is not said again.
+	news.extend(news_of_checks(write, (project, session), now)?);
 	Ok(news)
 }
 

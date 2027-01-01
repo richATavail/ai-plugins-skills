@@ -383,3 +383,80 @@ fn old_workers_of_steps_count_as_told() {
 		.expect("it reads");
 	assert_eq!(open, [3, 4, 5, 7, 8]);
 }
+
+/// What a check of a step came to before the update is not told of after it. Two
+/// stay open: one whose steps will still say it, and one that still runs on a
+/// piece that landed.
+#[test]
+fn old_checks_of_steps_count_as_told() {
+	let ground = Ground::new();
+	drop(ground.store());
+	let raw = Connection::open(ground.record()).expect("it opens");
+	// Each piece has the run and the job of the same number.
+	let runs = [
+		// Landed, and the run was closed, or never was.
+		(1, Some(20), "stopped", Some(20), Some(10), Some(10), 1),
+		(2, Some(20), "goes", None, None, Some(10), 1),
+		// The same, and it still runs.
+		(3, Some(20), "goes", None, None, None, 1),
+		// It is being mended.
+		(4, None, "goes", None, Some(10), Some(10), 1),
+		// The piece went on past it.
+		(5, None, "goes", None, Some(10), Some(10), 0),
+		// The session stopped the steps.
+		(6, None, "stopped", Some(9), Some(10), Some(10), 1),
+	];
+	let sql = |it: Option<i32>| {
+		it.map_or_else(|| "NULL".to_owned(), |it| it.to_string())
+	};
+	let mut script = String::new();
+	for (id, landed, state, told, ended, over, counts) in runs {
+		let (landed, told) = (sql(landed), sql(told));
+		let (ended, over) = (sql(ended), sql(over));
+		script += &format!(
+			"INSERT INTO pieces (project, number, session, name, branch, base,
+				kind, rank, created_at, landed_at)
+				VALUES ('p', {id}, 's', 'x', 'x', 'x', 'code', 1, 1,
+					{landed});
+			 INSERT INTO flows (project, piece, steps, task, prompt, state,
+				began_at, told_at)
+				VALUES ('p', {id}, 'quick', 'x', '', '{state}', 1, {told});
+			 INSERT INTO jobs (id, project, piece, kind, command, folder,
+				expects, is_alone, most_seconds, asked_at, began_at, ended_at,
+				exit)
+				VALUES ({id}, 'p', {id}, 'quick', 'x', '/', 1, 0, 1, 1, 1,
+					{over}, 1);
+			 INSERT INTO flow_runs (project, piece, step, job, began_at,
+				ended_at, result, counts)
+				VALUES ('p', {id}, 'quick', {id}, 1, {ended},
+					IIF({ended} IS NULL, NULL, 'failed'), {counts});"
+		);
+	}
+	// It goes by itself, and the check passed after it was mended.
+	script += "INSERT INTO flow_runs (project, piece, step, job, began_at,
+			ended_at, result)
+			VALUES ('p', 7, 'quick', 1, 1, 10, 'failed'),
+				('p', 7, 'quick', 2, 1, 11, 'passed');
+		INSERT INTO pieces (project, number, session, name, branch, base,
+			kind, rank, created_at)
+			VALUES ('p', 7, 's', 'x', 'x', 'x', 'code', 1, 1);
+		INSERT INTO flows (project, piece, steps, task, prompt, state,
+			began_at) VALUES ('p', 7, 'quick', 'x', '', 'goes', 1);
+		PRAGMA user_version = 21;";
+	raw.execute_batch(&script).expect("it is as it was");
+	drop(raw);
+	let store = ground.store();
+	let mut asked = store
+		.read()
+		.prepare(
+			"SELECT piece FROM flow_runs WHERE told_at IS NULL
+				AND result IS NOT 'passed' ORDER BY id",
+		)
+		.expect("it is understood");
+	let open = asked
+		.query_map([], |row| row.get::<_, i64>(0))
+		.expect("it is asked")
+		.collect::<Result<Vec<_>, _>>()
+		.expect("it reads");
+	assert_eq!(open, [3, 4]);
+}

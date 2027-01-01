@@ -1743,3 +1743,249 @@ fn what_was_found_takes_no_room_from_the_sessions_words() {
 	assert!(args.contains("It is retry.rs."), "{args}");
 	assert!(args.contains("A hole."), "{args}");
 }
+
+/// What the check finds that fails, as it stands in its log and nowhere else.
+const FAULT: &str = "\nUNIQUE-fault\n";
+
+/// The steps of [`STEPS`] with a check that says so. It fails until there is a
+/// `done.txt`, and where nobody mends it the piece stops there.
+fn faulty(is_mended: bool) -> String {
+	let steps = STEPS
+		.replace("test -e done.txt", "echo UNIQUE-fault; test -e done.txt");
+	if is_mended {
+		steps
+	} else {
+		steps.replacen("if_failed = \"build\"\n", "", 1)
+	}
+}
+
+/// Waits until no job is under way, which no look is needed for.
+fn jobs_end(site: &Site) {
+	let begun = Instant::now();
+	let count = || {
+		rusqlite::Connection::open(site.ground.record())
+			.expect("it opens")
+			.query_row(
+				"SELECT COUNT(*) FROM jobs WHERE ended_at IS NULL",
+				[],
+				|row| row.get::<_, i64>(0),
+			)
+			.expect("it counts")
+	};
+	while count() > 0 {
+		assert!(begun.elapsed() < Duration::from_secs(40), "never over");
+		thread::sleep(Duration::from_millis(50));
+	}
+}
+
+/// W-01 with such steps, whose check runs by now.
+fn checked(settings: &str) -> Site {
+	let site = Site::new();
+	site.set(settings);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	assert_eq!(news(&site), "");
+	site
+}
+
+/// What foreman's view does at a look: it reads how the step went, and the
+/// session hears nothing by that.
+fn views(site: &Site) {
+	let mut store = site.ground.store();
+	let (home, root) = (site.home(), site.ground.root.display().to_string());
+	let at = (&*home, &*root);
+	let now = foreman::text::Moment::now();
+	foreman::worker::look(&mut store, at, now).expect("it looks");
+	foreman::flow::tend(&mut store, at, now).expect("it tends");
+}
+
+/// Has the session do that with W-01.
+fn does(site: &Site, action: &str) -> String {
+	let input = json!({"action": action, "piece": "W-01", "why": "enough",
+		"commit": "HEAD"});
+	piece(site, &input).expect("it is done")
+}
+
+/// A check has no worker whose end would be told. So where the steps end before
+/// the session heard that it failed, it hears that by itself, once: whether the
+/// view had read it or nobody, and whether it was being mended.
+#[test]
+fn a_check_that_failed_is_told_where_the_steps_end_before_that() {
+	for (is_mended, is_read, action) in [
+		(true, true, "landed"),
+		(true, true, "drop"),
+		(true, true, "stop"),
+		(true, false, "stop"),
+		(false, true, "landed"),
+		(false, true, "drop"),
+		(false, false, "landed"),
+		(false, false, "drop"),
+	] {
+		let site = checked(&faulty(is_mended));
+		jobs_end(&site);
+		if is_read {
+			views(&site);
+		}
+		let case = format!("{is_mended} {is_read} {action}");
+		assert_eq!(!site.file("args.a1").is_empty(), is_mended && is_read);
+		does(&site, action);
+		if is_mended && is_read && action != "stop" {
+			ends(&site, "a1", "passed");
+		}
+		let all = messages(&site, 4).join("\n");
+		assert_eq!(all.matches(FAULT).count(), 1, "{case}: {all}");
+		assert!(all.contains("The step quick of W-01"), "{case}: {all}");
+		assert!(all.contains("exit 1"), "{case}: {all}");
+	}
+}
+
+/// What still runs as the piece lands ends by itself, and no step says how. The
+/// session hears that it failed, though it has no other work by then; that it
+/// passed, or was stopped by itself, is no news.
+#[test]
+fn a_check_that_ends_after_the_landing_is_told_where_it_failed() {
+	for how in ["fails", "passes", "stopped by the person", "taken back"] {
+		let site = checked(&faulty(false).replace(
+			"echo UNIQUE-fault;",
+			"until test -e ../end; do sleep 0.1; done; echo UNIQUE-fault;",
+		));
+		does(&site, "landed");
+		let before = messages(&site, 3).join("\n");
+		assert!(!before.contains("quick of"), "{how}: {before}");
+		match how {
+			"stopped by the person" => {
+				site.sql("UPDATE jobs SET stop_asked_at = 1");
+			}
+			"taken back" => {
+				let mut store = site.ground.store();
+				let write = store.write().expect("it is its turn");
+				let now = foreman::text::Moment::now();
+				foreman::stop::ask(&write, 1, Some("one"), now)
+					.expect("it is its own");
+				write.commit().expect("it is kept");
+			}
+			_ => {
+				if how == "passes" {
+					fs::write(site.tree.join("done.txt"), "").expect("it is");
+				}
+				let end = site.tree.parent().expect("it has one").join("end");
+				fs::write(end, "").expect("it is written");
+			}
+		}
+		jobs_end(&site);
+		let all = messages(&site, 4);
+		let text = all.join("\n");
+		let is_told = how == "fails";
+		let count = usize::from(is_told || how == "stopped by the person");
+		assert_eq!(all.len(), count, "{how}: {text}");
+		assert_eq!(text.contains(FAULT), is_told, "{how}: {text}");
+		let by_person = text.contains("The person stopped a job");
+		assert_eq!(by_person, count == 1 && !is_told, "{how}: {text}");
+	}
+}
+
+/// A check that is done again says nothing of the time before. That one failed is
+/// heard all the same, once: in the answer where the piece goes on past it.
+#[test]
+fn a_check_that_failed_is_told_where_it_is_done_again() {
+	for (from, is_answered) in [("quick", false), ("look", true)] {
+		let site = checked(&faulty(true));
+		jobs_end(&site);
+		does(&site, "stop");
+		commit(&site.tree, "done.txt", "done");
+		let said = goes_on(&site, Some(from)).expect("it goes on");
+		let answered = said.matches(FAULT).count();
+		assert_eq!(answered, usize::from(is_answered), "{from}: {said}");
+		jobs_end(&site);
+		let all = messages(&site, 4).join("\n");
+		let count = answered + all.matches(FAULT).count();
+		assert_eq!(count, 1, "{from}: {all}");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert!(page.contains("▶ look"), "{from}: {page}");
+	}
+}
+
+/// The person passes over a failed check in the view, where no answer reaches the
+/// session.
+#[test]
+fn a_check_that_the_person_passes_over_is_told() {
+	let site = checked(&faulty(false));
+	jobs_end(&site);
+	views(&site);
+	let mut store = site.ground.store();
+	let (home, root) = (site.home(), site.ground.root.display().to_string());
+	let (at, id) = ((&*home, &*root), foreman::piece::PieceId(1));
+	let seen = foreman::flow::look(store.read(), at, id).expect("it looks");
+	let now = foreman::text::Moment::now();
+	let write = store.write().expect("it is its turn");
+	let (from, seen) = ((Some("look"), None), (&seen, true));
+	foreman::flow::go_on(&write, at, id, from, seen, now).expect("it goes on");
+	write.commit().expect("it is kept");
+	drop(store);
+	let all = messages(&site, 4).join("\n");
+	assert_eq!(all.matches(FAULT).count(), 1, "{all}");
+}
+
+/// What was mended and passed since is nobody's to hear, whatever becomes of the
+/// piece after that.
+#[test]
+fn a_check_that_passed_since_is_not_told_of() {
+	for then in ["done", "landed", "stop", "anew"] {
+		let site = checked(&faulty(true));
+		assert_eq!(until(&site, "build mends what quick found"), "");
+		assert_eq!(news(&site), "", "it is being mended");
+		commit(&site.tree, "done.txt", "done");
+		ends(&site, "a1", "passed");
+		assert_eq!(until(&site, "▶ look"), "");
+		match then {
+			"done" => ends(&site, "a2", "passed"),
+			"anew" => {
+				does(&site, "stop");
+				goes_on(&site, Some("build")).expect("it goes on");
+			}
+			_ => {
+				does(&site, then);
+			}
+		}
+		let all = messages(&site, 4).join("\n");
+		assert!(!all.contains(FAULT), "{then}: {all}");
+		assert!(!all.contains("The step quick"), "{then}: {all}");
+	}
+}
+
+/// Where the steps stop at a failed check they say so themselves, and nothing
+/// says it again, whatever becomes of the piece.
+#[test]
+fn a_check_at_which_the_steps_stopped_is_told_once() {
+	for then in ["landed", "drop", "go_on"] {
+		let site = checked(&faulty(false));
+		jobs_end(&site);
+		let first = messages(&site, 2);
+		assert_eq!(first.len(), 1, "{first:?}");
+		assert!(first[0].contains("does not go on by itself"), "{first:?}");
+		assert_eq!(first[0].matches(FAULT).count(), 1, "{first:?}");
+		commit(&site.tree, "done.txt", "done");
+		does(&site, then);
+		jobs_end(&site);
+		let all = messages(&site, 4).join("\n");
+		assert!(!all.contains(FAULT), "{then}: {all}");
+	}
+}
+
+/// The person stops the job of a step in the view. The piece stops with that, and
+/// the one message on it says who it was.
+#[test]
+fn a_check_that_the_person_stopped_is_told_once() {
+	let site = checked(&faulty(true).replace("echo UNIQUE-fault", "sleep 60"));
+	site.sql("UPDATE jobs SET stop_asked_at = 1");
+	jobs_end(&site);
+	// Another look is at it just now, and the steps have not read it yet.
+	let now = foreman::text::Moment::now().0;
+	site.sql(&format!("UPDATE flows SET busy_at = {now}"));
+	assert_eq!(messages(&site, 1), Vec::<String>::new());
+	site.sql("UPDATE flows SET busy_at = NULL");
+	let all = messages(&site, 4);
+	assert_eq!(all.len(), 1, "{all:?}");
+	assert!(all[0].contains("does not go on by itself"), "{all:?}");
+	assert!(all[0].contains("stopped by the person"), "{all:?}");
+}

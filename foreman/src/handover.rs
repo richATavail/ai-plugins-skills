@@ -452,11 +452,25 @@ pub struct Over {
 	pub text: String,
 }
 
-/// Notes that a session has the messages on these.
+/// Notes that a session has the messages on these, which say it too where the
+/// person stopped one.
 ///
 /// # Errors
 /// That it could not be written.
 pub fn has_told(write: &Connection, ids: &[i64], now: Moment) -> Result<()> {
+	let mut asked = write.prepare_cached(
+		"UPDATE jobs SET stop_told_at = ?2
+		 WHERE ended_by = 'person' AND stop_told_at IS NULL
+			AND id = (SELECT job FROM handoffs WHERE id = ?1)",
+	)?;
+	for id in ids {
+		asked.execute([*id, now.0])?;
+	}
+	settle(write, ids, now)
+}
+
+/// Notes that nothing is to be told of these any more.
+fn settle(write: &Connection, ids: &[i64], now: Moment) -> Result<()> {
 	for id in ids {
 		write.execute(
 			"UPDATE handoffs SET told_at = ?2
@@ -494,7 +508,7 @@ pub fn news(
 			gone.push(it.id);
 		}
 	}
-	has_told(write, &gone, now)?;
+	settle(write, &gone, now)?;
 	all.retain(|it| !gone.contains(&it.id));
 	let open = agent::open(write, project)?;
 	let workers = worker::open(write, project)?;
@@ -532,7 +546,7 @@ pub fn news(
 			}
 		}
 	}
-	has_told(write, &idle, now)?;
+	settle(write, &idle, now)?;
 	all.retain(|it| !it.notes.is_empty() || nobodys.contains(&it.id));
 	let mut news = Vec::new();
 	let mut over = Vec::new();

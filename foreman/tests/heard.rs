@@ -1927,3 +1927,128 @@ fn a_job_of_another_chat_is_put_on_no_agent() {
 		}
 	}
 }
+
+/// All that the session is told at its next look, of jobs and of anything else,
+/// and has then.
+fn hears(site: &Site) -> Vec<String> {
+	let told = site.ask("one", "tick", &json!({})).expect("it looks");
+	let mut all: Vec<String> = Vec::new();
+	for one in told["over"].as_array().into_iter().flatten() {
+		all.push(one["text"].as_str().expect("it is text").to_owned());
+		site.ask("one", "told", &json!({"ids": one["ids"]}))
+			.expect("it is noted");
+	}
+	let news = told["news"].as_array().into_iter().flatten();
+	all.extend(news.filter_map(Value::as_str).map(str::to_owned));
+	all
+}
+
+/// Whoever let go of a job, the person stopped it in the view, and the session
+/// has one message that says so. Where the one that ran it has reported since,
+/// that is the short one.
+#[test]
+fn a_job_that_the_person_stopped_is_told_of_once() {
+	for (by, words) in [
+		("one", "Your job 1 of W-01 is over"),
+		("two", "A job of W-01 is over that nobody waited for"),
+		("a0-0000", "The person stopped a job"),
+	] {
+		let site = Site::new();
+		site.set(LET_GO);
+		if by == "a0-0000" {
+			site.start().expect("it is started");
+		}
+		lets_go(&site, Some(by));
+		site.sql("UPDATE jobs SET stop_asked_at = 1");
+		is_over(&site);
+		if by == "a0-0000" {
+			ends(&site, "a0", "It was stopped.");
+		}
+		let all: Vec<String> = (0..4).flat_map(|_| hears(&site)).collect();
+		let of_it =
+			|it: &&String| it.contains("The person") || it.contains("job");
+		let its: Vec<&String> = all.iter().filter(of_it).collect();
+		assert_eq!(its.len(), 1, "{by}: {all:?}");
+		assert!(its[0].contains(words), "{by}: {its:?}");
+		assert!(its[0].contains("person"), "{by}: {its:?}");
+	}
+}
+
+/// A message that did not arrive is given again, and no other in its place.
+#[test]
+fn a_stop_by_the_person_is_told_until_it_is_heard() {
+	let site = Site::new();
+	site.set(LET_GO);
+	lets_go(&site, Some("one"));
+	site.sql("UPDATE jobs SET stop_asked_at = 1");
+	is_over(&site);
+	for _ in 0..2 {
+		let told = told(&site);
+		assert!(told.contains("stopped by the person"), "{told}");
+		assert!(!told.contains("The person stopped a job"), "{told}");
+	}
+	assert_eq!(hears(&site).len(), 1);
+	assert_eq!(hears(&site), Vec::<String>::new());
+}
+
+/// The worker of a review is over, and its steps end before they read that, or
+/// it ends after them: what the review left open is told with the worker's words
+/// all the same, or in the answer to who goes on past it.
+#[test]
+fn what_a_review_left_open_is_told_though_no_step_read_it() {
+	for (is_first, action) in [
+		(true, "stop"),
+		(true, "landed"),
+		(true, "drop"),
+		(false, "landed"),
+		(true, "go_on"),
+	] {
+		let site = Site::new();
+		site.set(&unmended().replace("look", "review"));
+		go(&site);
+		ends(&site, "a0", "passed");
+		told(&site);
+		reviewed(&site, 3, "not yet");
+		let words = "The review is recorded.\npassed";
+		if is_first {
+			ends(&site, "a1", words);
+		}
+		let case = format!("{is_first} {action}");
+		let mut all = Vec::new();
+		if action == "go_on" {
+			does(&site, "stop");
+			all.push(goes_on_from(&site, "last"));
+		} else {
+			does(&site, action);
+		}
+		if !is_first {
+			ends(&site, "a1", words);
+		}
+		all.extend((0..4).flat_map(|_| hears(&site)));
+		let text = all.join("\n");
+		let open = text.matches("left 3 findings open").count();
+		assert_eq!(open, 1, "{case}: {text}");
+		let said = text.matches("The review is recorded.").count();
+		assert_eq!(said, 1, "{case}: {text}");
+		if action != "go_on" {
+			let words = "Its step review: 3 findings to judge";
+			assert!(text.contains(words), "{case}: {text}");
+		}
+	}
+}
+
+/// Of a review that left nothing open nothing is added, whenever the steps ended.
+#[test]
+fn a_review_with_nothing_open_adds_nothing_to_its_workers_words() {
+	let site = Site::new();
+	site.set(&unmended().replace("look", "review"));
+	go(&site);
+	ends(&site, "a0", "passed");
+	told(&site);
+	reviewed(&site, 0, "ready");
+	ends(&site, "a1", "The review is recorded.\npassed");
+	lands(&site);
+	let all = (0..3).flat_map(|_| hears(&site)).collect::<String>();
+	assert!(all.contains("The review is recorded."), "{all}");
+	assert!(!all.contains("Its step review"), "{all}");
+}

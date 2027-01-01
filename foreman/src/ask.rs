@@ -2235,18 +2235,20 @@ impl Asking {
 				Some(json!({"id": agent.id, "text": text}))
 			})
 			.collect();
-		let mut asked = write.prepare(
+		let mut asked = write.prepare(&format!(
 			"SELECT id, kind, piece, wave, part FROM jobs WHERE project = ?1
 				AND ended_by = 'person' AND stop_told_at IS NULL
 				AND NOT EXISTS (SELECT 1 FROM handoffs WHERE job = jobs.id
 					AND (notes <> '' OR told_at IS NULL))
+				AND NOT {}
 				AND (EXISTS (SELECT 1 FROM pieces
 						WHERE pieces.project = jobs.project
 						AND number = piece AND session = ?2)
 					OR EXISTS (SELECT 1 FROM waves
 						WHERE waves.project = jobs.project
 						AND name = wave AND session = ?2))",
-		)?;
+			flow::will_tell_of_stop()
+		))?;
 		let stopped: Vec<(i64, String)> = asked
 			.query_map([whose.0, whose.1], |row| {
 				let kind: String = row.get(1)?;
