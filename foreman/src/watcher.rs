@@ -404,7 +404,8 @@ fn not_yet(read: &Connection, job: &Job, most: Duration) -> Result<String> {
 		 passes, and end with your report.\n\
 		 - Whoever needs the result to go on, as a reviewer does: foreman wait \
 		 {id}, which gives it, or comes back like this after {}. Call it \
-		 again then.\n\
+		 again then. Take the result from there and not from its log: foreman \
+		 cannot see who reads a log.\n\
 		 - Who coordinates goes on with other work or ends the turn, and is \
 		 told once it is over.",
 		line(&job.title()),

@@ -508,14 +508,18 @@ foreman hand 197 --then notes.md   # hand it over as it runs, and end
 foreman wait 197                   # watch on, for the result or another 4 minutes; what a reviewer does
 ```
 
-If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes. Where a
+If an agent ends without either while the job still runs, the job goes on, and the coordinating session is told of its result and that there are no notes. Where a
 [worker](#workers-in-the-background) ran it, the message names that worker and says where its report is, if it left one since; of a worker that foreman only
 watches it gives the last words and the log. Where another chat ordered the job, it says
 "another session", whoever was on the piece. A worker is named only where it is certain that it ran the job:
-one that foreman watches, only if you gave its session with `--session`. The session is not told while the agent or worker that is known to have run the job is still at
-work, nor while a step of the piece [runs by itself](#pieces-that-go-by-themselves). While another worker is at work on the piece, that one
+one that foreman watches, only if you gave its session with `--session`.
+
+Of a job without notes that ended while the agent or worker known to have run it was at work, the session is told nothing, also not if it
+failed: that one's report follows. If that one was cut off before it could report, as when its session was closed, the session is told. A
+job that the session itself or one of its workers stopped is not told of either. Nor is anything said while a step of the piece
+[runs by itself](#pieces-that-go-by-themselves). While another worker is at work on the piece, that one
 has five minutes to ask for the result first. The session is told nothing at all where an agent or a worker of that work has asked for the result. If you looked at it with `foreman wait` yourself, the session is told all the
-same. Both commands take only jobs of the project whose folder they run in. For a
+same. foreman cannot see who reads a log, so an agent gets the result with `foreman wait` and not from the log. Both commands take only jobs of the project whose folder they run in. For a
 command that itself ends with 75, `foreman run` gives 1. If the
 agent is stopped while `foreman run` still watches, the job is stopped with it. Your own terminal waits to the end. Put `foreman run` around a
 script and not into it: the script would take the 75 for a failure. `watch_seconds` under `[agents]` sets another time, and 0 has agents

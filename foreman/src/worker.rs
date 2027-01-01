@@ -223,6 +223,23 @@ fn end_of_turn(transcript: &str) -> Option<(String, Option<Moment>)> {
 	None
 }
 
+/// The lines of a transcript that were written up to a moment, and whether any
+/// came later. What has no time of its own goes with the line before it.
+fn until(transcript: &str, at: Moment) -> (&str, bool) {
+	let mut end = 0;
+	for text in transcript.split_inclusive('\n') {
+		let entry = serde_json::from_str::<Value>(text).ok();
+		let written = entry.and_then(|entry| {
+			entry["timestamp"].as_str().and_then(Moment::written)
+		});
+		if written.is_some_and(|it| it > at) {
+			return (&transcript[..end], true);
+		}
+		end += text.len();
+	}
+	(transcript, false)
+}
+
 /// Where Claude Code keeps what a session said and did.
 fn transcript_of(home: &Path, session: &str) -> Option<PathBuf> {
 	// It becomes part of a path.
@@ -255,6 +272,27 @@ impl Worker {
 			.as_deref()
 			.and_then(|it| changed_at(Path::new(it)));
 		at.is_some_and(|at| at >= self.began_at)
+	}
+
+	/// Whether it was at work at a moment since which it has reported, or will:
+	/// whoever coordinates hears then what it made of what happened by that
+	/// moment. Its own words tell, since its end is only noted when somebody
+	/// looks, which may be much later.
+	pub(crate) fn was_at_work(&self, home: &Path, at: Moment) -> bool {
+		let may_report = self.ended_at.is_none() || self.is_done;
+		let file = self.claude.as_deref();
+		let Some(file) = file.and_then(|it| transcript_of(home, it)) else {
+			return may_report && self.ended_at.is_none_or(|end| end >= at);
+		};
+		let mut text = tail(&file).unwrap_or_default();
+		if until(&text, at).0.is_empty() {
+			// It has said much since.
+			let all = fs::read(&file).unwrap_or_default();
+			text = String::from_utf8_lossy(&all).into_owned();
+		}
+		let (before, is_more) = until(&text, at);
+		// One that was cut off in the middle of its work reports nothing.
+		end_of_turn(before).is_none() && (is_more || may_report)
 	}
 
 	/// When it last changed or wrote something: its transcript, its log, or a

@@ -1843,8 +1843,11 @@ fn the_end_of_a_job_that_was_let_go_is_heard_by_somebody() {
 	let (code, said) = yard.by_agent(&["wait", "1"]);
 	assert!(code == 0 && said.contains("quick checks of W-01 passed"));
 	run(1);
-	assert!(!yard.news().contains("nobody waited"), "its agent may ask");
-	yard.sql("UPDATE agents SET ended_at = 9999999999999");
+	// It ended just before that.
+	yard.sql(
+		"UPDATE agents SET ended_at =
+			(SELECT ended_at - 1 FROM jobs WHERE id = 2)",
+	);
 	let news = yard.news();
 	assert!(news.contains("nobody waited for"), "{news}");
 	assert!(news.contains("no notes on job 2: Mend it"), "{news}");

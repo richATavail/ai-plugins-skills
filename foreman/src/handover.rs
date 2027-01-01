@@ -460,15 +460,14 @@ pub fn news(
 	let mut idle = Vec::new();
 	for it in all.iter().filter(|it| it.notes.is_empty()) {
 		let job = job::find(write, it.job)?;
-		if is_settled(write, project, it, &job)? {
+		let ran = it.worker(write, project)?;
+		if is_settled(write, project, it, &job)?
+			|| is_reported(write, home, (it, &job), ran.as_ref())?
+		{
 			idle.push(it.id);
 		} else if !is_in_hand(write, project, &it.subject)?
-			&& is_left(
-				it,
-				&job,
-				(&open, &workers, it.worker(write, project)?.as_ref()),
-				now,
-			) {
+			&& is_left(it, &job, (&open, &workers, ran.as_ref()), now)
+		{
 			nobodys.push(it.id);
 		}
 	}
@@ -507,8 +506,9 @@ pub fn news(
 
 /// Whether nothing can follow from a job that nobody left notes for, so that
 /// word of it would only have an agent started for nothing. What a reviewer ran
-/// went into its findings. And once the piece landed, only a failure that nobody
-/// could know of by then still matters.
+/// went into its findings. What a session of the same work stopped is known
+/// there. And once the piece landed, only a failure that nobody could know of by
+/// then still matters.
 fn is_settled(
 	read: &Connection,
 	project: &str,
@@ -518,7 +518,9 @@ fn is_settled(
 	let Some(ended_at) = job.ended_at else {
 		return Ok(false);
 	};
-	if reviews::is_in_copy(Path::new(&job.folder)) {
+	if reviews::is_in_copy(Path::new(&job.folder))
+		|| job.ended_by == Some(job::EndedBy::Session)
+	{
 		return Ok(true);
 	}
 	let landed = match &it.subject {
@@ -526,6 +528,26 @@ fn is_settled(
 		Subject::Wave(name) => piece::find_wave(read, project, name)?.landed,
 	};
 	Ok(landed.is_some_and(|it| ended_at <= it.at || !wants_a_look(job)))
+}
+
+/// Whether a job ended while the worker or the agent that ran it was at work.
+/// That one could still see to it, and its report follows, so that the session
+/// needs no word of the job itself, now or later. Where it is not known who ran
+/// it, this says no.
+fn is_reported(
+	read: &Connection,
+	home: &Path,
+	(it, job): (&Handed, &job::Job),
+	ran: Option<&Worker>,
+) -> Result<bool> {
+	let Some(ended_at) = job.ended_at else {
+		return Ok(false);
+	};
+	match (ran, &it.agent) {
+		(Some(worker), _) => Ok(worker.was_at_work(home, ended_at)),
+		(None, Some(agent)) => agent::was_at_work(read, agent, ended_at),
+		(None, None) => Ok(false),
+	}
 }
 
 /// Where the output of a job is, in words.
@@ -809,8 +831,16 @@ fn words(
 ) -> Result<String> {
 	let subject = &its[0].0.subject;
 	let has_notes = its.iter().any(|(it, _)| !it.notes.is_empty());
+	let mut jobs: Vec<i64> = its.iter().map(|(_, job)| job.id).collect();
+	jobs.sort_unstable();
+	jobs.dedup();
 	let mut text = if has_notes {
 		format!("What was handed over for {subject} is over.\n")
+	} else if jobs.len() > 1 {
+		format!(
+			"{} jobs of {subject} are over that nobody waited for.\n",
+			jobs.len()
+		)
 	} else {
 		format!("A job of {subject} is over that nobody waited for.\n")
 	};

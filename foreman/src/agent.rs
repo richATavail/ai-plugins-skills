@@ -829,6 +829,26 @@ pub fn was_on(
 	)?)
 }
 
+/// Whether this agent was at work at a moment, and its session hears how it
+/// ended. Of one that went with its session nobody tells anything, and when it
+/// did so is not known.
+///
+/// # Errors
+/// That it could not be read.
+pub(crate) fn was_at_work(
+	read: &Connection,
+	id: &str,
+	at: Moment,
+) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM agents WHERE id = ?1 AND began_at <= ?2
+			AND (ended_at IS NULL
+				OR (ended_at >= ?2 AND ended_how IS NOT ?3)))",
+		params![id, at.0, WITH_SESSION],
+		|row| row.get(0),
+	)?)
+}
+
 /// Whether any agent was at work in a project at a moment, on a piece or not.
 ///
 /// # Errors
