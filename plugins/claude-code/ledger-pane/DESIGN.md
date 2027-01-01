@@ -269,9 +269,10 @@ person's own words.
 ## 4. How items are captured
 
 Items are written to the ledger session linked to the Claude Code
-session that captured them. Every capture hook calls `next(e)`
-unconditionally and swallows its own failures into the debug log: a
-broken ledger must never block, alter or fail a tool call.
+session that captured them. Every capture hook passes the call on
+unconditionally, as it came but for the two fields of §4.2, and swallows
+its own failures into the debug log: a broken ledger must never block,
+alter or fail a tool call.
 
 ### 4.1 Beads, from the shell
 
@@ -314,6 +315,45 @@ picked (or the "Other" text). A question dismissed unanswered becomes an
 `open` decision. The topic question (§6.2) is the one exception: it is
 recognized by its header and text, acted on, and never recorded as a
 decision.
+
+**What the person writes in place of picking** comes as the result's
+`response`, apart from `answers`, from some of Claude Code's dialogs (§13). It
+is on the whole dialog and may ask something back, so it is not taken for a
+decision: each question left unanswered is recorded `open`, with the words as a
+reply of the person's (§5.6), in one transaction. Claude has read them as the
+dialog's result, so they are not sent to it. But it knows neither the decision's
+ID nor that it is open, so once the turn has ended it gets the reminder of §5.6,
+unless the decision is settled by then. Where every question was answered as
+well, the words go into each resolution: `SQLite (also wrote: only for now)`.
+Where the topic question was put and not answered, the words are recorded
+nowhere, since they may be about that one and nobody can know; Claude has read
+them.
+
+**What the person types beside a question** comes as its `notes` in the result's
+`annotations`. It is about that question alone: with an answer it goes into the
+resolution, `SQLite (also wrote: only until March)`, and without one it stands
+with the open question as the words above do. Where there are words on the whole
+dialog too, the note comes first and each is kept apart. A note on the topic
+question is not kept.
+
+**Where the dialog ran out of time,** neither is read. They were never sent, and
+in the ledger they would be the person's answer, by which others may act.
+
+**A call that Claude Code refuses as malformed** is not recorded: it is checked
+before a dialog is shown, and Claude sends it again. Its result is an error whose
+text begins with `InputValidationError`. A dialog left with Esc gives an error
+too, in other words, and its questions are recorded `open`.
+
+The tool's input has the fields `answers` and `annotations` as well, meant
+for the dialog to fill. Claude can fill them in itself, and with some hooks
+of the person's Claude Code then shows no dialog and returns them as the
+result (§13). The result does not say whose they are, so the hook leaves
+both out of the call before it goes on, also while the ledger cannot be
+opened. It changes nothing else in a call, and one without either goes on as
+it is. Comparing the result with what Claude filled in would
+not do: the person may pick the same. An answer that another hook or a
+program gives of its own counts as the person's, since it may have asked
+them in a window of its own.
 
 ### 4.3 Decisions, from Claude
 
@@ -803,6 +843,9 @@ the turn that several answers began has ended, and one of those decisions is sti
 worded as it was, with no other answer held to it, and not named in Claude's last words of that turn or a later one, the session is sent one line that
 names those, not as the person's words. It goes once the chat is in no turn, after any answers that wait by then,
 once for each prompt; never after a turn that was interrupted or failed, nor in another chat than theirs.
+
+The same line goes, for one decision too, where the person wrote something in a dialog
+in place of picking (§4.2).
 
 The place is the breadcrumb's (§5.1) from the project down, with the
 ledger session; a session in no topic reads `Unsorted`. An agent whose
@@ -1793,6 +1836,31 @@ was written.
   the result's `answers` maps question text to the option picked or the
   "Other" text. A result carrying `afkTimeoutMs` was resolved by the
   idle timeout, not the person (§6.2).
+- **Answers that Claude fills in.** Seen on Claude Code 2.1.358, with
+  `answers` in the call's input: by itself Claude Code drops them and asks,
+  in a terminal, under `claude --bg` and where a program answers
+  permissions. With a `PreToolUse` hook that allows the call and returns
+  its `tool_input` as `updatedInput`, no dialog came and the result had
+  Claude's answers; a hook that only allows did not do that. Once the
+  ledger's hook passed the call on without them, the result's `answers` was
+  empty. A plain `claude -p` is not offered the tool. §4.2 follows from
+  this.
+- **Notes that Claude fills in.** The tool's types have `annotations` in the input
+  and in the result, by question text, with `notes` in each. Seen on 2.1.358, with
+  such a hook: a note of Claude's came back in the result, and did not once the
+  ledger's hook left it out. A note that a program gave with its answer came back
+  too. `questions` is the only other field in both; `metadata` is in the input alone.
+- **Words in place of a pick, and refused calls.** Seen on Claude Code
+  2.1.358. The terminal's dialog has `Type something else`, and what is typed
+  there is that question's entry in `answers`, also beside other questions and
+  with a multi-select; no choice there gives `response` or `followUp`. A program
+  that answers permissions can give `response`, with `answers` empty. Questions
+  submitted unanswered are left out of `answers`. Esc gives `isError`, even after
+  a question was answered, and `Error: The user doesn't want to proceed with this
+  tool use`. An unknown field, a missing one and a question put twice gave
+  `isError` and a string that begins with `InputValidationError`, and no dialog.
+  A `PreToolUse` hook that denies the call gives `Error: PreToolUse:…`: no dialog
+  either, but its question is recorded, as a hook may have asked in its own way.
 - **Pressing a selected row.** From the `Button` element's
   documentation: every press raises `onPress`; which row is selected is
   the plugin's own state, so a press handler decides between selecting,

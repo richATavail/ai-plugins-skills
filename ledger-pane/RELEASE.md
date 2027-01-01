@@ -1,5 +1,13 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.15.3**
+
+- **An answer that Claude filled in itself is no longer recorded as yours.** When Claude puts a question to you, it can send an answer along. Claude Code ignores that and asks you, unless you have set up a hook (`PreToolUse`) that allows the question and hands it back with what Claude sent. Then you were not asked, and the ledger recorded Claude's answer as your decision, or put the session in the topic that Claude had named. Now Claude's answer is left out, and the decision stays open. What you answer yourself is recorded as before. Decisions recorded earlier are not changed.
+- **What you write in a question dialog in place of picking is kept.** Some apps give it to Claude apart from the answers, and the ledger left it out. Now it stands with the question, which stays open until Claude settles it. A note that you type beside an answer is kept with that answer.
+- **A question that Claude Code refused before showing it to you is no longer recorded** as an open decision.
+
+After the update, type `/reload-plugins` in every open chat.
+
 **New in 3.15.2**
 
 - **Claude now sends the notification that a decision waits,** since those that the plugin sent did not reach the phone. Claude is asked to as it records the decision. If it did not, it is woken for it a minute later, once, if the decision still waits, you wrote nothing in the chat and you are not at the terminal. This costs a little usage, and a turn where Claude has to be woken. One may still come just after you answered. As before, you need Remote Control and "Push when Claude decides" in Claude Code's `/config`, and `/ledger notifications off` turns them off. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#being-told-on-your-phone).

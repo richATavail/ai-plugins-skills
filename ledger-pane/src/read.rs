@@ -39,9 +39,10 @@ pub struct Wanted {
 ///
 /// Who answered is told apart so: an answer that was sent from the ledger is
 /// an event by the person, and so is a decision they settled there. One from
-/// a chat's question dialog is in the row alone, which was made settled. The
-/// dialog's own closing is written as another source. Anything else is what an
-/// agent settled the decision with. An answer to an older wording, or from
+/// a chat's question dialog is in the row alone, which was made settled; what
+/// they wrote there without answering is an event too. The dialog's own closing
+/// is written as another source. Anything else is what an agent settled the
+/// decision with. An answer to an older wording, or from
 /// before it was reopened, counts for nothing.
 pub(crate) const DECISIONS: &str = "
 WITH asked AS (
