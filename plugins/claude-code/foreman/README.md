@@ -818,11 +818,12 @@ foreman worker forget 3                       # watch it no longer
   critical. With a sixth or more free it stops none for that, whatever macOS says.
   It ends one job and then gives the computer ten seconds to recover before another one goes. A `break` job goes first, and else the one
   furthest over what it expected. One that holds less than 256 MB is left alone. Only while foreman's record cannot be used, as when another
-  program locks it, do the jobs not know of each other: then a `break` job is stopped, and each other one that is over what it
-  expected.
+  program locks it or the disk is full, do the jobs not know of each other: then a `break` job is stopped, and each other one that is
+  over what it expected.
 - A program that makes itself a service of the system gets away.
-- `--on` with a name that is not one of [your other computers](#jobs-on-another-computer) runs the command here, says so, and counts it
-  as run there: for a script that goes there by itself. What runs there is not measured then.
+- `--on` with a name that is not one of [your other computers](#jobs-on-another-computer) runs the command here, says so, and counts its
+  result as of there: for a script that goes there by itself. The command waits for memory and cores here, and is held to the limits,
+  like any job, and jobs of one such name run one at a time. What runs there is not measured then.
 
 ## Settings
 

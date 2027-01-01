@@ -227,6 +227,7 @@ impl State {
 	pub fn silence(&self, job: &Job) -> Option<String> {
 		let mut there = self.computers.iter();
 		if job.began_at.is_some()
+			&& !job.is_here()
 			&& let Some(it) = there.find(|it| it.name == job.host)
 			&& let Some((since, _)) = &it.silent
 		{

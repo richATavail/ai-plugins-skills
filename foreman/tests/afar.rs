@@ -16,7 +16,7 @@ use std::{
 use common::{ALONE, Ground, commit, git};
 use foreman::{
 	ask,
-	job::{Job, RanOn},
+	job::{EndedBy, Job, RanOn},
 };
 use serde_json::{Value, json};
 
@@ -1466,4 +1466,39 @@ fn a_computer_is_removed_though_its_folder_holds_files_of_others() {
 	assert!(!there.join("foreman").exists());
 	assert!(there.join("my notes.txt").exists() && there.join("b.sh").exists());
 	assert_eq!(fs::read_to_string(&own).expect("it reads"), ALONE);
+}
+
+/// Its runner here is gone, and it cannot be asked after any more, as when the
+/// person took its computer out of the settings. Why it was to end is known all
+/// the same, where somebody said so.
+#[test]
+fn a_job_there_that_is_taken_up_in_vain_keeps_why_it_was_stopped() {
+	let yard = Yard::new();
+	let mut store = yard.ground.store();
+	let cases = [
+		("NULL", "NULL", EndedBy::CutOff),
+		("7", "'session'", EndedBy::Session),
+		("7", "'low'", EndedBy::Low),
+		("7", "NULL", EndedBy::Person),
+	];
+	for (id, (asked, by, kept)) in (1_i64..).zip(cases) {
+		let write = store.write().expect("it writes");
+		let insert = format!(
+			"INSERT INTO jobs (id, project, piece, kind, command, folder, host,
+				expects, is_alone, most_seconds, asked_at, began_at, runner,
+				token, stop_asked_at, ended_by)
+			 VALUES (?1, ?2, 1, 'system', 'x', '/', 'gone', 1, 0, 60, 1, 1,
+				'999999999:1 x', 't', {asked}, {by})"
+		);
+		write
+			.execute(&insert, rusqlite::params![id, yard.ground.project()])
+			.expect("it is there");
+		write.commit().expect("it is kept");
+		let words = ["take-up", &id.to_string()];
+		let (_, text) = done(&mut yard.foreman(&yard.tree, &words));
+		assert!(text.contains("is not in your settings any more"), "{text}");
+		let job = foreman::job::find(store.read(), id).expect("a job");
+		assert!(job.ended_at.is_some(), "{job:?}");
+		assert_eq!(job.ended_by, Some(kept), "{asked}, {by}");
+	}
 }

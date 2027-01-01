@@ -634,6 +634,45 @@ fn a_project_goes_to_another_computer() {
 	assert!(theirs != new);
 }
 
+/// What was at work there is over here, and the file says why where somebody
+/// had it stopped.
+#[test]
+fn an_open_job_that_is_imported_keeps_why_it_was_stopped() {
+	let (here, there) = (Yard::new(), Yard::new());
+	there.sql(
+		"UPDATE agents SET id = 'there-' || id, session = 't';
+		 UPDATE sessions SET id = 't'; UPDATE costs SET session = 't';",
+	);
+	let cases = [
+		("NULL", "NULL", "cut off"),
+		("7", "'session'", "session"),
+		("7", "'low'", "low"),
+		("7", "NULL", "person"),
+	];
+	for (at, (asked, by, _)) in cases.iter().enumerate() {
+		let id = 10 * (at + 1);
+		here.sql(&format!(
+			"UPDATE jobs SET ended_at = NULL, exit = NULL, why = 'case {at}',
+				stop_asked_at = {asked}, ended_by = {by} WHERE id = {id}"
+		));
+	}
+	let file = here.ground.folder.join("copy.zip");
+	export(&here, &file, false).expect("it is written");
+	import(&there, "/new/place", &file).expect("it comes");
+	let store = there.ground.store();
+	for (at, (.., kept)) in cases.iter().enumerate() {
+		let asked = "SELECT ended_by, ended_at IS NOT NULL FROM jobs
+			WHERE project = '/new/place' AND why = ?1";
+		let is: (String, bool) = store
+			.read()
+			.query_row(asked, [format!("case {at}")], |row| {
+				Ok((row.get(0)?, row.get(1)?))
+			})
+			.expect("it is there");
+		assert_eq!(is, ((*kept).to_owned(), true));
+	}
+}
+
 /// Writes a zip with these files.
 fn zip_of(file: &Path, all: &[(&str, &str)]) {
 	use std::io::Write;

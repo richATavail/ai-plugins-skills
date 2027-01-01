@@ -1089,6 +1089,33 @@ fn the_session_is_told_too_when_the_person_stops_a_waves_job() {
 	assert!(news.contains("full checks of wave 12"), "{news}");
 }
 
+/// It is told once the job is over, and not when its stop is asked for: until
+/// then it may still end well by itself.
+#[test]
+fn a_stop_by_the_person_is_told_once_the_job_is_over() {
+	let yard = Yard::new();
+	yard.sql(&format!(
+		"INSERT INTO jobs (project, piece, kind, command, folder, expects,
+			is_alone, most_seconds, asked_at, began_at, runner)
+		 VALUES ('{}', 1, 'full', 'x', '/', 1, 0, 60, 1, 1, '{}')",
+		yard.ground.project(),
+		foreman::runner::processes::own().expect("it has a name")
+	));
+	let mut store = yard.ground.store();
+	let write = store.write().expect("it writes");
+	foreman::stop::by_person(&write, 1, foreman::text::Moment::now())
+		.expect("it is asked");
+	write.commit().expect("it is kept");
+	drop(store);
+	let news = yard.news();
+	assert!(!news.contains("The person stopped"), "{news}");
+	yard.sql("UPDATE jobs SET ended_at = 2, ended_by = 'person'");
+	let news = yard.news();
+	assert!(news.contains("The person stopped a job"), "{news}");
+	let news = yard.news();
+	assert!(!news.contains("The person stopped"), "{news}");
+}
+
 /// What is measured is no check: it counts for no step, and fails none.
 #[test]
 fn a_measurement_is_done_whatever_it_ends_with() {
@@ -2781,4 +2808,152 @@ fn a_job_that_began_anyway_says_what_it_waited_for() {
 	             programs hold, and began anyway.";
 	assert!(text.contains(words), "{text}");
 	run.wait().expect("it ends");
+}
+
+/// Its command runs here, so it has the computer as little to itself as any
+/// other. What it is called only has those of one name take turns.
+#[test]
+fn a_job_under_another_name_takes_turns_with_all_that_run_here() {
+	let yard = Yard::new();
+	watch_for(&yard, 1);
+	fs::write(yard.ground.folder.join("notes.md"), "Judge it.").expect("so");
+	let start = |act: &str, options: &[&str]| {
+		let all = [&["--as", "build", "--gb", "1"], options].concat();
+		yard.act(act, &all).spawn().expect("it starts")
+	};
+	let mut all = vec![start("stay ci", &["--on", "ci"])];
+	begins("stay ci");
+	all.push(start("stay again", &["--on", "ci"]));
+	// By this the record says while it waits that it will run here.
+	yard.until("is in line", |jobs| {
+		jobs.get(1)
+			.is_some_and(|it| it.process.as_deref() == Some(""))
+	});
+	all.push(start("stay alone", &["--alone"]));
+	yard.until("waits too", |jobs| jobs.len() == 3);
+	thread::sleep(Duration::from_millis(2500));
+	let jobs = yard.jobs();
+	let began = [0, 1, 2].map(|at| jobs[at].began_at.is_some());
+	assert_eq!(began, [true, false, false]);
+	assert_eq!(jobs[2].process, None, "it was given no name");
+
+	// A computer that gets this name meanwhile changes nothing for these.
+	let own = yard.home().join(".claude/foreman.toml");
+	let set = fs::read_to_string(&own).expect("it reads");
+	fs::write(&own, format!("{set}[computers.ci]\nssh = \"ci\"\n"))
+		.expect("it is written");
+	let (code, text) = yard.by_agent(&["wait", "1"]);
+	assert_eq!(code, 75, "{text}");
+	assert!(text.contains("so this runs here"), "{text}");
+	let (code, text) = yard.by_agent(&["hand", "2", "--then", "../notes.md"]);
+	assert!(code == 0 && text.contains("foreman-code:"), "{text}");
+
+	yard.sql("UPDATE jobs SET stop_asked_at = 1");
+	for mut it in all {
+		it.wait().expect("it ends");
+	}
+	yard.until("are over", |jobs| {
+		jobs.iter().all(|it| it.ended_at.is_some())
+	});
+}
+
+/// What else uses the computer is in its way as in that of any other job.
+#[test]
+fn a_job_under_another_name_waits_while_the_computer_is_really_full() {
+	let yard = Yard::new();
+	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
+	let text = "[machine]\nwait_minutes = 9\nshare_gb = 200000\n";
+	fs::write(yard.home().join(".claude/foreman.toml"), text)
+		.expect("it is written");
+	let words = [
+		"--piece", "W-1", "--as", "quick", "--gb", "100000", "--on", "ci",
+		"--", "git", "status",
+	];
+	let mut run = yard
+		.runner(&yard.tree, "", &words)
+		.spawn()
+		.expect("it starts");
+	let jobs = yard.until("waits for others, or is over", |jobs| {
+		jobs.first()
+			.is_some_and(|it| it.busy.is_some() || it.ended_at.is_some())
+	});
+	assert_eq!(jobs[0].busy.as_deref(), Some("memory"));
+	assert_eq!(jobs[0].began_at, None);
+	yard.sql("UPDATE jobs SET stop_asked_at = 1");
+	run.wait().expect("it ends");
+}
+
+/// Where it runs was settled as it joined the line, and it counts by that. A
+/// computer that got its name since then does not take it away.
+#[test]
+fn a_job_that_counts_here_runs_here_whatever_the_settings_say_since() {
+	let yard = Yard::new();
+	yard.sql(&format!(
+		"INSERT INTO jobs (project, piece, kind, command, folder, host,
+			expects, is_alone, most_seconds, asked_at, process)
+		 VALUES ('{}', 1, 'quick', 'x', '/', 'ci', 1, 0, 60, 1, '')",
+		yard.ground.project()
+	));
+	let own = yard.home().join(".claude/foreman.toml");
+	let set = fs::read_to_string(&own).unwrap_or_default();
+	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
+	let more = "[computers.ci]\nssh = \"ci\"\nprogram = \"x\"\n";
+	fs::write(&own, format!("{set}{more}")).expect("it is written");
+	let words = [
+		"--job",
+		"1",
+		"--piece",
+		"W-01",
+		"--as",
+		"quick",
+		"--on",
+		"ci",
+		"--",
+		"git",
+		"--version",
+	];
+	let mut runs = yard.runner(&yard.tree, "", &words);
+	// Nothing outside is to be asked, should it want to go there.
+	let none = yard.home().join("none");
+	runs.env("FOREMAN_TEST_SSH", &none)
+		.env("FOREMAN_TEST_SFTP", &none);
+	let (code, said) = done(&mut runs);
+	assert_eq!(code, 0, "{said}");
+	let job = &yard.jobs()[0];
+	assert!(job.process.as_ref().is_some_and(|it| !it.is_empty()));
+}
+
+/// What counts for another computer, and was not held to the room here, does
+/// not run here where that one's name is gone from the settings since.
+#[test]
+fn a_job_for_a_computer_that_the_settings_lost_does_not_run_here() {
+	let yard = Yard::new();
+	yard.sql(&format!(
+		"INSERT INTO jobs (project, piece, kind, command, folder, host,
+			expects, is_alone, most_seconds, asked_at)
+		 VALUES ('{}', 1, 'quick', 'x', '/', 'ci', 1, 0, 60, 1)",
+		yard.ground.project()
+	));
+	let words = [
+		"--job",
+		"1",
+		"--piece",
+		"W-01",
+		"--as",
+		"quick",
+		"--on",
+		"ci",
+		"--",
+		"git",
+		"--version",
+	];
+	let (code, said) = done(&mut yard.runner(&yard.tree, "", &words));
+	assert_ne!(code, 0, "{said}");
+	assert!(
+		said.contains("ci is not in your settings any more"),
+		"{said}"
+	);
+	let job = &yard.jobs()[0];
+	assert_eq!(job.process, None, "nothing of it ran here");
+	assert!(job.ended_at.is_some() && !job.has_passed(), "{job:#?}");
 }

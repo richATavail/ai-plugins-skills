@@ -678,6 +678,40 @@ fn a_job_is_stopped_after_a_yes() {
 	shown.quit();
 }
 
+/// The view itself says in the record whose stop it is, and keeps when one was
+/// asked for first: the job's own runner may be gone, or not know it.
+#[test]
+fn a_stop_in_the_view_says_that_it_is_the_person_s() {
+	let project = Project::at_work();
+	let own = foreman::runner::processes::own().expect("it has a name");
+	let mut store = project.ground.store();
+	let write = store.write().expect("it writes");
+	write
+		.execute(
+			"INSERT INTO jobs (project, piece, kind, why, command, folder,
+				expects, is_alone, most_seconds, asked_at, began_at, runner,
+				stop_asked_at, ended_by)
+			 VALUES (?1, 5, 'break', 'the index without its lock', 'x', '/',
+				1, 0, 60, 1, 1, ?2, 5, 'cut off')",
+			[project.ground.project(), own],
+		)
+		.expect("it is there");
+	write.commit().expect("it is kept");
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("breaking: the index without its lock");
+	for _ in 0..3 {
+		shown.press(DOWN);
+	}
+	shown.press("x");
+	shown.see("Stop job 1, \"");
+	shown.press("y");
+	shown.see("It is being stopped");
+	let job = foreman::job::find(store.read(), 1).expect("it is there");
+	assert_eq!(job.ended_by, Some(foreman::job::EndedBy::Person));
+	assert_eq!(job.stop_asked_at, Some(foreman::text::Moment(5)));
+	shown.quit();
+}
+
 #[test]
 fn the_work_of_a_lost_session_is_given_to_another() {
 	let project = Project::at_work();
@@ -3001,5 +3035,49 @@ fn the_settings_say_how_to_add_a_computer() {
 	let text = shown.see("What has these words");
 	assert!(text.contains(command), "{text}");
 	shown.keep("settings-computer");
+	shown.quit();
+}
+
+/// What a job under a name that is no computer's uses is this computer's, and
+/// is measured here. It does not wait for an answer of any other.
+#[test]
+fn a_job_here_under_another_name_is_shown_as_one_of_here() {
+	let project = Project::new();
+	project.piece("Side", "side", 1);
+	let mut store = project.ground.store();
+	let write = store.write().expect("it writes");
+	let insert =
+		"INSERT INTO jobs (project, piece, kind, command, folder, host,
+			expects, is_alone, most_seconds, asked_at, began_at, runner, held,
+			process)
+		 VALUES (?1, 1, 'build', 'x', '/', ?2, 1, 0, 60, 1, 1, ?3, ?4, ?5)";
+	let own = foreman::runner::processes::own().expect("it has a name");
+	let root = project.ground.project();
+	for (host, gb, process) in [("ci", 3_i64, Some("x")), ("pc", 5, None)] {
+		let held = gb << 30;
+		write
+			.execute(insert, rusqlite::params![root, host, own, held, process])
+			.expect("it is there");
+		let silent =
+			"INSERT INTO computers (name, silent_since) VALUES (?1, 1)";
+		write.execute(silent, [host]).expect("it is there");
+	}
+	write.commit().expect("it is kept");
+	drop(store);
+	let line_of = |text: &str, host: &str| {
+		let mut lines = text.lines();
+		let found = lines.find(|it| it.contains(&format!("on {host}")));
+		found.unwrap_or_else(|| panic!("{host}: {text}")).to_owned()
+	};
+	let mut shown = Shown::of(&project.ground, (150, 40), None);
+	let text = shown.see(" in use");
+	assert!(text.contains("3 of "), "of the two only its memory: {text}");
+	assert!(!line_of(&text, "ci").contains("no answer"), "{text}");
+	assert!(line_of(&text, "pc").contains("no answer"), "{text}");
+	shown.press("m");
+	let text = shown.see("foreman's jobs");
+	// Nothing of it runs in truth, so nothing is measured.
+	assert!(!line_of(&text, "ci").contains("3.0 GB"), "{text}");
+	assert!(line_of(&text, "pc").contains("5.0 GB"), "{text}");
 	shown.quit();
 }

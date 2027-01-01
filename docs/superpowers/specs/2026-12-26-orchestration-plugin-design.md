@@ -269,8 +269,10 @@ also prints the log's last 40 lines.
   ones took the last time.
 - **All projects and sessions of the computer share one line.** What is run without the runner
   is not in it, and cannot be.
-- `--on <name>` waits for another computer by that name instead, and the page and the view show who
-  has it. It covers only sessions on this computer, and does not measure what runs there. **Its
+- `--on <name>` takes turns for another computer by that name, and the page and the view show who
+  has it. A computer that the person set up runs the job, which then takes nothing here. Under any
+  other name the command runs here, waits for room and is measured like every job, and what it may
+  do elsewhere is not. It covers only sessions on this computer. **Its
   result reads "code not confirmed",** unless the command prints `foreman-code: <commit or tree>`
   there, since the code on the other computer may be other than the code here.
 - **A place in line outlives its agent.** If a waiting job's process ends, its place is kept for

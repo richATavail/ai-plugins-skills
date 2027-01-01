@@ -269,3 +269,28 @@ fn an_agent_asks_for_them_and_for_their_sizes() {
 	let bad = foreman::ask::answer(&it.home(), "tool", &bad);
 	assert!(bad.is_err() || bad.expect("said").to_string().contains("only is"));
 }
+
+/// A job under a name that is no computer's runs in this very folder. What was
+/// sent to another computer does not.
+#[test]
+fn a_job_here_under_another_name_uses_its_folder() {
+	let it = Project(Ground::new());
+	let spare = it.0.worktree("spare");
+	let mut store = it.0.store();
+	for (process, standing) in
+		[("NULL", Standing::Free), ("'x'", Standing::InUse)]
+	{
+		let write = store.write().expect("it writes");
+		write
+			.execute_batch(&format!(
+				"DELETE FROM jobs;
+				 INSERT INTO jobs (project, kind, command, folder, host,
+					expects, is_alone, most_seconds, asked_at, began_at, process)
+				 VALUES ('p', 'build', 'x', '{}', 'ci', 1, 0, 1, 1, 1, {process})",
+				written(&spare)
+			))
+			.expect("it is there");
+		write.commit().expect("it is kept");
+		assert_eq!(it.stands(&spare).0, standing, "{process}");
+	}
+}

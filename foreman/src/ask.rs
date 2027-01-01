@@ -2247,6 +2247,7 @@ impl Asking {
 		let mut asked = write.prepare(&format!(
 			"SELECT id, kind, piece, wave, part FROM jobs WHERE project = ?1
 				AND ended_by = 'person' AND stop_told_at IS NULL
+				AND ended_at IS NOT NULL
 				AND NOT EXISTS (SELECT 1 FROM handoffs WHERE job = jobs.id
 					AND (notes <> '' OR told_at IS NULL))
 				AND NOT {}
