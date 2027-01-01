@@ -75,7 +75,7 @@ one step to the next, and nobody has to report anything:
 ![A piece in the third of four steps: format and quick are done, a reviewer works in the background, and the full checks come next](itself.svg)
 
 The first line of "Now" says which step it is at, or why it stopped. The marks beneath it are the steps: `✓` passed, `▶` under way, `✗`
-failed, `?` nobody knows how it ended, `·` still to come.
+failed, `!` a review left something to judge, `?` nobody knows how it ended, `·` still to come.
 
 **Keys:** on that line `x` stops it with what runs, and Enter has one that stopped go on. On the worker Enter opens it, and `x` stops it.
 

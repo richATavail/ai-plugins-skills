@@ -510,7 +510,7 @@ foreman wait 197                   # watch on, for the result or another 4 minut
 
 If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes, but for the cases below. A job that
 the session started itself, with no agent of it at work then, is told as its own, in one line:
-`Your job 703 of W-17 is over: quick checks, passed, 4 min · log …`. An agent of a chat has the same ID as the chat. So where one was at work,
+`Your job 41 of W-12 is over: quick checks, passed, 4 min · log …`. An agent of a chat has the same ID as the chat. So where one was at work,
 foreman says that the session or an agent of it started the job, unless the agent's conversation shows that it did. Where a
 [worker](#workers-in-the-background) ran it, the message names that worker and says where its report is, if it left one since; of a worker that foreman only
 watches it gives the last words and the log. Where another chat ordered the job, it says
