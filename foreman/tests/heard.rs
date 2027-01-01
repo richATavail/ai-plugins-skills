@@ -529,13 +529,197 @@ fn a_job_of_another_chats_worker_is_told_of() {
 fn jobs_that_nobody_waited_for_are_counted() {
 	let site = Site::new();
 	site.set(LET_GO);
-	leaves_a_job(&site, Some("one"));
-	leaves_a_job(&site, Some("one"));
+	leaves_a_job(&site, Some("two"));
+	leaves_a_job(&site, Some("two"));
 	let told = over(&site);
 	assert!(
 		told.starts_with("2 jobs of W-01 are over that nobody waited for."),
 		"{told}"
 	);
+}
+
+/// The session was promised word of what it started itself, so it gets that and
+/// nothing of agents or notes. An agent of another chat, or one that was over
+/// before, is no reason to doubt who started it.
+#[test]
+fn a_job_of_the_sessions_own_is_told_of_as_its_own() {
+	let site = Site::new();
+	site.set(LET_GO);
+	has_an_agent(&site);
+	agent_ends(&site, "completed", true);
+	site.sql(
+		"INSERT INTO agents (id, project, session, piece, title, task,
+			began_at, seen_at)
+		 SELECT 'g2', project, 'two', NULL, 'Else', 'x', 1, 1 FROM pieces",
+	);
+	leaves_a_job(&site, Some("one"));
+	long_after(&site);
+	let told = over(&site);
+	assert!(
+		told.starts_with("Your job 1 of W-01 is over: quick checks, passed, "),
+		"{told}"
+	);
+	assert!(told.contains(" · it printed nothing"), "{told}");
+	assert_eq!(told.lines().count(), 1, "{told}");
+	assert_eq!(over(&site), "", "it is told once");
+	// What another left beside them is told as ever, in words of its own.
+	lets_go(&site, Some("one"));
+	lets_go(&site, Some("one"));
+	lets_go(&site, Some("two"));
+	job_ends(&site, 1);
+	long_after(&site);
+	let told = over(&site);
+	assert!(
+		told.contains(
+			"Your jobs 2 and 3 of W-01 are over:\n- 2: quick checks, "
+		),
+		"{told}"
+	);
+	assert!(told.contains("\n- 3: quick checks, "), "{told}");
+	assert!(
+		told.contains("A job of W-01 is over that nobody waited for."),
+		"{told}"
+	);
+	assert!(!told.contains("no notes on job 2"), "{told}");
+	assert!(
+		told.contains("no notes on job 4: another session"),
+		"{told}"
+	);
+}
+
+/// An agent of the chat has the session's ID, so the record cannot tell which of
+/// them started a job while one was at work, on the piece or not. The words hold
+/// for both, and name the agent as no more than one that was there.
+#[test]
+fn a_job_that_an_agent_may_have_started_is_put_on_neither() {
+	for is_on_it in [true, false] {
+		let site = Site::new();
+		site.set(LET_GO);
+		has_an_agent(&site);
+		if !is_on_it {
+			site.sql("UPDATE agents SET piece = NULL");
+		}
+		lets_go(&site, Some("one"));
+		agent_ends(&site, "completed", true);
+		job_ends(&site, 1);
+		let told = over(&site);
+		assert!(
+			told.starts_with(
+				"A job of W-01 that this session or an agent of it started is \
+				 over."
+			),
+			"{is_on_it}: {told}"
+		);
+		assert!(!told.contains("nobody waited"), "{is_on_it}: {told}");
+		assert!(
+			told.contains(
+				"no notes on job 1: this session, or an agent of it,"
+			),
+			"{is_on_it}: {told}"
+		);
+		assert_eq!(
+			told.contains("On the piece then: Mend it."),
+			is_on_it,
+			"{told}"
+		);
+	}
+}
+
+/// Who started a job is looked up only once its message would be given: while
+/// another that was handed over for the piece runs, nothing is decided.
+#[test]
+fn who_ran_a_job_is_not_looked_up_while_its_message_waits() {
+	let site = Site::new();
+	site.set(LET_GO);
+	has_an_agent(&site);
+	let said = lets_go(&site, Some("one"));
+	agent_goes_on(&site, &[gives(&said)]);
+	job_ends(&site, 1);
+	agent_goes_on(&site, &hands_in());
+	agent_ends(&site, "completed", true);
+	lets_go(&site, Some("one"));
+	fs::write(site.tree.join("notes.md"), "Judge it.").expect("it is written");
+	let hand = ["hand", "2", "--then", "notes.md"];
+	let (code, said) = foreman(&site, Some("one"), &hand);
+	assert_eq!(code, 0, "{said}");
+	let decided = || {
+		rusqlite::Connection::open(site.ground.record())
+			.expect("it opens")
+			.query_row(
+				"SELECT COUNT(*) FROM handoffs WHERE told_at IS NOT NULL",
+				[],
+				|row| row.get::<_, i64>(0),
+			)
+			.expect("it counts")
+	};
+	assert_eq!(over(&site), "", "job 2 runs");
+	assert_eq!(decided(), 0, "its conversation was read");
+	job_ends(&site, 0);
+	let told = over(&site);
+	assert!(told.contains("Judge it."), "{told}");
+	assert!(!told.contains("exit 1"), "its agent reported: {told}");
+	assert_eq!(decided(), 2);
+}
+
+/// A failure that was held back while whoever ran the job was at work is not
+/// lost by the landing: it is told of unless that one has reported since. What
+/// was told before is not told again.
+#[test]
+fn a_failure_from_before_the_landing_is_still_told_of() {
+	for is_worker in [true, false] {
+		for reports in [true, false] {
+			let site = Site::new();
+			site.set(LET_GO);
+			if is_worker {
+				site.start().expect("it is started");
+				lets_go(&site, Some("a0-0000"));
+			} else {
+				has_an_agent(&site);
+				let said = lets_go(&site, Some("one"));
+				agent_goes_on(&site, &[gives(&said)]);
+			}
+			job_ends(&site, 1);
+			let case = format!("{is_worker} {reports}");
+			assert_eq!(over(&site), "", "{case}: it is at work");
+			lands(&site);
+			assert_eq!(over(&site), "", "{case}: it is at work still");
+			match (is_worker, reports) {
+				(true, true) => ends(&site, "a0", "It fails."),
+				(true, false) => site.does("a0", "failed"),
+				(false, _) => {
+					agent_goes_on(&site, &hands_in());
+					let how = if reports { "completed" } else { "failed" };
+					agent_ends(&site, how, reports);
+				}
+			}
+			let told = over(&site);
+			assert_eq!(told.contains("exit 1"), !reports, "{case}: {told}");
+			assert_eq!(over(&site), "", "{case}: it is told once");
+		}
+	}
+	// One that was told of before the landing, and one that passed.
+	let site = Site::new();
+	site.set(LET_GO);
+	lets_go(&site, Some("two"));
+	job_ends(&site, 1);
+	assert!(over(&site).contains("exit 1"));
+	leaves_a_job(&site, Some("two"));
+	lands(&site);
+	assert_eq!(over(&site), "");
+}
+
+/// A job may end by itself just as the session asks to have it stopped. Then it
+/// was not stopped, and what came of it is news.
+#[test]
+fn a_job_that_failed_before_it_was_stopped_is_told_of() {
+	let site = Site::new();
+	site.set(LET_GO);
+	lets_go(&site, Some("one"));
+	// Who asked is written, and the runner has not read it.
+	site.sql("UPDATE jobs SET stopped_by = 'one', ended_by = 'session'");
+	job_ends(&site, 1);
+	let told = over(&site);
+	assert!(told.contains("exit 1"), "{told}");
 }
 
 /// Who reads the log in place of asking is not seen to have the result.
@@ -649,7 +833,7 @@ fn a_job_is_not_told_of_while_a_step_runs() {
 		"{told}"
 	);
 	assert!(
-		told.contains("no notes on job 2: this session, or an agent of it"),
+		told.contains("Your job 2 of W-01 is over: quick checks, passed, "),
 		"{told}"
 	);
 }
@@ -674,8 +858,8 @@ fn a_job_is_told_of_while_the_next_step_is_held_up() {
 	assert!(told.contains("goes through its steps by itself"), "{told}");
 }
 
-/// The session ran it, so the worker that was on the piece is not to blame, and
-/// its report says nothing of it.
+/// The session ran it, so the worker that was on the piece is not to blame, its
+/// report says nothing of it, and nobody else is to go on.
 #[test]
 fn a_job_that_the_session_ran_is_put_on_no_worker() {
 	let site = Site::new();
@@ -684,12 +868,9 @@ fn a_job_that_the_session_ran_is_put_on_no_worker() {
 	leaves_a_job(&site, Some("one"));
 	ends(&site, "a0", "Done.");
 	let told = over(&site);
-	assert!(told.contains("this session, or an agent of it"), "{told}");
+	assert!(told.starts_with("Your job 1 of W-01 is over: "), "{told}");
 	assert!(!told.contains("Build it"), "{told}");
-	assert!(
-		told.contains("go on yourself where you handed it"),
-		"{told}"
-	);
+	assert!(!told.contains("go on yourself"), "{told}");
 	assert!(!told.contains("report"), "{told}");
 }
 
@@ -730,8 +911,12 @@ fn a_worker_on_the_piece_may_wait_for_the_job_of_another() {
 		}
 		long_after(&site);
 		let told = over(&site);
-		assert!(told.contains("nobody waited for"), "{orders}: {told}");
-		assert!(told.contains("start no other agent"), "{orders}: {told}");
+		if orders == "one" {
+			assert!(told.starts_with("Your job 1 of W-01"), "{told}");
+		} else {
+			assert!(told.contains("nobody waited for"), "{told}");
+			assert!(told.contains("start no other agent"), "{told}");
+		}
 	}
 }
 
@@ -1063,10 +1248,7 @@ fn a_worker_may_wait_for_the_job_of_an_agent() {
 	works.kill().expect("it is ended");
 	works.wait().expect("it is over");
 	assert_eq!(at_once, "", "the worker may ask");
-	assert!(
-		told.contains("no notes on job 1: Mend it left it"),
-		"{told}"
-	);
+	assert!(told.contains("On the piece then: Mend it."), "{told}");
 }
 
 /// Two steps by agents, where the first mends what the second finds.

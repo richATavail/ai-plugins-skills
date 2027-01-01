@@ -163,6 +163,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 			ALTER TABLE flow_runs DROP COLUMN judged;
 			ALTER TABLE flows DROP COLUMN begins;";
 		let twentieth = "ALTER TABLE jobs DROP COLUMN stopped_by;";
+		let last = "ALTER TABLE flows DROP COLUMN found_bytes;";
 		let before = if version < 16 {
 			format!(
 				"{eighteenth} {twentieth}
@@ -172,9 +173,11 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 				 {fifteenth} {fourteenth} {without}"
 			)
 		} else if version < 17 {
-			format!("{seventeenth} {eighteenth} {nineteenth} {twentieth}")
+			format!(
+				"{seventeenth} {eighteenth} {nineteenth} {twentieth} {last}"
+			)
 		} else {
-			format!("{eighteenth} {nineteenth} {twentieth}")
+			format!("{eighteenth} {nineteenth} {twentieth} {last}")
 		};
 		raw.execute_batch(&format!(
 			"{before}
@@ -337,6 +340,7 @@ fn old_workers_of_steps_count_as_told() {
 		ALTER TABLE flow_runs DROP COLUMN concluded;
 		ALTER TABLE flow_runs DROP COLUMN judged;
 		ALTER TABLE flows DROP COLUMN begins;
+		ALTER TABLE flows DROP COLUMN found_bytes;
 		ALTER TABLE jobs DROP COLUMN stopped_by;"
 		.to_owned();
 	for (id, landed, state, told, ended, counts) in pieces {

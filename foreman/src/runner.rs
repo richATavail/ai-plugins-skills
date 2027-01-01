@@ -2363,7 +2363,10 @@ impl Running {
 				&what,
 			)?;
 		}
-		if let Some(why) = &job.why {
+		// A reason may be given with any job, and is no fault by that.
+		if let Some(why) = &job.why
+			&& job.kind == JobKind::Break
+		{
 			happened::note(&write, &job.project, parts, now, "broke", why)?;
 		}
 		write.commit()?;

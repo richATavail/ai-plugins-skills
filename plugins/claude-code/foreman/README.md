@@ -460,7 +460,7 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   busy. After 10 minutes the job begins anyway, so that a program that always runs cannot hold it up for good; `wait_minutes` under
   `[machine]` sets another time, and 0 has it not wait. `m` in the view shows you what is in the way.
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
-  you see while they run. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
+  you see while they run. With any other job a `--why` is only kept with it. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
   The 6 GB hold for all that the command starts, so also for a build before the test. When a job is stopped at this limit, the message
   names the programs that held the most. Where those were mostly compilers and linkers, it says that it was the build and no test, as it
@@ -508,7 +508,10 @@ foreman hand 197 --then notes.md   # hand it over as it runs, and end
 foreman wait 197                   # watch on, for the result or another 4 minutes; what a reviewer does
 ```
 
-If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes, but for the cases below. Where a
+If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes, but for the cases below. A job that
+the session started itself, with no agent of it at work then, is told as its own, in one line:
+`Your job 703 of W-17 is over: quick checks, passed, 4 min · log …`. An agent of a chat has the same ID as the chat. So where one was at work,
+foreman says that the session or an agent of it started the job, unless the agent's conversation shows that it did. Where a
 [worker](#workers-in-the-background) ran it, the message names that worker and says where its report is, if it left one since; of a worker that foreman only
 watches it gives the last words and the log. Where another chat ordered the job, it says
 "another session", whoever was on the piece. A worker is named only where it is certain that it ran the job:
@@ -518,7 +521,9 @@ Of a job without notes the session is told nothing where whoever ran it was at w
 failed: that report is where to read of it. foreman goes by this only where it is certain. Of an agent, its conversation has to show that it ran the
 job itself and let go of it. The agent must have completed with a report, or the worker be done with words of its own. In every other case the session is
 told once that one is over: where it failed, was stopped or was cut off, as by a usage limit or when its session was closed, where foreman only watches it, and where it had
-ended before the job did. A job that the session itself stopped, or the worker that ran it, is not told of either; one that another chat stopped is.
+ended before the job did. A job that the session itself stopped, or the worker that ran it, is not told of either; one that another chat stopped is,
+and so is one that ended by itself before the stop reached it. Once the piece has landed, a job that passed is not told of any more. One that
+failed is, by the same rules, also where it failed before the landing.
 Nothing is said while a step of the piece
 [runs by itself](#pieces-that-go-by-themselves). While another worker is at work on the piece, that one
 has five minutes to ask for the result first. The session is told nothing at all where an agent or a worker of that work has asked for the result. If you looked at it with `foreman wait` yourself, the session is told all the
@@ -734,7 +739,7 @@ if_failed = "build"
 - **A stopped piece goes on by the steps that its kind has now.** So the session can give it another kind, or you can change the workflow:
   what was done of the steps that stay counts. A piece that goes keeps the steps it began with until it is stopped.
 - **The session can have a stopped piece go on with any step,** also with one that only an `if_failed` names. That one gets what the step
-  found at which the piece stopped, also where the piece has another kind now that lacks this step, and then the piece is judged again. So you can leave out the `if_failed` of a review where the session is
+  found at which the piece stopped, also where the piece has another kind now that lacks this step. That the step was stopped is no finding. Then the piece is judged again. So you can leave out the `if_failed` of a review where the session is
   to see its findings first, and still have them mended by the step that is made for it.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
   what runs; Enter has it go on.

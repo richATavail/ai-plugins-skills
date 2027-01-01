@@ -278,7 +278,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 19] = [
+const UPGRADES: [&str; 20] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -641,6 +641,13 @@ ALTER TABLE flow_runs ADD COLUMN concluded TEXT;
 ALTER TABLE flow_runs ADD COLUMN judged TEXT;
 ALTER TABLE jobs ADD COLUMN stopped_by TEXT;
 PRAGMA user_version = 20;
+",
+	// How much of the task of a piece foreman itself put there, from what a step
+	// found: the limit is for the words of whoever coordinates. Whoever does not
+	// know this counts all of it.
+	"
+ALTER TABLE flows ADD COLUMN found_bytes INTEGER NOT NULL DEFAULT 0;
+PRAGMA user_version = 21;
 ",
 ];
 

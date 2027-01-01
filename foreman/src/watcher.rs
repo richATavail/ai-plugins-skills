@@ -452,7 +452,8 @@ fn not_yet(
 		 again then. Take the result from there and not from its log: foreman \
 		 cannot see who reads a log.\n\
 		 - Who coordinates goes on with other work or ends the turn, and is \
-		 told once it is over.",
+		 told once job {id} is over, unless somebody has asked for the result \
+		 by then.",
 		line(&job.title()),
 		lasting(most.as_secs())
 	))

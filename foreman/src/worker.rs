@@ -13,6 +13,7 @@
 pub mod own;
 
 use std::{
+	collections::HashMap,
 	fs::{self, File},
 	io::{Read, Seek, SeekFrom},
 	path::{Path, PathBuf},
@@ -62,7 +63,7 @@ pub struct Worker {
 	/// The folder that it works in.
 	pub folder: Option<String>,
 	/// Claude's ID of its session, where it is one.
-	claude: Option<String>,
+	pub(crate) claude: Option<String>,
 	/// The file that its output goes to.
 	pub log: Option<String>,
 	/// The file that it writes once it is done.
@@ -258,6 +259,24 @@ pub(crate) fn went_on(transcript: &str, at: Moment, is_agent: bool) -> bool {
 	is_own == Some(true)
 }
 
+/// The conversations that were read at one look. Each may be long, and several
+/// jobs of one agent ask for the same.
+#[derive(Debug, Default)]
+pub(crate) struct Transcripts(HashMap<PathBuf, Option<String>>);
+
+impl Transcripts {
+	/// One of them; `None` where it cannot be read.
+	pub(crate) fn read(&mut self, file: PathBuf) -> Option<&str> {
+		let text = self.0.entry(file).or_insert_with_key(|file| {
+			let bytes = fs::read(file).ok()?;
+			Some(String::from_utf8(bytes).unwrap_or_else(|it| {
+				String::from_utf8_lossy(it.as_bytes()).into_owned()
+			}))
+		});
+		text.as_deref()
+	}
+}
+
 /// Where Claude Code keeps what a session said and did.
 fn transcript_of(home: &Path, session: &str) -> Option<PathBuf> {
 	// It becomes part of a path.
@@ -296,18 +315,21 @@ impl Worker {
 	/// own: whoever coordinates it hears by those what it made of what happened
 	/// by then. Its transcript tells, since its end is only noted when somebody
 	/// looks, which may be much later. One that is only watched hands nothing in.
-	pub(crate) fn has_reported_since(&self, home: &Path, at: Moment) -> bool {
+	pub(crate) fn has_reported_since(
+		&self,
+		(home, transcripts): (&Path, &mut Transcripts),
+		at: Moment,
+	) -> bool {
 		if self.own.is_none() || self.ended_at.is_none() || !self.is_done {
 			return false;
 		}
 		let file = self.claude.as_deref();
 		let file = file.and_then(|it| transcript_of(home, it));
-		let Some(bytes) = file.and_then(|it| fs::read(it).ok()) else {
+		let Some(text) = file.and_then(|it| transcripts.read(it)) else {
 			return false;
 		};
-		let text = String::from_utf8_lossy(&bytes);
-		end_of_turn(&text).is_some_and(|(it, _)| !it.trim().is_empty())
-			&& went_on(&text, at, false)
+		end_of_turn(text).is_some_and(|(it, _)| !it.trim().is_empty())
+			&& went_on(text, at, false)
 	}
 
 	/// When it last changed or wrote something: its transcript, its log, or a
@@ -1076,6 +1098,19 @@ pub fn listed(all: &[WorkerLook], now: Moment) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_conversation_is_read_once_at_a_look() {
+		let folder = tempfile::tempdir().expect("it is made");
+		let file = folder.path().join("a.jsonl");
+		fs::write(&file, "one").expect("it is written");
+		let mut look = Transcripts::default();
+		assert_eq!(look.read(file.clone()), Some("one"));
+		fs::write(&file, "two").expect("it is written");
+		assert_eq!(look.read(file.clone()), Some("one"));
+		assert_eq!(Transcripts::default().read(file), Some("two"));
+		assert_eq!(look.read(folder.path().join("none")), None);
+	}
 
 	#[test]
 	fn the_last_words_of_a_session_are_found_past_its_tools() {

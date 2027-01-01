@@ -1659,20 +1659,87 @@ fn a_review_that_was_made_has_not_failed_by_its_agents_word() {
 	}
 }
 
-/// Nothing was found by a step that was only stopped, and nothing is said of it
-/// to the one that mends.
+/// Nothing was found by a step that was only stopped, whoever did that, and
+/// nothing is said of it to the one that mends, whether its kind has that step or
+/// not, nor to whoever has the piece go on past it.
 #[test]
 fn a_step_that_mends_is_told_of_no_step_that_was_only_stopped() {
+	for (stops, has_it) in [
+		("the piece", false),
+		("the session", false),
+		("the person", false),
+		("the session", true),
+	] {
+		let site = Site::new();
+		site.set(KINDS);
+		if has_it {
+			becomes(&site, "chore");
+		}
+		go(&site).expect("it goes");
+		ends(&site, "a0", "passed");
+		until(&site, if has_it { "▶ review" } else { "▶ look" });
+		if stops == "the piece" {
+			piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+				.expect("it is stopped");
+		} else {
+			let stop = json!({"action": "stop", "worker": 2});
+			site.tool("one", "worker", &stop).expect("it is stopped");
+			if stops == "the person" {
+				// As the view has it stopped.
+				site.sql(
+					"UPDATE workers SET said = 'the person stopped it'
+					 WHERE id = 2",
+				);
+			}
+			becomes(&site, "chore");
+			until(&site, "was stopped");
+		}
+		becomes(&site, "chore");
+		goes_on(&site, Some("fix")).expect("it goes on");
+		until(&site, "fix mends");
+		let args = site.file("args.a2");
+		let case = format!("{stops} {has_it}: {args}");
+		assert!(args.contains("the step fix of") || args.contains("is to be"));
+		assert!(!args.contains("Found by the step"), "{case}");
+		assert!(!args.contains("was stopped"), "{case}");
+		assert!(!args.contains("found something"), "{case}");
+	}
+}
+
+/// What foreman itself puts into the task takes nothing from what the session may
+/// say. Its own words are still counted, also those from before.
+#[test]
+fn what_was_found_takes_no_room_from_the_sessions_words() {
 	let site = Site::new();
 	site.set(KINDS);
-	go(&site).expect("it goes");
+	let task = "x".repeat(7000);
+	piece(
+		&site,
+		&json!({"action": "go_on", "piece": "W-01", "task": task,
+			"prompt": "You do one piece."}),
+	)
+	.expect("it goes");
 	ends(&site, "a0", "passed");
 	until(&site, "▶ look");
-	piece(&site, &json!({"action": "stop", "piece": "W-01"}))
-		.expect("it is stopped");
+	ends(&site, "a1", &format!("{}\nfailed", "A hole. ".repeat(725)));
+	until(&site, "stopped: look failed");
 	becomes(&site, "chore");
 	goes_on(&site, Some("fix")).expect("it goes on");
 	until(&site, "fix mends");
-	let args = site.file("args.a2");
-	assert!(!args.contains("Found by the step"), "{args}");
+	ends(&site, "a2", "Which file?\nfailed");
+	until(&site, "stopped: fix did not mend");
+	let more = |text: &str| {
+		piece(
+			&site,
+			&json!({"action": "go_on", "piece": "W-01", "step": "fix",
+				"task": text}),
+		)
+	};
+	let why = more(&"y".repeat(5000)).expect_err("these are its own words");
+	assert!(why.contains("too long"), "{why}");
+	more("It is retry.rs.").expect("there is room for that");
+	until(&site, "fix mends");
+	let args = site.file("args.a3");
+	assert!(args.contains("It is retry.rs."), "{args}");
+	assert!(args.contains("A hole."), "{args}");
 }

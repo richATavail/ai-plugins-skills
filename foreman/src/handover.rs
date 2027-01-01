@@ -20,7 +20,7 @@ use crate::{
 	agent,
 	agent_notes::{self, Writer},
 	flow, git,
-	job::{self, JobKind, RanOn},
+	job::{self, EndedBy, JobKind, RanOn},
 	link::reviews,
 	piece::{self, PieceId, Subject},
 	runner,
@@ -28,7 +28,7 @@ use crate::{
 	text::{Moment, counted, lasting, line},
 	trouble::{Result, refused},
 	watcher,
-	worker::{self, Worker, own},
+	worker::{self, Transcripts, Worker, own},
 };
 
 /// For how many seconds an agent may wait before all it knows has to be loaded
@@ -302,6 +302,19 @@ pub fn under_way(read: &Connection) -> Result<Vec<i64>> {
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Who ordered a job that nobody left notes for, seen from the session that is
+/// told of it. An agent of a chat has the ID of its session, so that alone does
+/// not tell them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum By {
+	/// That session itself, for certain: it was promised word of its end.
+	Session,
+	/// That session or an agent of it.
+	Chat,
+	/// Another one, or nobody knows who.
+	Other,
+}
+
 /// One that is to be told of.
 struct Handed {
 	/// Its number.
@@ -328,6 +341,8 @@ struct Handed {
 	session: Option<String>,
 	/// The session that had it stopped, where one did and that is known.
 	stopped_by: Option<String>,
+	/// Who ordered it; known only once it is to be told of.
+	by: By,
 }
 
 impl Handed {
@@ -340,10 +355,31 @@ impl Handed {
 		worker::that_ran(read, project, self.session.as_deref())
 	}
 
-	/// Whether it has the name of this worker, which it got where nobody else
-	/// was on the piece, whoever ordered the job.
-	fn is_named(&self, worker: &Worker) -> bool {
-		self.agent.is_none() && self.name.as_ref() == Some(&line(&worker.name))
+	/// Who ordered its job. `at` is the person's folder with what was read there.
+	fn ordered_by(
+		&self,
+		read: &Connection,
+		at: (&Path, &mut Transcripts),
+		(project, session): (&str, &str),
+		job: &job::Job,
+	) -> Result<By> {
+		if self.session.as_deref() != Some(session)
+			|| self.worker(read, project)?.is_some()
+		{
+			return Ok(By::Other);
+		}
+		if let Some(agent) = &self.agent
+			&& agent::has_run(read, at, agent, job.id)?
+		{
+			return Ok(By::Other);
+		}
+		// A program that it left running may have its ID too.
+		let there = worker::there_at(read, project, self.created_at)?;
+		let times = (job.asked_at, self.created_at);
+		let is_open = self.agent.is_some()
+			|| agent::was_any_of(read, session, times)?
+			|| there.iter().any(|it| it.claude.is_none());
+		Ok(if is_open { By::Chat } else { By::Session })
 	}
 }
 
@@ -380,6 +416,7 @@ fn untold(
 			name: row.get(10)?,
 			session: row.get(11)?,
 			stopped_by: row.get(12)?,
+			by: By::Other,
 		})
 	})?;
 	let mut all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -432,7 +469,8 @@ pub fn has_told(write: &Connection, ids: &[i64], now: Moment) -> Result<()> {
 
 /// What a session is told of the jobs handed over in its work: that somebody
 /// works in a folder that such a job still reads; and one message for each
-/// piece or wave, once none of its handed jobs is under way.
+/// piece or wave, once none of its handed jobs is under way, with one more on
+/// those that the session ordered itself.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -460,23 +498,36 @@ pub fn news(
 	all.retain(|it| !gone.contains(&it.id));
 	let open = agent::open(write, project)?;
 	let workers = worker::open(write, project)?;
+	// All on a piece is told at once, so what waits for one that still runs is
+	// not looked into at each look: that may take long.
+	let mut held: Vec<Subject> = Vec::new();
+	for it in all.iter().filter(|it| !it.notes.is_empty()) {
+		if job::find(write, it.job)?.ended_at.is_none() {
+			held.push(it.subject.clone());
+		}
+	}
+	let mut transcripts = Transcripts::default();
 	let mut nobodys = Vec::new();
 	let mut idle = Vec::new();
-	for it in all.iter().filter(|it| it.notes.is_empty()) {
+	for it in all.iter_mut().filter(|it| it.notes.is_empty()) {
 		let job = job::find(write, it.job)?;
 		let ran = it.worker(write, project)?;
 		// Another chat's worker reports there.
 		let own = ran.as_ref().filter(|it| it.session == session);
 		if is_settled(write, whose, (it, &job), own)? {
 			idle.push(it.id);
-		} else if !is_in_hand(write, project, &it.subject)?
+		} else if !held.contains(&it.subject)
+			&& !is_in_hand(write, project, &it.subject)?
 			&& is_left(it, &job, (&open, &workers, ran.as_ref()), now)
 		{
 			// Only now: whoever ran it may have been cut off before it could
 			// report.
-			if is_reported(write, home, (it, &job), own)? {
+			let at = (home, &mut transcripts);
+			if is_reported(write, at, (it, &job), own)? {
 				idle.push(it.id);
 			} else {
+				let at = (home, &mut transcripts);
+				it.by = it.ordered_by(write, at, whose, &job)?;
 				nobodys.push(it.id);
 			}
 		}
@@ -501,15 +552,28 @@ pub fn news(
 			news.extend(intruders(write, session, &its, now)?);
 			continue;
 		}
-		over.push(Over {
-			ids: its.iter().map(|(it, _)| it.id).collect(),
-			text: words(
-				write,
-				(home, whose),
-				&its,
-				&who(write, whose, &its, now)?,
-			)?,
-		});
+		let ids = |its: &[(&Handed, job::Job)]| {
+			its.iter().map(|(it, _)| it.id).collect()
+		};
+		let (own, its): (Vec<_>, Vec<_>) =
+			its.into_iter().partition(|(it, _)| it.by == By::Session);
+		if !own.is_empty() {
+			over.push(Over {
+				ids: ids(&own),
+				text: own_words(&own),
+			});
+		}
+		if !its.is_empty() {
+			over.push(Over {
+				ids: ids(&its),
+				text: words(
+					write,
+					(home, whose),
+					&its,
+					&who(write, whose, &its, now)?,
+				)?,
+			});
+		}
 	}
 	Ok((news, over))
 }
@@ -517,20 +581,23 @@ pub fn news(
 /// Whether nothing can follow from a job that nobody left notes for, so that
 /// word of it would only have an agent started for nothing. What a reviewer ran
 /// went into its findings. What this session or `own`, its worker that ran the
-/// job, had stopped is known there. And once the piece landed, only a failure
-/// that nobody could know of by then still matters.
+/// job, had stopped is known there, where it did not end by itself before that.
+/// And once the piece landed, only what did not go as it should still matters:
+/// also from before that, for it may have been held back until then.
 fn is_settled(
 	read: &Connection,
 	(project, session): (&str, &str),
 	(it, job): (&Handed, &job::Job),
 	own: Option<&Worker>,
 ) -> Result<bool> {
-	let Some(ended_at) = job.ended_at else {
+	if job.ended_at.is_none() {
 		return Ok(false);
-	};
-	let is_known_there = it.stopped_by.as_deref().is_some_and(|by| {
-		by == session || own.is_some() && it.session.as_deref() == Some(by)
-	});
+	}
+	let is_stopped = job.ended_by == Some(EndedBy::Session);
+	let is_known_there = is_stopped
+		&& it.stopped_by.as_deref().is_some_and(|by| {
+			by == session || own.is_some() && it.session.as_deref() == Some(by)
+		});
 	if reviews::is_in_copy(Path::new(&job.folder)) || is_known_there {
 		return Ok(true);
 	}
@@ -538,7 +605,7 @@ fn is_settled(
 		Subject::Piece(id) => piece::find(read, project, *id)?.landed,
 		Subject::Wave(name) => piece::find_wave(read, project, name)?.landed,
 	};
-	Ok(landed.is_some_and(|it| ended_at <= it.at || !wants_a_look(job)))
+	Ok(landed.is_some() && !wants_a_look(job))
 }
 
 /// Whether the worker of this session or the agent of it that ran a job was at
@@ -548,7 +615,7 @@ fn is_settled(
 /// no, and the job is told of.
 fn is_reported(
 	read: &Connection,
-	home: &Path,
+	at: (&Path, &mut Transcripts),
 	(it, job): (&Handed, &job::Job),
 	own: Option<&Worker>,
 ) -> Result<bool> {
@@ -556,9 +623,9 @@ fn is_reported(
 		return Ok(false);
 	};
 	match (own, &it.agent) {
-		(Some(worker), _) => Ok(worker.has_reported_since(home, ended_at)),
+		(Some(worker), _) => Ok(worker.has_reported_since(at, ended_at)),
 		(None, Some(agent)) => {
-			agent::has_reported_since(read, home, agent, (job.id, ended_at))
+			agent::has_reported_since(read, at, agent, (job.id, ended_at))
 		}
 		(None, None) => Ok(false),
 	}
@@ -794,18 +861,25 @@ fn left_by(
 	let Some(worker) = it.worker(read, project)? else {
 		// The name is that of who was on the piece, which may be another than
 		// who ordered it, or a worker.
-		let there = worker::there_at(read, project, it.created_at)?;
 		let by = match it.session.as_deref() {
-			Some(by) if by == session => there
-				.iter()
-				.any(|worker| it.is_named(worker))
-				.then_some("this session, or an agent of it,"),
+			_ if it.by == By::Chat => Some("this session, or an agent of it,"),
+			Some(by) if by == session => None,
 			Some(_) => Some("another session"),
 			None => Some("whoever ran it"),
 		};
 		if let Some(by) = by {
+			let name = it.name.as_deref().unwrap_or_default();
+			let there = match it.agent {
+				_ if it.by != By::Chat => None,
+				Some(_) => Some(name),
+				None => name.strip_prefix("one of "),
+			};
+			let there = there.map_or_else(String::new, |it| {
+				format!(" On the piece then: {}.", line(it))
+			});
 			return Ok(format!(
-				"{by} {LEFT}. See what it was for before anything follows."
+				"{by} {LEFT}. See what it was for before anything \
+				 follows.{there}"
 			));
 		}
 		let by = line(it.name.as_deref().unwrap_or("whoever ran it"));
@@ -833,6 +907,44 @@ fn left_by(
 	Ok(format!("{} {LEFT}. {then}", worker_words(&worker)))
 }
 
+/// How a job ended, with how long it took and where its output is.
+fn result(it: &Handed, job: &job::Job) -> String {
+	format!(
+		"{}, {}{} · {}",
+		job.how(),
+		lasting(job.ran_ms / 1000),
+		of_code(it, job),
+		log_words(job)
+	)
+}
+
+/// The message on jobs that the session ordered itself: it knows what they were
+/// for, and nobody else is to go on.
+fn own_words(its: &[(&Handed, job::Job)]) -> String {
+	let subject = &its[0].0.subject;
+	if let [(it, job)] = its {
+		return format!(
+			"Your job {} of {subject} is over: {}, {}",
+			job.id,
+			job.what(),
+			result(it, job)
+		);
+	}
+	let numbers: Vec<String> =
+		its.iter().map(|(_, job)| job.id.to_string()).collect();
+	let (last, before) = numbers.split_last().expect("there are several");
+	let rows: String = its
+		.iter()
+		.map(|(it, job)| {
+			format!("\n- {}: {}, {}", job.id, job.what(), result(it, job))
+		})
+		.collect();
+	format!(
+		"Your jobs {} and {last} of {subject} are over:{rows}",
+		before.join(", ")
+	)
+}
+
 /// The message on jobs that are over, with who is to go on.
 ///
 /// # Errors
@@ -848,13 +960,22 @@ fn words(
 	let mut jobs: Vec<i64> = its.iter().map(|(_, job)| job.id).collect();
 	jobs.sort_unstable();
 	jobs.dedup();
+	let chats = its.iter().filter(|(it, _)| it.by == By::Chat).count();
+	let count = jobs.len();
 	let mut text = if has_notes {
 		format!("What was handed over for {subject} is over.\n")
-	} else if jobs.len() > 1 {
-		format!(
-			"{} jobs of {subject} are over that nobody waited for.\n",
-			jobs.len()
-		)
+	} else if chats == its.len() {
+		let of = "that this session or an agent of it started";
+		if count > 1 {
+			format!("{count} jobs of {subject} {of} are over.\n")
+		} else {
+			format!("A job of {subject} {of} is over.\n")
+		}
+	} else if chats > 0 {
+		// Whose each was stands below.
+		format!("{count} jobs of {subject} are over.\n")
+	} else if count > 1 {
+		format!("{count} jobs of {subject} are over that nobody waited for.\n")
 	} else {
 		format!("A job of {subject} is over that nobody waited for.\n")
 	};
@@ -865,14 +986,7 @@ fn words(
 			continue;
 		}
 		listed.push(job.id);
-		text += &format!(
-			"- {}: {}, {}{} · {}\n",
-			job.what(),
-			job.how(),
-			lasting(job.ran_ms / 1000),
-			of_code(it, job),
-			log_words(job)
-		);
+		text += &format!("- {}: {}\n", job.what(), result(it, job));
 	}
 	let is_wanted = its
 		.iter()

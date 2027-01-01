@@ -70,6 +70,19 @@ const HAS_READ: &str = "(flow_runs.worker = workers.id
 	AND (flow_runs.counts OR flow_runs.found = 'a limit cut it off')
 	AND flow_runs.ended_at >= workers.ended_at)";
 
+/// What is left on a run whose worker or job somebody stopped.
+fn stopped_words(what: &str, step: &str, by: &str) -> String {
+	format!("the {what} of {step} was stopped{by}")
+}
+
+/// Whether what is left on a run of a step says only that it was stopped. That is
+/// no finding, whoever stopped it.
+fn is_only_stopped(step: &str, found: &str) -> bool {
+	let begins = |what| found.starts_with(&stopped_words(what, step, ""));
+	found == STOPPED
+		|| !found.contains('\n') && (begins("worker") || begins("job"))
+}
+
 /// How the steps of a piece stand as a whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -219,6 +232,8 @@ pub struct Flow {
 	pub steps: Vec<String>,
 	/// What the piece is to do.
 	task: String,
+	/// How much of that foreman put there itself, which the limit is not for.
+	found_bytes: usize,
 	/// How foreman's own type of worker is told to work.
 	prompt: String,
 	/// How it stands.
@@ -625,8 +640,8 @@ pub fn of(
 ) -> Result<Option<Flow>> {
 	let found = read
 		.prepare_cached(
-			"SELECT steps, task, prompt, state, why, begins FROM flows
-			 WHERE project = ?1 AND piece = ?2",
+			"SELECT steps, task, prompt, state, why, begins, found_bytes
+			 FROM flows WHERE project = ?1 AND piece = ?2",
 		)?
 		.query_row(params![project, piece.0], |row| {
 			let steps: String = row.get(0)?;
@@ -636,6 +651,9 @@ pub fn of(
 				piece,
 				steps: steps.lines().map(str::to_owned).collect(),
 				task: row.get(1)?,
+				found_bytes: row
+					.get::<_, i64>(6)
+					.map(|it| usize::try_from(it).unwrap_or(0))?,
 				prompt: row.get(2)?,
 				state: State::stored(&row.get::<_, String>(3)?),
 				why: row.get(4)?,
@@ -1154,10 +1172,10 @@ pub fn go_on(
 			mender.map(|it| format!("{it}\n{from}"))
 		],
 	)?;
-	let mut task = flow.task.clone();
+	let (mut task, mut found_bytes) = (flow.task.clone(), flow.found_bytes);
 	if let Some(more) = more.map(str::trim).filter(|it| !it.is_empty()) {
 		task += &format!("\n\nAdded later: {more}");
-		if task.len() > LONGEST {
+		if task.len().saturating_sub(found_bytes) > LONGEST {
 			return refused(
 				"the task is too long with that: name a file in it",
 			);
@@ -1166,19 +1184,28 @@ pub fn go_on(
 	// No step of its own says any more what that one found. So it stands in the
 	// task, where it is found also if the mend has to be done once more.
 	if let (Some(mender), Some(it)) = (mender, &stopped)
-		&& let Some(what) = it.found.as_ref().filter(|it| *it != STOPPED)
+		&& let Some(what) = &it.found
+		&& !is_only_stopped(&it.step, what)
 		&& !flow.steps.contains(&it.step)
 	{
-		task += &format!(
+		let own = format!(
 			"\n\nFound by the step {}, which it has no more, and for {mender} \
 			 to mend:\n{what}",
 			it.step
 		);
+		found_bytes += own.len();
+		task += &own;
 	}
 	if task != flow.task {
 		write.execute(
-			"UPDATE flows SET task = ?3 WHERE project = ?1 AND piece = ?2",
-			params![project, id.0, task],
+			"UPDATE flows SET task = ?3, found_bytes = ?4
+			 WHERE project = ?1 AND piece = ?2",
+			params![
+				project,
+				id.0,
+				task,
+				i64::try_from(found_bytes).unwrap_or(i64::MAX)
+			],
 		)?;
 	}
 	set(write, project, id, (State::Goes, None), true, now)?;
@@ -1270,7 +1297,7 @@ fn unheard(
 			// Whoever coordinates stopped it, or the person, and it said
 			// nothing of its own.
 			None => continue,
-			Some(it) if it == STOPPED => continue,
+			Some(it) if is_only_stopped(&step, &it) => continue,
 			Some(it) if it == AT_LIMIT => {
 				let ended = worker.map(|id| own::ended(read, at, id));
 				match ended.and_then(Result::ok).flatten() {
@@ -1882,10 +1909,8 @@ impl Looked<'_> {
 		};
 		let (is_done, report) = match ended {
 			Ended::Stopped(by) => {
-				return Ok(Seen::Stopped(format!(
-					"the worker of {} was stopped{by}",
-					run.step
-				)));
+				let why = stopped_words("worker", &run.step, by);
+				return Ok(Seen::Stopped(why));
 			}
 			Ended::NeverBegan => return Ok(Seen::NeverBegan),
 			Ended::Done(report) => (true, report),
@@ -1969,10 +1994,7 @@ impl Looked<'_> {
 			_ => None,
 		};
 		if let Some(by) = by {
-			return Seen::Stopped(format!(
-				"the job of {} was stopped{by}",
-				run.step
-			));
+			return Seen::Stopped(stopped_words("job", &run.step, by));
 		}
 		if job.has_passed() {
 			return Seen::Ended(Outcome::Passed, job.how(), None);
@@ -2041,9 +2063,12 @@ impl Looked<'_> {
 			},
 			|of| {
 				let last = self.flow.of(of).next_back();
-				let is_done =
-					|it: &&Run| it.outcome.is_some_and(Outcome::is_done);
-				let Some(last) = last.filter(|it| !is_done(it)) else {
+				let has_found = |it: &&Run| {
+					let found = it.found.as_deref().unwrap_or_default();
+					!it.outcome.is_some_and(Outcome::is_done)
+						&& !is_only_stopped(&it.step, found)
+				};
+				let Some(last) = last.filter(has_found) else {
 					return format!(
 						"Something is to be mended before {of} is done: what \
 						 that is stands above, and last what was added to it. \
@@ -2629,6 +2654,22 @@ mod tests {
 
 	use super::*;
 
+	/// Who stopped it does not matter, nor whether it was a job. A report that only
+	/// mentions it is a finding.
+	#[test]
+	fn that_something_was_stopped_is_no_finding() {
+		for by in ["", " by the person", " by another session"] {
+			for what in ["worker", "job"] {
+				let found = stopped_words(what, "look", by);
+				assert!(is_only_stopped("look", &found), "{found}");
+				let more = format!("{found}:\nA hole.");
+				assert!(!is_only_stopped("look", &more), "{more}");
+			}
+		}
+		assert!(is_only_stopped("look", STOPPED));
+		assert!(!is_only_stopped("look", "A hole."));
+	}
+
 	/// A run that ended so.
 	fn run(
 		id: i64,
@@ -2657,6 +2698,7 @@ mod tests {
 			piece: PieceId(1),
 			steps: ["build", "quick", "review"].map(str::to_owned).into(),
 			task: String::new(),
+			found_bytes: 0,
 			prompt: String::new(),
 			state: State::Goes,
 			why: None,
