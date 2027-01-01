@@ -577,6 +577,7 @@ dependencies = [
  "ledger-pane",
  "libproc",
  "memchr",
+ "nix 0.32.0",
  "portable-pty",
  "process-wrap",
  "ratatui",

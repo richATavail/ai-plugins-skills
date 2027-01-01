@@ -554,6 +554,31 @@ pub struct Member {
 	held: u64,
 }
 
+/// How long all programs had a core that this process started and waited for,
+/// with all that those had waited for in turn, in milliseconds. The system adds
+/// it up when one is waited for, so one that comes and goes between two looks
+/// of a [`Family`] is in it; one that was let go of and never waited for is
+/// not. `None` where the system does not say.
+#[cfg(unix)]
+#[must_use]
+pub fn cpu_ms_of_ended() -> Option<u64> {
+	use nix::sys::{
+		resource::{UsageWho, getrusage},
+		time::TimeValLike,
+	};
+	let used = getrusage(UsageWho::RUSAGE_CHILDREN).ok()?;
+	let had = used.user_time() + used.system_time();
+	u64::try_from(had.num_milliseconds()).ok()
+}
+
+/// Always `None` on Windows: a job object knows this sum, but to ask it takes
+/// `unsafe`.
+#[cfg(windows)]
+#[must_use]
+pub fn cpu_ms_of_ended() -> Option<u64> {
+	None
+}
+
 /// All that a job started.
 #[derive(Debug)]
 pub struct Family {
@@ -727,7 +752,8 @@ impl Family {
 	}
 
 	/// How long its processes had a core so far, all together, in
-	/// milliseconds. One that comes and goes between two looks is not in it.
+	/// milliseconds. One that comes and goes between two looks is not in it;
+	/// once the command is over, [`cpu_ms_of_ended`] has that one.
 	#[must_use]
 	pub fn cpu_ms(&self) -> u64 {
 		self.had_core

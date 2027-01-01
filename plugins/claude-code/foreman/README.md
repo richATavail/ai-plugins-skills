@@ -453,8 +453,9 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   same command took the last time. If nobody knows when the running jobs end, only one of 10 minutes or less goes ahead. So
   give a build that you know to be short its `--minutes`.
 - **Cores are shared too.** A job says with `--cores` how many it takes, and waits until they are free. Without that, foreman takes what
-  the same command used on average the last time; the first time it holds nothing back for cores. It does not stop a job from using more
-  than it said, so give your build tool the same number, such as `cargo build -j 4`.
+  the same command used on average the last time (on Windows, programs that live for a fraction of a second are mostly missed in that); the
+  first time it holds nothing back for cores. It does not stop a job from using more than it said, so give your build tool the same number,
+  such as `cargo build -j 4`.
 - **All jobs together may hold three quarters of your memory.** Beyond that, the one furthest over what it expected is stopped. The message
   names what held the most of that job's own memory.
 - **A job also waits while something else fills the computer,** such as a build that was started without foreman: until the memory it needs is

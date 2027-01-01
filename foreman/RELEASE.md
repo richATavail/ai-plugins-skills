@@ -15,6 +15,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 - **A job with `--on` and a name that is none of your other computers now counts as one of this computer,** since its command runs here. It waits for memory, for cores and for `--alone` jobs, others wait for it, and it can be the one that is stopped when memory runs out. So it may begin later than before. Jobs of one such name still run one at a time.
 - **A job keeps the reason it was stopped for.** Where its runner ended before it could say so, one that you had stopped was shown as "cut off" or "given up". The line that Claude reads on the job now names that reason too, and a stop that you ask for after foreman has given a job up still counts as yours.
 - **A job for another computer is no longer run on this one** where you take that computer out of your settings before the job begins. It is refused, and says so.
+- **A job that starts many short programs, such as a large test suite, now counts with the cores it really used.** Until now it counted with hardly one, so too many such jobs ran side by side. The first run after the update measures it anew, and then such jobs may wait longer for each other. On Windows it is as before.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew. A job that runs already still goes by the old rule, and while one of those runs, two can still be stopped.
 

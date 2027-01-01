@@ -2014,6 +2014,7 @@ impl Running {
 			})
 			.stdout(output()?)
 			.stderr(output()?);
+		let ended_before = processes::cpu_ms_of_ended();
 		let mut child = match start(command, is_low) {
 			Ok(child) => child,
 			Err(error) => {
@@ -2071,11 +2072,26 @@ impl Running {
 			let _ =
 				file.write_all(format!("\nforeman: {most_held}\n").as_bytes());
 		}
-		self.cpu_before = self.cpu_ms;
 		self.tell_guard("over");
 		// What had to be ended is not waited for by anyone else.
 		let _ = child.inner_mut().try_wait();
+		self.count_ended(ended_before);
 		ended
+	}
+
+	/// Settles how long a command that is over had a core, given what the
+	/// system had added up of ended programs before it began. The larger of two
+	/// counts, since neither has all: only the looks have what was let go of
+	/// and never waited for, and only the system has what came and went between
+	/// two looks. They are never added, since most is in both.
+	fn count_ended(&mut self, before: Option<u64>) {
+		let now = processes::cpu_ms_of_ended();
+		if let (Some(before), Some(now)) = (before, now) {
+			let of_command = now.saturating_sub(before);
+			let summed = self.cpu_before.saturating_add(of_command);
+			self.cpu_ms = self.cpu_ms.max(summed);
+		}
+		self.cpu_before = self.cpu_ms;
 	}
 
 	/// Tells the guard and the record which processes there are. Says whether
@@ -2234,9 +2250,9 @@ impl Running {
 	}
 
 	/// Whether a job that does nothing may be looked at less often: every look
-	/// goes through all processes there are, and one that comes and goes between
-	/// two is not measured. Not one that breaks something, nor one that holds
-	/// much.
+	/// goes through all processes there are, and of one that comes and goes
+	/// between two the memory is not measured. Not one that breaks something,
+	/// nor one that holds much.
 	const fn is_calm(&self, held: u64) -> bool {
 		!matches!(self.kind, JobKind::Break) && held < self.share / 2
 	}

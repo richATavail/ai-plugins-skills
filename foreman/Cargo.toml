@@ -65,6 +65,9 @@ signal-hook = "0.3"
 # much of a disk is free.
 # And whether a process is there at all, where a busy system does not tell more.
 rustix = { version = "1", features = ["fs", "process", "termios"] }
+# What the system added up of the programs that ended and were waited for, which
+# no look at processes sees. process-wrap brings it already.
+nix = { version = "0.32", default-features = false, features = ["resource"] }
 
 [dev-dependencies]
 # A terminal for the tests, and what is on its screen.
