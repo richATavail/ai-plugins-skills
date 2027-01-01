@@ -47,10 +47,10 @@ first line that fits decides:
 | 1 | its doer was stopped by the person or a session | **stopped** | the workflow stops |
 | 2 | a usage limit ended its doer | **stopped** by the limit | another try by itself, once the limit starts anew |
 | 3 | its doer never began | **never began** | another try by itself, once; then the workflow stops |
-| 4 | it is a review, and adversarial-review recorded findings in this try that nobody has judged | **failed** | STP-2 |
+| 4 | it is a review, and adversarial-review has findings of this or an earlier review of the piece that nobody has judged | **failed** | STP-2 |
 | 5 | its doer said `failed`, or its command ended by itself with an error | **failed** | STP-2 |
 | 6 | a job that it let go of ended after its last word, and not as passed | **not known** | the workflow stops |
-| 7 | it is a review, and adversarial-review recorded one that was begun in this try, looked at the code as the try found it, is finished, and came to the conclusion that the change is ready, or is ready now that its findings are judged | **passed** | STP-2 |
+| 7 | it is a review, and adversarial-review recorded one that was begun in this try, looked at the piece's own change as the try found it, is finished, and came to the conclusion that the change is ready, or is ready now that its findings are judged | **passed** | STP-2 |
 | 8 | its doer passed, and it is no review | **passed** | STP-2 |
 | 9 | anything else, as where a limit on memory or time ended it, or its worker broke | **not known** | the workflow stops |
 
@@ -58,6 +58,9 @@ Was its doer at work in several stretches during the try, the last one counts. O
 `passed` or `failed`, the last of these words that was said stands.
 
 Lines 2 and 3 hold for a mender too: its next try is a mender's.
+
+Did the code change while a check ran, its try proves nothing, however it ended, and line 3 holds for it ([When a result
+counts](what-counts.md), CNT-6).
 
 ## Rules on folders
 
@@ -102,7 +105,9 @@ on after that, what failed before no longer counts, and it goes on with the step
 *Why:* what passed before the last change says nothing of the code there is now. And what was mended in vain once needs somebody who judges;
 once they did, the count begins anew.
 
-**STP-3** A success of a maker stays one when the code changes. That of any other step counts only for the code that the step began with.
+**STP-3** A success of a maker stays one when the code changes. How long that of any other step counts is said in [When a result
+counts](what-counts.md): of a check, as long as the code is the one on which its command ran; of a review, as long as the piece's own change
+is the same.
 *Why:* a check sees the code; the build made it, and would else begin again after each mend.
 
 **STP-4** Does the code change again and again after the same step passed, so that it would be done more often than there are steps and
@@ -113,8 +118,8 @@ mends, the workflow stops and says so.
 *Why:* `passed` at the end of a review only says that somebody has reviewed.
 
 **STP-6** A step is left out, or a result is held good, only by the person or whoever coordinates, with a reason. That is kept beside the
-result, which stays as it was. What was held good counts as a success for the code that it was said of; what is left out, for the whole
-piece.
+result, which stays as it was. What was held good counts as a success for the code that was there when it was said, or for a review the own
+change (CNT-13); what is left out, for the whole piece.
 *Why:* later it has to be seen what a check found, and who decided that it does not matter.
 
 **STP-7** Is a doer woken, told to go on, or found at work again, before the next step has begun, its try goes on with that stretch. Once
