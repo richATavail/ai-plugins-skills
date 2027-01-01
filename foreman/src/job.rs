@@ -217,6 +217,10 @@ pub struct Job {
 	pub host: String,
 	/// How much memory it expects to hold, in bytes.
 	pub expects: u64,
+	/// Whether that is only foreman's guess, as the rule of the line takes it:
+	/// it waits for less of it to be free. Told of one that waits, as
+	/// [`find`] and [`open`] give it, since only there it counts.
+	pub is_guess: bool,
 	/// How many cores it takes, by its own word or by what it used the last
 	/// time; 0 where nobody knows.
 	pub cores: u64,
@@ -435,6 +439,7 @@ pub(crate) fn job_of(row: &Row<'_>) -> rusqlite::Result<Job> {
 		folder: row.get(8)?,
 		host: row.get(9)?,
 		expects: count(row, 10)?,
+		is_guess: false,
 		is_alone: row.get(11)?,
 		most_bytes: row
 			.get::<_, Option<i64>>(12)?
@@ -479,7 +484,11 @@ pub fn find(read: &Connection, id: i64) -> Result<Job> {
 			job_of,
 		)
 		.optional()?;
-	found.map_or_else(|| refused(format!("there is no job {id}")), Ok)
+	let Some(mut job) = found else {
+		return refused(format!("there is no job {id}"));
+	};
+	job.is_guess = crate::line::is_guess(read, &job)?;
+	Ok(job)
 }
 
 /// The jobs that run or wait, of every project, in the order they came.
@@ -491,7 +500,11 @@ pub fn open(read: &Connection) -> Result<Vec<Job>> {
 		"SELECT {JOB} FROM jobs WHERE ended_at IS NULL ORDER BY asked_at, id"
 	))?;
 	let rows = asked.query_map([], job_of)?;
-	Ok(rows.collect::<rusqlite::Result<_>>()?)
+	let mut jobs: Vec<Job> = rows.collect::<rusqlite::Result<_>>()?;
+	for job in &mut jobs {
+		job.is_guess = crate::line::is_guess(read, job)?;
+	}
+	Ok(jobs)
 }
 
 /// The jobs of a piece or a wave that ran, the newest first.

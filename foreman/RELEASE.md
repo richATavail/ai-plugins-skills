@@ -5,6 +5,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 **New in 0.14.4**
 
 - **When memory runs out, one job is stopped, and never two at once.** Until now two could go in the same moment, or none where a small job ran beside a large one. A `break` job goes first, and else the one furthest over what it expected.
+- **A job that waits for other programs says what it needs:** whether it waits for memory, cores or both, and how much of it. The need is the one by which it really waits: on a smaller computer, foreman's guess of 8 GB waits for less than that to be free, and a job that takes all cores waits for three quarters of them. Where the need may be only that guess, the line says so; `--gb` tells better. What other programs hold is still for you alone, under `m` in the view.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew. A job that runs already still goes by the old rule, and while one of those runs, two can still be stopped.
 

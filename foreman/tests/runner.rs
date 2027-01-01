@@ -727,8 +727,7 @@ fn a_job_waits_while_the_computer_is_really_full() {
 	let small = run("1").wait_with_output().expect("it ends");
 	assert_eq!(small.status.code(), Some(0), "{}", said(&small));
 	let page = yard.tool("state", json!({}));
-	let words = "for memory: the computer is busy with something else \
-	             (needs 100000 GB)";
+	let words = "for memory that other programs hold: needs 100000 GB";
 	assert!(page.contains(words), "{page}");
 	thread::sleep(Duration::from_millis(1500));
 	assert_eq!(yard.jobs()[0].began_at, None);
@@ -2533,4 +2532,26 @@ fn an_agent_keeps_a_note_on_its_piece() {
 	];
 	let expected = expected.map(|(by, text)| (by.into(), text.into()));
 	assert_eq!(notes, expected);
+}
+
+/// A job that began though others still use what it needs says so to whoever
+/// watches it, by what it is: its result may be slow or late for that.
+#[test]
+fn a_job_that_began_anyway_says_what_it_waited_for() {
+	let yard = Yard::new();
+	let mut run = yard
+		.act("rest 4", &["--as", "build"])
+		.spawn()
+		.expect("it starts");
+	yard.until("begins", |jobs| {
+		jobs.first().is_some_and(|job| job.began_at.is_some())
+	});
+	// As the line leaves it once the patience is over.
+	yard.sql("UPDATE jobs SET busy = 'memory'");
+	let (code, text) = yard.by_agent(&["wait", "1"]);
+	assert_eq!(code, 0, "{text}");
+	let words = "foreman: job 1 waited long enough for memory that other \
+	             programs hold, and began anyway.";
+	assert!(text.contains(words), "{text}");
+	run.wait().expect("it ends");
 }

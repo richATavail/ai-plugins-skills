@@ -620,8 +620,9 @@ impl Watch {
 			self.has_begun = true;
 			if let Some(lack) = &job.busy {
 				eprintln!(
-					"foreman: the computer is still busy with something else. \
-					 Job {id} waited long enough for {lack}, and began anyway."
+					"foreman: job {id} waited long enough for {}, and began \
+					 anyway.",
+					line::used_by_others(lack)
 				);
 			}
 		}
