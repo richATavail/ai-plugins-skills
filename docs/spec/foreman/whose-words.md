@@ -25,11 +25,12 @@ a task, the first prompt that a program starts a chat with. Claude reads all of 
 | --- | --- |
 | **Door** | A way by which a text or a press of a key gets to a program, as Claude Code names it: the prompt box, the phone, a dialog, a view in a terminal, a plugin, another session. |
 | **Theirs** | What came by a door that only a person uses, into a chat in which the person was seen, or by a key in a view or a pane. |
-| **Seen** | The person pressed a key in this chat, in its prompt box or in a dialog of a terminal, wrote by phone, used a pane or a view of it, or wrote in an editor that shows that a person is at it. An app that is attached shows that they are there for as long as it is. |
+| **Seen** | The person pressed a key in this chat, in its prompt box or in a dialog of a terminal, wrote by phone or by a ping in Slack, used a pane or a view of it, or wrote in an editor that shows that a person is at it. An app that is attached shows that they are there for as long as it is. |
 | **Told** | What a session says that the person said or decided. |
 | **Decision** | A question that was put into the ledger for the person, with its options. |
 | **Reply** | Words of theirs to a decision, whatever they say. |
-| **Clear yes** | To a decision that asks for an approval (WRD-7): that they picked the option which is marked as the one that approves, or that their reply begins with yes, in any of the words that the README lists, and the session that settles it says that no condition goes with it. |
+| **Clear yes** | To a decision that asks for an approval (WRD-7): that they picked the option which is marked as the one that approves, or replied with yes, in any of the words that the README lists. Did they write more than that, in either case, the session that settles it has to say that no condition goes with it (WRD-8). |
+| **Order** | A line of theirs that nobody asked for and that says what is to be done and names the thing, as "Build and release version 1.0". The README lists how one begins. |
 | **Settled** | The person or a session said how the decision was made. |
 | **Dropped** | It was said, with a reason, that the question is no longer needed. Nobody decided anything by that. |
 | **Approval** | A yes that binds: one that goes on counting, as of a plan, of a change to a closed list, or for all work of one kind; or one to something that cannot be taken back, as a release. |
@@ -42,7 +43,7 @@ a task, the first prompt that a program starts a chat with. Claude reads all of 
 | pasted there, dictated, or a suggestion that was taken, and then sent | the same: to send it makes it theirs |
 | the phone or the web by Remote Control; a ping in Slack by the owner of the account | yes |
 | an editor or another program that has Claude Code in it | yes, where it shows by its own word or by a key that a person is at it; else no |
-| a key or a field in the ledger's pane, in the ledger's view or in foreman's | yes |
+| a key or a field in the ledger's pane, in the ledger's view or in foreman's; the `y` that a command of foreman asks for in a terminal | yes |
 | a question dialog | yes in a chat in a terminal, and where an app or the phone is attached; in an editor or another program as in the row on those; else no: a program answered it |
 | the first prompt that a chat is started with, in a terminal, in the background or by a program | no: whoever started it may have been a program |
 | a plugin, another session, an agent, a schedule, the end of a task, a follow-up of Claude Code's own | no |
@@ -77,7 +78,7 @@ something, as `/foreman take` or `/ledger off`. A command that a program gives i
 | Use | Such as | Theirs | Told |
 | --- | --- | --- | --- |
 | **work goes on** | a piece, a row or a reminder that waited for the decision | yes, once it is settled | yes, once it is settled, and it is shown as told, by which session |
-| **it binds** | a plan, a change to a closed list, an approval for all work of one kind, a release that is begun | a clear yes, once it is settled | no |
+| **it binds** | a plan, a change to a closed list, an approval for all work of one kind, a release that is begun | a clear yes, once it is settled; for a release also an order | no |
 
 A decision that is open, that was dropped, that ran out of time or that a program answered is good for neither. Did work wait for one that
 was dropped, whoever coordinates is told, and can have it go on in its own name.
@@ -89,21 +90,26 @@ that only a session or nobody answered it, that it asked for something else, or 
 type or pick.
 *Why:* to be asked again without a reason for something they have said is what annoys most.
 
-**WRD-7** An approval is asked for as one. The decision names what it is for, as plan P-2, the list of a release, or that it begins, and
-marks which of its options approves; the person sees both. foreman keeps how that thing was when it was asked. The yes counts for that thing
-and as it was then, and for nothing else. What was added since has to be asked for.
+**WRD-7** An approval is asked for as one. The decision names what it is for, as plan P-2, the list of a release, or a kind of work, and
+marks which of its options approves; the person sees both. A question dialog can ask for one too, if the decision was put before and the
+dialog names it. The yes counts for that thing as it was when it was asked, and for nothing else. Of a plan or a list, a row that was added
+since, or that says something else now, is not covered and has to be asked for; one that was taken out changes nothing for the others. For a
+kind of work it counts for all that its words name, also later.
 *Why:* a yes to one question would else approve whatever a session holds it up to.
 
-**WRD-8** A reply that begins with yes and has a condition, as "Yes, but not the last row", is no clear yes. Only who reads can tell that,
-so the session says so when it settles, and puts the question anew as they meant it. Their whole reply stands beside each approval, in the
-page, the view and the ledger.
+**WRD-8** A reply that has a condition, as "Yes, but not the last row", is no clear yes. Only who reads can tell that. So where the person
+wrote more than yes, the session says when it settles whether a condition goes with it, and if one does, puts the question anew as they
+meant it. Does the person settle it themselves, only the marked option or yes alone approves. Their whole reply stands beside each approval,
+in the page, the view and the ledger.
 *Why:* a program sees how a reply begins and not what it means. So the person has to be able to see what was made of it.
 
-**WRD-9** A session can tie words of the person's to a decision that they answered in the chat without its ID. It quotes whole lines of
-theirs, as they wrote them. The ledger looks for them in the messages of this chat that are theirs and came after the decision was put, or
-last put anew. Are they there, they are their reply to it, good for all that a reply is good for, and it is shown that the session tied
-them. The person is told in the chat which words were taken for which decision, and that any reply to it, as "no", takes that back. Are they
-not found, what the session says is told.
+**WRD-9** A session can tie words of the person's to a decision that is open and that they answered in the chat without its ID. It names
+whole lines of a message of theirs. The ledger looks for them in the messages of this chat that are theirs and came after the decision was
+put, or last put anew. Are they there, the whole message is their reply to it, with these lines marked, and good for all that a reply is
+good for; it is shown that the session tied them. What cannot be taken back, as a release, begins by tied words or an order only where the
+lines themselves name it. The person is told in the chat which words were taken for which decision, and what to type to take that back, as
+`D-7KQ2: no`. Words that they took back are no reply to it any more, and are not tied to it again. Are the lines not found, what the session
+says is told.
 *Why:* people answer in their own words, and several questions at once. That they wrote it can be checked. That it was meant for this
 question only they can say, so they have to hear of it, and need no key that their phone does not have.
 
@@ -113,17 +119,20 @@ question only they can say, so they have to hear of it, and need no key that the
 wherever a decision is shown, their words stand first and what was made of them beside it, if it says something else.
 *Why:* today the ledger shows the one and foreman the other, and a session goes by whichever it reads.
 
-**WRD-11** A session settles a decision only by what the person said, and its name stands with it. Did they say nothing, it can only drop
-it, with a reason. One that they replied to is not dropped by a session, but settled.
+**WRD-11** A session settles a decision only by what the person said, and its name stands with it. Did they say nothing, or nothing that
+decides it, as a question back, it can only drop it once it is no longer needed, with a reason. Only a chat of the project itself can
+settle, drop or tie, and none of its agents and workers. One of another project can only where the person answered in it.
 *Why:* it was asked because it was theirs to decide. Silence is no answer.
 
-**WRD-12** Each reply of theirs to a decision that is settled opens it again, whatever it says. The session reads it and settles it anew: as
-before, with the reply that it goes by, or otherwise. While it is open, nothing new begins by it, and no approval counts that rests on it.
-What began already goes on; whoever coordinates is woken and told what rests on it: pieces, rows, a plan, a release.
+**WRD-12** Each reply of theirs, by the ID or in a pane or view, to a decision that is settled or dropped opens it again, whatever it says.
+The session reads it and settles it anew: as before, with the reply that it goes by, or otherwise. While it is open, nothing new begins by
+it, and no approval counts that rests on it. What began already goes on; whoever coordinates is woken and told what rests on it: pieces,
+rows, a plan, a release.
 *Why:* whether a later word changes an earlier one is not for a program to guess. And the person has the last word on what was understood.
 
-**WRD-13** Is a decision put in other words or with other options, a reply from before no longer answers it. It is shown with the words that
-it was given to.
+**WRD-13** A reply belongs to the words and options that the person was last shown where they gave it: the list that was printed in the
+chat, the pane, the dialog. Was the decision put in other words or with other options since, also while an answer waited to be sent, the
+reply does not answer it. They are told so, and it is shown with the words that it was given to.
 *Why:* a yes to another question is no yes.
 
 **WRD-14** Only the person, by a door that is theirs, can: open a settled decision again, close a question of theirs, end an approval, open
@@ -133,8 +142,9 @@ never shown as the person's.
 *Why:* a session decides much, and that is meant so. But it has to be seen who decided.
 
 **WRD-15** Is the ledger turned off, doors are still told apart by the same judge, and commands of the person's go on. Work that waits for a
-decision has none to wait for. An approval is then given by the person alone, by a key in foreman's view or a command that they type, and a
-refusal names these.
+decision goes on waiting, until the ledger is on again or whoever coordinates lets it go on in its own name. Approvals that were given
+before go on counting. An approval is then given by the person alone, by a key in foreman's view or a command that they type, and a refusal
+names these.
 *Why:* who does without the ledger has not given up the say in their own work.
 
 ### What is kept
@@ -154,7 +164,8 @@ that was, as far as it is known.
 *Why:* the person looks for their own words by it, to find a chat again.
 
 **WRD-19** What an older program kept without a door counts as it was kept: an answer as theirs, if it was written down as the person's. An
-approval of a plan from then, which nobody checked, is shown as not checked.
+approval for a kind of work from then goes on counting if the reply was an option or begins with yes; any other, and an approval of a plan,
+which nobody checked, counts no more. The person is told once which these are and why, and can give them anew.
 *Why:* to have all of it answered anew would cost more than the few wrong ones.
 
 ## What the programs cannot tell
@@ -163,6 +174,7 @@ approval of a plan from then, which nobody checked, is shown as not checked.
 - A program that types into a terminal of its own, or that writes into the record itself. Who can do that can do anything in the person's
   name.
 - A text that somebody else wrote and that the person pasted and sent, or sent by a click on a link in the chat. It counts as theirs.
+- An answer that a hook of a program gives to a dialog before it is shown.
 - Who wrote into their settings files. What stands there counts as theirs.
 
 These are said in the READMEs.
@@ -174,6 +186,6 @@ These are said in the READMEs.
 - Whether the host tells of every key that is pressed, also for dictation and for a suggestion that is taken as the first thing in a chat.
 - Whether the host still tells of the door for a prompt that waited while a session was compacted, cleared or resumed.
 - How an app that has Claude Code in it can show that a person is at it. Today one is known by variables that are not documented, and a
-  program that it starts inherits them.
+  program that it starts inherits them. Until there is a better sign these count as its own word, and the README says so.
 - Whether the messages of a chat can be searched for a quote after it was compacted or resumed (WRD-9), and how much of them has to be kept
   for that.
