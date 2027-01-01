@@ -35,6 +35,8 @@ export type ChatSign = {
   attended: boolean | null
   // When its last turn began, also where `used` hides that as nobody uses the chat: only for that chat itself, once its plugin is loaded again.
   lastTurn: number | null
+  // Which process of Claude Code wrote it: also for that chat itself alone, which may have been started anew since. Null where its plugin does not know or say.
+  process: string | null
 }
 
 /** Where a question goes: its project and topic, null for none, or the chat it was written to, null where the topic says it. */
@@ -43,7 +45,7 @@ export type Place = Pick<Question, 'project' | 'topic' | 'chat'>
 /** Reads a chat's sign; null for one that is torn, or too old for the chat to be open. */
 export const readSign = (id: string, text: string, now: number): ChatSign | null => {
   try {
-    const { project, at, carries, topic, used, leads, since, attended, lastTurn } = JSON.parse(text) as Record<string, unknown>
+    const { project, at, carries, topic, used, leads, since, attended, lastTurn, process } = JSON.parse(text) as Record<string, unknown>
     if (typeof project !== 'string' || typeof at !== 'number' || Math.abs(now - at) >= OPEN_MS) return null
 
     return {
@@ -57,6 +59,7 @@ export const readSign = (id: string, text: string, now: number): ChatSign | null
       since: typeof since === 'string' ? since : null,
       attended: typeof attended === 'boolean' ? attended : null,
       lastTurn: typeof lastTurn === 'number' ? lastTurn : null,
+      process: typeof process === 'string' ? process : null,
     }
   } catch {
     return null

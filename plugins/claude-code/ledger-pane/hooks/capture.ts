@@ -32,6 +32,27 @@ export const askedQuestions = (
       }
     })
 
+/** What came of a dialog, as far as the plugin reads it. */
+export type DialogResult = {
+  answers?: Readonly<Record<string, unknown>>
+  // What the person wrote in place of picking an option.
+  response?: string
+  // Whether they asked for other questions instead.
+  followUp?: boolean
+  // Set where it ran out of time.
+  afkTimeoutMs?: number
+}
+
+/**
+ * Whether the person answered a dialog, in whichever way, and so was there: not
+ * where it was refused, left without an answer, or ran out of time, whatever
+ * that picked.
+ */
+export const isAnswered = (result: DialogResult | undefined): boolean =>
+  result !== undefined &&
+  result.afkTimeoutMs === undefined &&
+  (result.followUp === true || [result.response, ...Object.values(result.answers ?? {})].some(answer => typeof answer === 'string' && answer.trim() !== ''))
+
 /**
  * The topic question's chip and wording. The plugin asks Claude to put it
  * in exactly these words, and recognizes it by them, so the answer is

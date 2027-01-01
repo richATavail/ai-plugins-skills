@@ -178,5 +178,8 @@ mod tests {
 		assert!(is_attended(""));
 		assert!(is_attended(r#","attended":true"#));
 		assert!(!is_attended(r#","attended":false"#));
+		// The plugin names its process there, for itself alone.
+		assert!(is_attended(r#","attended":true,"process":"4711""#));
+		assert!(!is_attended(r#","attended":false,"process":null"#));
 	}
 }
