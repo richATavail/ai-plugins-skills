@@ -115,6 +115,7 @@ import {
   isDue,
   isFromPerson,
   isOurs,
+  isSendableBy,
   isWaiting,
   notificationsIn,
   notificationsWords,
@@ -279,13 +280,13 @@ type Link = { id: string; root: string; key: SessionKey }
 let link: Link | null = null
 // The making of the latest link, for the next to wait on.
 let linking: Promise<unknown> = Promise.resolve()
-// Whether a person is at the prompt to answer the topic question: true for
-// a session started under one, for a chat in an IDE (`isAdapterChat`), or once
-// a client that draws has attached.
+// Whether a person is at the prompt, who can answer the topic question and whose
+// messages count as theirs (`isPersons`): true for a session started under one, for
+// a chat in an IDE (`isAdapterChat`), or once a client that draws has attached.
 let isInteractive = false
 // Whether this process works in the background (`isInBackground`), and whether
-// the person has come to its chat: typed in its prompt box, written from the
-// phone, attached an app, or answered in the pane or a dialog. Until they do, the chat is
+// the person has come to its chat: typed in its prompt box, recalled an entry of
+// its history, written from the phone, attached an app, or answered in the pane or a dialog. Until they do, the chat is
 // given none of their questions (`isUnattended`). Then it is theirs until the
 // process ends, through a `/clear` and a resume too: whoever does that is there.
 let isBackground = false
@@ -418,6 +419,13 @@ let woken: Waking | null = null
 // The prompt that wakes Claude and has not entered yet, also where its decisions
 // were called off since: Claude would read a second one right after it.
 let entering: Waking | null = null
+// Whether the turn that begins next was begun by such a prompt alone, in an idle
+// chat: the person does not use the chat by it.
+let isWakingTurnNext = false
+// Whether Claude Code answered last that no notification can be sent here. Claude
+// is not asked for one then: each try of its costs, and the plugin's own shows as
+// well when one gets through again.
+let isNoneSendable = false
 // What Claude was given to send, the newest last: one that it sends tells of
 // the decisions in its request, and of no others that wait.
 let requests: readonly Request[] = []
@@ -1200,12 +1208,20 @@ async function processOf($: EngineInterface): Promise<string | null> {
 const isUnattended = (): boolean => isBackground && !hasCome
 
 /**
- * Whether the person wrote a prompt themselves. By its origin alone the task that
- * a worker is started with would be theirs, and an answer in it an approval that
- * nobody gave. What they type in a chat in the background shows in its prompt box
- * first, and whoever writes from the phone or from Slack is noted before this is asked.
+ * Whether a prompt came from the phone or from Slack, which only the person writes
+ * there. Neither need show as attached to the chat.
  */
-const isPersons = (origin: PromptOrigin | undefined): boolean => isFromPerson(origin) && !isUnattended()
+const isFromAfar = (origin: PromptOrigin | undefined): boolean => origin?.kind === 'bridge' || origin?.kind === 'slack-ping'
+
+/**
+ * Whether the person wrote a prompt themselves. By its origin alone the task that
+ * a worker is started with would be theirs, and so would what a script or an agent
+ * starts `claude -p` with, and an answer in it an approval that nobody gave. So
+ * somebody has to be at the chat, or the prompt itself has to come from afar. What
+ * they do in the prompt box of a chat in the background is noted first, and whoever
+ * writes from afar is noted before this is asked.
+ */
+const isPersons = (origin: PromptOrigin | undefined): boolean => isFromPerson(origin) && !isUnattended() && (isInteractive || isFromAfar(origin))
 
 /**
  * Notes that the person has come to this chat. The first time a chat in the
@@ -3211,7 +3227,7 @@ function renewSign($: EngineInterface): Promise<void> {
  */
 function leaveChat(): void {
   usedAt = quietSince = ownTopic = keepsSince = asked = null
-  hasLed = isCompacted = false
+  hasLed = isCompacted = isWakingTurnNext = false
   lost.clear()
 }
 
@@ -3481,6 +3497,7 @@ async function tellAway($: EngineInterface): Promise<void> {
     const answer: unknown = await within($, $.tool.call({ tool: 'PushNotification', message: pushText(waiting), status: 'proactive' }), null)
     failedTries = 0
     noteStep($, toTell, answer === null ? 'Claude Code did not answer.' : `Claude Code answered: ${answerWords(answer)}`)
+    noteSendable(answer)
     const sent = answer === null ? 'sent' : sentBy(answer)
     if (sent === 'later') {
       tryAgain(toTell)
@@ -3566,6 +3583,8 @@ async function wakeClaude($: EngineInterface, waiting: readonly { id: string; ti
   let reason: string
   try {
     const hasTurn = isTurnRunning || isTurnAwaited
+    // Before it is submitted: its turn may begin before that returns.
+    isWakingTurnNext = !hasTurn
     const sent = await $.prompt.submit({ text: wakeText(message, waking.ids), ...(hasTurn ? { wait: false } : {}) })
     if (sent.drop === undefined) {
       waking.isIn = true
@@ -3581,6 +3600,7 @@ async function wakeClaude($: EngineInterface, waiting: readonly { id: string; ti
   } finally {
     if (entering === waking) entering = null
   }
+  isWakingTurnNext = false
   if (woken === waking) woken = null
   noteStep($, waking.ids, `Let go: Claude could not be woken: ${reason}`)
 
@@ -3658,12 +3678,19 @@ function takeOut(ids: readonly string[]): void {
   if (woken.ids.length === 0) woken = null
 }
 
+/** Keeps whether one can be sent here, where an answer shows it. */
+function noteSendable(answer: unknown): void {
+  const isSendable = isSendableBy(answer)
+  if (isSendable !== null) isNoneSendable = !isSendable
+}
+
 /**
  * Notes what came of one that Claude sent, about the decisions of the request
  * that it followed: once it went out they are told, and the next is ten minutes
  * away. Not so where all of them had been called off before.
  */
 async function noteSent($: EngineInterface, ids: readonly string[], isOff: boolean, answer: unknown): Promise<void> {
+  noteSendable(answer)
   const isSent = sentBy(answer) === 'sent'
   if (ids.length > 0) noteStep($, ids, `${isSent ? 'Sent by Claude.' : 'Claude tried to send it.'} Claude Code answered: ${answerWords(answer)}`)
   if (!isSent) {
@@ -3677,13 +3704,13 @@ async function noteSent($: EngineInterface, ids: readonly string[], isOff: boole
 
 /**
  * What asks Claude, as it records a decision, to tell the person of all
- * that wait; empty where it is not to. `isOff` is null where it was not said in
+ * that wait; empty where it is not to, as where none can be sent. `isOff` is null where it was not said in
  * time whether they are turned off: then the look a minute later sees to it.
  */
 async function askToTell($: EngineInterface, isOff: boolean | null, isRead: boolean): Promise<string> {
   // Only where nobody can be at the session, as `claude -p`. One of `claude --bg`
   // has somebody too, whom its decisions wait for like any other.
-  if (isOff !== false || !isInteractive) return ''
+  if (isOff !== false || !isInteractive || isNoneSendable) return ''
   const at = await $.clock.now()
   const items = await read($, itemsAtom)
   const wentLately = lastTold !== null && lastTold.restMs === GAP_MS && at - lastTold.at < GAP_MS
@@ -4033,6 +4060,14 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // A recalled entry of the history is put there without such an event, and only a
+  // person recalls one. What else changes the box may be a program's text.
+  on('prompt.change', { origin: { kind: 'history' } }, ($, e, next) => {
+    noteCome($)
+
+    return next(e)
+  })
+
   // An answer taken and not yet with Claude would be lost with the process. After
   // a `/clear` or a resume that goes on, and what was submitted goes in.
   on('session.end', async ($, e, next) => {
@@ -4083,7 +4118,9 @@ export const register: Register = (on, options) => {
     // A subagent in the background starts turns while the chat is idle too.
     if (e.agentId === undefined) {
       isTurnRunning = true
-      usedAt = await $.clock.now()
+      const isWaking = isWakingTurnNext
+      isWakingTurnNext = false
+      if (!isWaking) usedAt = await $.clock.now()
       quietSince = null
     } else hasLed = true
 
@@ -4136,7 +4173,9 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => {
     // What is typed at the computer has shown in the prompt box already.
-    if (e.origin?.kind === 'bridge' || e.origin?.kind === 'slack-ping') noteCome($)
+    if (isFromAfar(e.origin)) noteCome($)
+    // The plugin's own do not come here, so the next turn is not begun by one alone.
+    isWakingTurnNext = false
     if (dbPath === null) return next(e)
     // As it is now: whoever comes while this is seen to did not write it.
     const isTheirs = isPersons(e.origin)

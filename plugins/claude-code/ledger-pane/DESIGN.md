@@ -202,7 +202,7 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
   its topic, when its last turn began, whether agents worked for it, and whether a turn is running,
   by which the terminal view says whose turn it is.
 - A chat in the background gets none until the person has come to it: they edited its prompt box
-  (`prompt.edit`), wrote from the phone or from Slack, attached an app, or answered in its pane or a
+  (`prompt.edit`), recalled an entry of its history (`prompt.change`, §13), wrote from the phone or from Slack, attached an app, or answered in its pane or a
   dialog of Claude's, also in their own words or by asking for other questions (not one that ran out of time). A worker that another chat or a program
   started is in the same topic, has had agents and is used last, so it would come first,
   and nobody reads what it says. Known by `CLAUDE_JOB_DIR` (§13), not by who started it, so it holds for
@@ -237,10 +237,20 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
   Answers to decisions,
   the reminder of those left open and the notifications go by the chat that asked, and so do reach a
   worker: nobody else could act on them. When it is closed they wait for it, or go to another by `g` (§5.6).
+- A turn that the plugin began only to have a notification sent (§4.3) is no use of the chat, and leaves the time of
+  its last turn as it was: else the person's next question would go to the chat they left.
 - While nobody has come to a chat in the background, no prompt there is the person's: none is recorded as their answer or
   reply to a decision, nor calls off a notification. What a worker is started with has the origin of typed text
   (§13), so a task that began like `D-7KQ2: 1` was an approval that nobody gave. What they type there shows in
-  the prompt box first, and a message from the phone or from Slack has them come, so those count, the first too.
+  the prompt box first, a recalled entry of the history raises `prompt.change` with the origin `history`, which only a
+  person does, and a message from the phone or from Slack has them come, so those count, the first too. Dictation and an
+  accepted completion have the origin `engine`, as has a prefill, which may be a program's text: they do not show the
+  person, so what is dictated there counts only once they pressed a key.
+- What a script or an agent starts `claude -p` or an SDK session with is not the person's either, in any chat. Its origin
+  is `sdk`, which what the person writes in an editor has too. So it counts only where somebody is at the chat: one
+  started under a terminal, with an app or editor attached, from when it is, or run through the adapter that Zed uses
+  (§6.1). A message from the phone or from Slack is the person's by itself, in a session with nothing attached too, and
+  does not make theirs what a program sends there after it.
 - One that the person wrote to a certain chat goes to that one alone, whatever topic either is in.
   Only foreman's view puts such a thread down, where the person has it show the work of one chat. While
   that chat is closed it waits, as the chat may be opened again; the person can have it go by its topic
@@ -379,6 +389,7 @@ sends it, in up to three steps:
 1. **Asked as it records.** What `open` returns goes on with a request to call
    that tool once, with the message to send. Claude is not asked where
    notifications are off, in a session that nobody can be at, as `claude -p` runs one,
+   where Claude Code answered last that none can be sent, as with the setting off,
    for a decision that an agent recorded, while it is sending one, while a prompt of
    step 3 has yet to enter, or within ten minutes of the last. A session in the
    background (`claude --bg`) is asked, and woken, like any other: its decisions wait
@@ -388,7 +399,9 @@ sends it, in up to three steps:
    and changes nothing of it. Where Claude sent none and the decision still waits,
    the plugin calls the tool itself, since the answer shows whether the person is at the
    terminal. While they are, it tries again each minute. Where nothing can send one,
-   it is let go.
+   it is let go, and Claude is not asked for the next, as its tries cost. The plugin's own goes on and costs Claude
+   nothing: once one gets through, Claude is woken, and is asked again from then on. A call that was refused, as by a
+   rule, says nothing of the next.
 3. **Woken, once.** Else the plugin submits a prompt that asks for it, which enters a
    running turn. It cannot be taken back, and Claude may have followed the first
    request before it reads this one, so it names the decisions and says that nothing
@@ -895,7 +908,7 @@ write their own answer, ask a question, or start a conversation about
 the decision, and send it. Such a reply is logged as `replied`, its
 detail the reply's text (all that follows `Answer: `), when the person
 sends it: the prompt is theirs, typed or
-not (but see §4 on a chat in the background), so the plugin's `prompt.submit` hook hears it and knows it by its
+not (but see §3.3 on a chat in the background and on `claude -p`), so the plugin's `prompt.submit` hook hears it and knows it by its
 opening line naming an open decision; a draft never sent leaves
 nothing. On a surface with no prompt box
 (`isFilled: false`), the pane says so.
@@ -1875,6 +1888,10 @@ was written.
   prompt, also with `--resume`, came with the origin `composer`, as typed text does. `claude attach` raised
   no event, and `CLAUDE_CODE_SESSION_ATTENDED` stayed `0` while somebody was attached. `prompt.edit` fired
   once they typed, and never for the prompt it was started with. How a question finds its chat follows from this.
+- **A recalled entry of the history.** By Claude Code's types and its changelog, `prompt.change` is raised since 2.1.300
+  where the prompt box changed and no `prompt.edit` carried it, with who did it in `origin`. A plugin that names an event
+  that Claude Code does not know is not loaded at all; 2.1.348, the oldest version supported, takes this one. Not tried in
+  a terminal that is attached to a chat in the background. §3.3 follows from this.
 - **Which process a session is in.** Tried on 2026-12-31 with Claude Code 2.1.358 and a probe plugin: a session of
   `claude -p`, then resumed under the same ID. `CLAUDE_PID` in what `$.process.hookEnv()` gives was each time the
   session's own process, another for each of the two. `$.env.get('CLAUDE_PID')` gave that of the Claude Code from whose

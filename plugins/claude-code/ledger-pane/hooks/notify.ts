@@ -106,8 +106,9 @@ export const isDue = (now: number, since: number, last: { at: number; restMs: nu
   now - since >= WAIT_MS && (last === null || now - last.at >= last.restMs)
 
 /**
- * Whether the person wrote a prompt themselves, by its origin alone. What a session in the
- * background is started with has that of typed text too: see `isPersons` in `register.tsx`. Claude Code sends many others: that
+ * Whether the person may have written a prompt themselves, by its origin alone. What a session in the
+ * background is started with has that of typed text too, and what a script starts `claude -p` with that of what is
+ * written in an editor: see `isPersons` in `register.tsx`, which alone may ask this. Claude Code sends many others: that
  * a background task ended, a scheduled prompt, another session's message. Those
  * show nothing of the person being there, and answer nothing in their name.
  */
@@ -169,4 +170,16 @@ export const sentBy = (answer: unknown): Sent => {
   if (result?.pushSent === true || result?.localSent === true) return 'sent'
 
   return result?.disabledReason === 'user_present' ? 'later' : 'never'
+}
+
+/**
+ * Whether the answer shows that one can be sent here; null where it shows neither.
+ * That the person is at the terminal does not, nor that this one call was refused
+ * or failed.
+ */
+export const isSendableBy = (answer: unknown): boolean | null => {
+  const sent = sentBy(answer)
+  if (sent === 'sent') return true
+
+  return sent === 'never' && typeof (answer as { result?: { disabledReason?: unknown } } | null)?.result?.disabledReason === 'string' ? false : null
 }
