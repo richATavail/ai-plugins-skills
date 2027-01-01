@@ -400,6 +400,27 @@ test('an answer to wording changed since is not saved', async () => {
   assert.equal(await logAnswer(run, key, answer, 's1', LATER, { editedAt: LATER }), true)
 })
 
+// What was written in a dialog in place of picking is read back with the
+// decision, which it does not settle. Claude has it from the dialog, so it does
+// not wait to be sent, nor is it told as a note; and it fills the set.
+test('a question opened with what the person wrote of it', async () => {
+  const run = await ready()
+  const session = await link(run)
+  const words = "neither: it's 'both'\nfor now"
+  const key = { project: ROOT, tracker: '', id: await openDecision(run, decision(session, { said: words }), 'agent', NOW) }
+  let [item] = await itemsOf(run)
+  assert.equal(item?.status, 'open')
+  assert.deepEqual(item?.kind === 'decision' ? item.answer : undefined, { kind: 'reply', text: words, at: NOW })
+  assert.deepEqual(await takeAnswers(run, ['s1']), [])
+  assert.deepEqual(await takeNotes(run, 's1'), [])
+  const events = await run('SELECT actor, action, delivered FROM events ORDER BY seq;')
+  assert.deepEqual(events.slice(-2), [{ actor: 'agent', action: 'opened', delivered: 0 }, { actor: 'person', action: 'replied', delivered: 1 }])
+
+  await settleDecision(run, key, { status: 'resolved', resolution: 'both' }, 'agent', 's1', LATER)
+  ;[item] = await itemsOf(run)
+  assert.equal(item?.kind === 'decision' ? item.resolution : undefined, 'both')
+})
+
 // An answer sent from the pane, an option or a reply with hostile text, is
 // shown, the latest one, while the decision is open; it is never told to Claude again as a note, since it
 // reached Claude as a prompt; and a settled or missing decision takes none.

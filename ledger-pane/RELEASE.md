@@ -3,6 +3,8 @@ ledger-pane keeps the decisions and tickets waiting on you when you work with AI
 **New in 3.15.3**
 
 - **An answer that Claude filled in itself is no longer recorded as yours.** When Claude puts a question to you, it can send an answer along. Claude Code ignores that and asks you, unless you have set up a hook (`PreToolUse`) that allows the question and hands it back with what Claude sent. Then you were not asked, and the ledger recorded Claude's answer as your decision, or put the session in the topic that Claude had named. Now Claude's answer is left out, and the decision stays open. What you answer yourself is recorded as before. Decisions recorded earlier are not changed.
+- **What you write in a question dialog in place of picking is kept.** Some apps give it to Claude apart from the answers, and the ledger left it out. Now it stands with the question, which stays open until Claude settles it.
+- **A question that Claude Code refused before showing it to you is no longer recorded** as an open decision.
 
 After the update, type `/reload-plugins` in every open chat.
 

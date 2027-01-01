@@ -9,6 +9,8 @@ export type AskedQuestion = {
   options: string[]
   // The person's answer; null when they left it unanswered.
   answer: string | null
+  // What they wrote in place of answering it, which settles nothing by itself; null when nothing.
+  said: string | null
 }
 
 /**
@@ -16,21 +18,30 @@ export type AskedQuestion = {
  * The dialog's `answers` maps each question's text to its answer, a
  * multi-select's options joined by commas; a question left out of it was
  * not answered. A dialog that was refused or dismissed answered nothing.
+ *
+ * `response` is what they wrote in place of picking. It is on the whole dialog
+ * and may ask something back, so it goes with each question left unanswered and
+ * answers none. Where none was, it goes with each answer, so as not to be lost.
  */
 export const askedQuestions = (
   questions: readonly { question: string; header?: string; options?: readonly { label: string }[] }[],
   answers: Readonly<Record<string, unknown>> | undefined,
-): AskedQuestion[] =>
-  questions
-    .filter(one => !isTopicQuestion(one))
-    .map(one => {
-      const answer = answers?.[one.question]
-      return {
-        title: one.question,
-        options: (one.options ?? []).map(option => option.label),
-        answer: typeof answer === 'string' && answer.trim() !== '' ? answer : null,
-      }
-    })
+  response?: string,
+): AskedQuestion[] => {
+  const asked = questions.filter(one => !isTopicQuestion(one)).map(one => ({ one, answer: wordsOf(answers?.[one.question]) }))
+  const written = wordsOf(response)?.trim() ?? null
+  const isAllAnswered = asked.every(({ answer }) => answer !== null)
+
+  return asked.map(({ one, answer }) => ({
+    title: one.question,
+    options: (one.options ?? []).map(option => option.label),
+    answer: answer !== null && written !== null && isAllAnswered ? `${answer} (also wrote: ${written})` : answer,
+    said: answer === null ? written : null,
+  }))
+}
+
+/** What a field of the dialog's result says, as it stands there; null where it says nothing. */
+const wordsOf = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
 
 /** What came of a dialog, as far as the plugin reads it. */
 export type DialogResult = {
@@ -42,6 +53,18 @@ export type DialogResult = {
   // Set where it ran out of time.
   afkTimeoutMs?: number
 }
+
+/** What Claude Code's refusal of a call begins with that does not fit the tool's input. */
+const MALFORMED = 'InputValidationError'
+
+/**
+ * Whether Claude Code refused a question call as malformed. It checks that
+ * before it shows a dialog, so the person never saw the question. One that they
+ * left with Esc, or that a program declined for them, is an error as well, with
+ * other words. Nothing but the words tells them apart.
+ */
+export const isMalformed = (outcome: { isError?: boolean | undefined; result?: unknown; deny?: string | undefined }): boolean =>
+  outcome.isError === true && typeof outcome.result === 'string' && outcome.result.startsWith(MALFORMED)
 
 /**
  * Whether the person answered a dialog, in whichever way, and so was there: not

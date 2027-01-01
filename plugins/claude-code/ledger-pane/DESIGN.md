@@ -316,6 +316,23 @@ picked (or the "Other" text). A question dismissed unanswered becomes an
 recognized by its header and text, acted on, and never recorded as a
 decision.
 
+**What the person writes in place of picking** comes as the result's
+`response`, apart from `answers`, from some of Claude Code's dialogs (§13). It
+is on the whole dialog and may ask something back, so it is not taken for a
+decision: each question left unanswered is recorded `open`, with the words as a
+reply of the person's (§5.6), in one transaction. Claude has read them as the
+dialog's result, so they are not sent to it. But it knows neither the decision's
+ID nor that it is open, so once the turn has ended it gets the reminder of §5.6,
+unless the decision is settled by then. Where the dialog ran out of time the
+words are kept, but nobody is reminded, since the person may not have been done.
+Where every question was answered as well, the words go into each resolution:
+`SQLite (also wrote: only for now)`.
+
+**A call that Claude Code refuses as malformed** is not recorded: it is checked
+before a dialog is shown, and Claude sends it again. Its result is an error whose
+text begins with `InputValidationError`. A dialog left with Esc gives an error
+too, in other words, and its questions are recorded `open`.
+
 The tool's input has a field `answers` as well, meant for the dialog to
 fill. Claude can fill it in itself, and with some hooks of the person's
 Claude Code then shows no dialog and returns those answers as the result
@@ -815,6 +832,9 @@ the turn that several answers began has ended, and one of those decisions is sti
 worded as it was, with no other answer held to it, and not named in Claude's last words of that turn or a later one, the session is sent one line that
 names those, not as the person's words. It goes once the chat is in no turn, after any answers that wait by then,
 once for each prompt; never after a turn that was interrupted or failed, nor in another chat than theirs.
+
+The same line goes, for one decision too, where the person wrote something in a dialog
+in place of picking (§4.2).
 
 The place is the breadcrumb's (§5.1) from the project down, with the
 ledger session; a session in no topic reads `Unsorted`. An agent whose
@@ -1814,6 +1834,17 @@ was written.
   ledger's hook passed the call on without them, the result's `answers` was
   empty. A plain `claude -p` is not offered the tool. §4.2 follows from
   this.
+- **Words in place of a pick, and refused calls.** Seen on Claude Code
+  2.1.358. The terminal's dialog has `Type something else`, and what is typed
+  there is that question's entry in `answers`, also beside other questions and
+  with a multi-select; no choice there gives `response` or `followUp`. A program
+  that answers permissions can give `response`, with `answers` empty. Questions
+  submitted unanswered are left out of `answers`. Esc gives `isError`, even after
+  a question was answered, and `Error: The user doesn't want to proceed with this
+  tool use`. An unknown field, a missing one and a question put twice gave
+  `isError` and a string that begins with `InputValidationError`, and no dialog.
+  A `PreToolUse` hook that denies the call gives `Error: PreToolUse:…`: no dialog
+  either, but its question is recorded, as a hook may have asked in its own way.
 - **Pressing a selected row.** From the `Button` element's
   documentation: every press raises `onPress`; which row is selected is
   the plugin's own state, so a press handler decides between selecting,

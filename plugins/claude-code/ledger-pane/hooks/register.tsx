@@ -46,7 +46,7 @@ import type {
 import { LONGEST_KEPT_DAYS, copyOfToday, deleteExpired, keepCopy, listCopies } from './backups.ts'
 import type { BackupTools } from './backups.ts'
 import { BEADS } from './beads.ts'
-import { askedQuestions, isAnswered, topicAnswer } from './capture.ts'
+import { askedQuestions, isAnswered, isMalformed, topicAnswer } from './capture.ts'
 import type { DialogResult } from './capture.ts'
 import { runFailure } from './commands.ts'
 import {
@@ -389,8 +389,8 @@ let isHeldBack = false
 let sending: Promise<void> | null = null
 let presses = 0
 let inHand: { marks: readonly store.EventMark[]; isLeft: boolean } | null = null
-// The decisions Claude was given several answers to and has not named as it
-// ended a turn since, and whether the turn they began is over: of those left
+// The decisions Claude was given several answers to, or words of the person's in a
+// dialog, and has not named as it ended a turn since, and whether the turn they began is over: of those left
 // open it is then reminded, once.
 let toSettle: { decisions: readonly AsRead[]; isTurnOver: boolean } | null = null
 // The chats this pane was beside until a `/clear`: what was given in it and
@@ -1273,20 +1273,24 @@ async function answerTopic($: EngineInterface, current: SessionKey, name: string
  * Records each question the dialog put: resolved with the person's answer,
  * or open when they left it unanswered. Claude saw the answers, so these
  * are not told back to it. The topic question is acted on, not recorded.
+ *
+ * What they wrote in place of picking is kept with an open one, for Claude to
+ * judge. It has read the words but knows neither the decision's ID nor that it is
+ * open, so it is asked to settle it as the turn ends ({@link remind}).
  */
 async function captureQuestions(
   $: EngineInterface,
   questions: readonly { question: string; header?: string; options?: readonly { label: string }[] }[],
-  answers: Readonly<Record<string, unknown>> | undefined,
+  dialog: DialogResult | undefined,
   isIdleTimeout: boolean,
 ): Promise<void> {
   const current = await ensureCurrent($)
   if (current === null) return
-  const named = topicAnswer(questions, answers, isIdleTimeout)
+  const named = topicAnswer(questions, dialog?.answers, isIdleTimeout)
   if (named !== undefined) await answerTopic($, current, named)
   const run = runner($)
-  for (const asked of askedQuestions(questions, answers)) {
-    await store.openDecision(
+  for (const asked of askedQuestions(questions, dialog?.answers, dialog?.response)) {
+    const id = await store.openDecision(
       run,
       {
         project: current.project,
@@ -1298,10 +1302,15 @@ async function captureQuestions(
         sessionId,
         status: asked.answer === null ? 'open' : 'resolved',
         resolution: asked.answer,
+        said: asked.said,
       },
       'agent',
       now(),
     )
+    // Not of words that a dialog running out of time gave: the person may not have been done.
+    if (asked.said === null || isIdleTimeout) continue
+    const answered: AsRead = { project: current.project, tracker: '', id, raiser: sessionId, editedAt: null }
+    toSettle = { decisions: [...(toSettle?.decisions ?? []), answered], isTurnOver: false }
   }
   await reload($)
 }
@@ -2292,10 +2301,10 @@ async function followPane($: EngineInterface, id: string): Promise<void> {
 }
 
 /**
- * Names to Claude, once, the decisions it was given several answers to and
- * left open without a word of them in the turn that has ended. One reworded
- * since asks something else, and one the person holds another answer to waits
- * for that. The prompt is the plugin's, not the person's.
+ * Names to Claude, once, the decisions it was given several answers to, or
+ * words of the person's in a dialog, and left open without a word of them in the
+ * turn that has ended. One reworded since asks something else, and one the
+ * person holds another answer to waits for that. The prompt is the plugin's, not the person's.
  * Should a turn have begun meanwhile, it may settle them: its end has them
  * looked at again.
  */
@@ -4240,13 +4249,15 @@ export const register: Register = (on, options) => {
     // the input back, Claude Code asks nobody and gives that as the result, in which it cannot be told from an answer.
     const { answers: filledIn, ...asked } = e
     const result = await next(filledIn === undefined ? e : asked)
+    // The person never saw it, and Claude asks again.
+    if (isMalformed(result)) return result
     const answered = 'deny' in result ? undefined : (result.result as DialogResult)
     const isIdleTimeout = answered?.afkTimeoutMs !== undefined
     // A terminal that is attached to a chat in the background raises nothing, and a dialog's answer does not show in the prompt box.
     if (isAnswered(answered)) noteCome($)
     if (dbPath === null) return result
     try {
-      await captureQuestions($, e.questions, answered?.answers, isIdleTimeout)
+      await captureQuestions($, e.questions, answered, isIdleTimeout)
     } catch (error) {
       await fail($, 'recording questions', error)
     }

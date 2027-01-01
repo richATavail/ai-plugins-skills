@@ -118,7 +118,10 @@ Work with Claude as you do. What it asks you and the beads it creates go into th
   [Asking your trackers](#asking-your-trackers)).
   The ledger never changes a ticket in its tracker.
 - **Decisions put to you in the question dialog**, recorded as resolved with
-  your answer, or open when you left a question unanswered.
+  your answer, or open when you left a question unanswered. Some of Claude Code's
+  dialogs, though not the terminal's, let you write a message in place of picking. The
+  question then stays open with your words, and Claude is reminded to settle it
+  if they decide it.
 - **Decisions raised in prose**, which Claude records with the
   `record_decision` tool the plugin gives it: opened before it asks you,
   resolved or dropped once you answer. It can settle a decision of

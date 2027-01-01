@@ -1347,13 +1347,21 @@ export type NewDecision = {
   // A decision recorded already answered, as a question the dialog put is.
   status: DecisionStatus
   resolution: string | null
+  // What the person wrote of an open one in the dialog that put it, which Claude has read there.
+  said?: string | null
 }
 
-/** Adds a decision under a fresh ID and returns that ID. */
+/**
+ * Adds a decision under a fresh ID and returns that ID. What the person wrote of
+ * it is recorded in the same transaction, as a reply, so that the question is
+ * never there without their words.
+ */
 export async function openDecision(run: Runner, decision: NewDecision, actor: Actor, now: string): Promise<string> {
   return withFreshId('D', async id => {
     const v = literal({ ...decision, id, now, options: json(decision.options) })
     const settled = decision.status === 'open' ? 'NULL' : `json_extract(${v}, '$.now')`
+    const key = { project: decision.project, tracker: '', id }
+    const { said = null } = decision
     await run(`BEGIN IMMEDIATE;
 INSERT INTO items (project, id, ledger_session, kind, title, status, options, resolution, source, session_id,
   created_at, updated_at, settled_at)
@@ -1361,8 +1369,8 @@ VALUES (json_extract(${v}, '$.project'), json_extract(${v}, '$.id'), json_extrac
   json_extract(${v}, '$.title'), json_extract(${v}, '$.status'), json_extract(${v}, '$.options'),
   json_extract(${v}, '$.resolution'), json_extract(${v}, '$.source'), json_extract(${v}, '$.sessionId'),
   json_extract(${v}, '$.now'), json_extract(${v}, '$.now'), ${settled});
-${eventSql({ project: decision.project, tracker: '', id }, decision.title, decision.sessionId, now, actor, 'opened', null)}
-COMMIT;`)
+${eventSql(key, decision.title, decision.sessionId, now, actor, 'opened', null)}
+${said === null ? '' : `${answerSql(key, { kind: 'reply', text: said }, decision.sessionId, now)};\n`}COMMIT;`)
     return id
   })
 }
@@ -1377,12 +1385,34 @@ const isAsRead = (v: string): string => `
       AND e.action = 'edited' AND e.at > COALESCE(json_extract(${v}, '$.editedAt'), ''))`
 
 /**
+ * The SQL that records the person's answer to a decision that is open, without
+ * its closing semicolon; `seen` as in {@link logAnswer}.
+ */
+const answerSql = (key: ItemKey, answer: SentAnswer, sessionId: string, now: string, seen?: { editedAt: string | null }): string => {
+  const v = literal({
+    ...key,
+    editedAt: seen?.editedAt ?? null,
+    action: answer.kind === 'option' ? 'answered' : 'replied',
+    detail: answer.kind === 'option' ? answer.option : answer.text,
+    sessionId,
+    now,
+  })
+
+  return `INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail, delivered)
+SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
+  'person', json_extract(${v}, '$.action'), json_extract(${v}, '$.detail'), 1
+FROM items
+WHERE ${isItem(v)} AND kind = 'decision' AND status = 'open'${seen === undefined ? '' : isAsRead(v)}`
+}
+
+/**
  * Records the answer the person gave in the pane to an open decision, as an
  * `answered` event holding the option or a `replied` one holding the reply's
  * text. The decision itself is left open, since whoever raised it judges
  * whether the answer settles it. The event is written delivered, as it is no
- * {@link Note}: Claude was sent the answer as a prompt of its own, and another
- * agent is given it from the decision until that is settled.
+ * {@link Note}: Claude was sent the answer as a prompt of its own, or read it as
+ * what came of a dialog, and another agent is given it from the decision until
+ * that is settled.
  *
  * `seen`, for an answer no prompt carries with its question, is when the
  * decision had last been edited as the person read it: one reworded since is
@@ -1399,20 +1429,7 @@ export async function logAnswer(
   now: string,
   seen?: { editedAt: string | null },
 ): Promise<boolean> {
-  const v = literal({
-    ...key,
-    editedAt: seen?.editedAt ?? null,
-    action: answer.kind === 'option' ? 'answered' : 'replied',
-    detail: answer.kind === 'option' ? answer.option : answer.text,
-    sessionId,
-    now,
-  })
-  const found = await run(`INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail, delivered)
-SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
-  'person', json_extract(${v}, '$.action'), json_extract(${v}, '$.detail'), 1
-FROM items
-WHERE ${isItem(v)} AND kind = 'decision' AND status = 'open'${seen === undefined ? '' : isAsRead(v)}
-RETURNING item_id;`)
+  const found = await run(`${answerSql(key, answer, sessionId, now, seen)}\nRETURNING item_id;`)
 
   return found.length > 0
 }

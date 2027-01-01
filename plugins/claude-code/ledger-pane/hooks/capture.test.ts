@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { TOPIC_HEADER, TOPIC_QUESTION, askedQuestions, topicAnswer } from './capture.ts'
+import { TOPIC_HEADER, TOPIC_QUESTION, askedQuestions, isMalformed, topicAnswer } from './capture.ts'
 
 describe('questions the dialog put', () => {
   const questions = [
@@ -12,8 +12,8 @@ describe('questions the dialog put', () => {
   // waiting on the person and must stay open in the ledger.
   test('answered questions carry their answer, unanswered ones none', () => {
     expect(askedQuestions(questions, { 'Which store?': 'SQLite' })).toEqual([
-      { title: 'Which store?', options: ['SQLite', 'JSON'], answer: 'SQLite' },
-      { title: 'Which keys?', options: ['r', 'd'], answer: null },
+      { title: 'Which store?', options: ['SQLite', 'JSON'], answer: 'SQLite', said: null },
+      { title: 'Which keys?', options: ['r', 'd'], answer: null, said: null },
     ])
   })
 
@@ -22,6 +22,39 @@ describe('questions the dialog put', () => {
     expect(askedQuestions(questions, undefined).map(one => one.answer)).toEqual([null, null])
     expect(askedQuestions(questions, { 'Which store?': '  ' })[0]?.answer).toBeNull()
   })
+
+  // Written in place of picking, they are on the whole dialog and may ask
+  // something back: they decide nothing, and go where an answer is missing.
+  test('words of their own stand with what was left unanswered', () => {
+    const asked = askedQuestions(questions, { 'Which store?': 'SQLite' }, ' The keys can wait. ')
+    expect(asked.map(({ answer, said }) => [answer, said])).toEqual([['SQLite', null], [null, 'The keys can wait.']])
+    expect(askedQuestions(questions, {}, 'Why ask?').map(({ answer, said }) => [answer, said])).toEqual([[null, 'Why ask?'], [null, 'Why ask?']])
+    expect(askedQuestions(questions, {}, ' \n').map(one => one.said)).toEqual([null, null])
+  })
+
+  // With every question answered, no open one is there to hold them.
+  test('words beside answers to all go with each answer', () => {
+    const asked = askedQuestions(questions, { 'Which store?': 'SQLite', 'Which keys?': 'r' }, 'For now.')
+    expect(asked.map(({ answer, said }) => [answer, said])).toEqual([['SQLite (also wrote: For now.)', null], ['r (also wrote: For now.)', null]])
+  })
+})
+
+describe('a call that Claude Code refuses as malformed', () => {
+  // As Claude Code 2.1.358 gives them. Only the first shows no dialog; of the
+  // others the person saw one, or nobody can tell.
+  for (const [what, outcome, is] of [
+    ['malformed', { isError: true, result: 'InputValidationError: [\n  {\n    "code": "unrecognized_keys"' }, true],
+    ['left with Esc', { isError: true, result: "Error: The user doesn't want to proceed with this tool use. The tool use was rejected" }, false],
+    ['declined in a program of its own', { isError: true, result: 'Error: User declined' }, false],
+    ['failed with nothing stored', { isError: true, result: undefined }, false],
+    ['answered', { result: { questions: [], answers: {} } }, false],
+    ['answered with those very words', { result: 'InputValidationError: none' }, false],
+    ['refused by a hook', { deny: 'InputValidationError: no' }, false],
+  ] as const) {
+    test(`is told from one ${what}`, () => {
+      expect(isMalformed(outcome)).toBe(is)
+    })
+  }
 })
 
 describe('the topic question', () => {

@@ -543,6 +543,74 @@ describe('capture', () => {
     expect(calls.sql.some(sql => sql.includes('INSERT INTO topics'))).toBe(false)
   })
 
+  /** One question of a dialog, with two options. */
+  const asking = (question: string, header: string) => ({
+    question, header, multiSelect: false, options: [{ label: 'SQLite', description: '' }, { label: 'JSON', description: '' }],
+  })
+  /** The scripts that record a question as a decision. */
+  const recordedIn = (calls: { sql: string[] }, title: string) => calls.sql.filter(sql => sql.includes("'decision'") && sql.includes(`"title":"${title}"`) && sql.includes('INSERT INTO items'))
+
+  // Some of Claude Code's dialogs give what was written in place of a pick
+  // apart from the answers. It may ask something back, so it settles nothing.
+  for (const [how, extra, source] of [
+    ['', {}, 'question'],
+    [' and asked for other questions', { followUp: true }, 'question'],
+    [' and the dialog ran out of time', { afkTimeoutMs: 60_000 }, 'timeout'],
+  ] as const) {
+    test(`what the person wrote in place of picking stands with the question${how}`, async ($, on) => {
+      const calls = world(on, empty)
+      on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: { questions: [], answers: {}, response: 'Neither: use Postgres', ...extra } }))
+      await start($)
+
+      await $.tool.call({ tool: 'AskUserQuestion', questions: [asking('Which store?', 'Store')] })
+      const [script, ...others] = recordedIn(calls, 'Which store?')
+      expect(others).toEqual([])
+      expect(script).toMatch(/"status":"open"/)
+      expect(script).toMatch(/"resolution":null/)
+      expect(script).toContain(`"source":"${source}"`)
+      // In the one transaction, so that neither is there without the other.
+      expect(script).toMatch(/"action":"replied","detail":"Neither: use Postgres"/)
+    })
+  }
+
+  test('with one question answered, what the person wrote stands with the other', async ($, on) => {
+    const calls = world(on, empty)
+    on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: { questions: [], answers: { 'Which store?': 'SQLite' }, response: 'Ask me later' } }))
+    await start($)
+
+    await $.tool.call({ tool: 'AskUserQuestion', questions: [asking('Which store?', 'Store'), asking('Which copy?', 'Copy')] })
+    const [store] = recordedIn(calls, 'Which store?')
+    expect(store).toMatch(/"resolution":"SQLite"/)
+    expect(store).not.toContain('Ask me later')
+    const [copy] = recordedIn(calls, 'Which copy?')
+    expect(copy).toMatch(/"status":"open"/)
+    expect(copy).toMatch(/"action":"replied","detail":"Ask me later"/)
+  })
+
+  // Claude Code checks a call before it shows the dialog, and Claude then
+  // sends it again: the first was never a question to the person.
+  test('a question that Claude Code refuses as malformed is not recorded', async ($, on) => {
+    const calls = world(on, empty)
+    on('tool.call', { tool: 'AskUserQuestion' }, () => ({ isError: true, result: 'InputValidationError: [\n  {' }) as never)
+    await start($)
+    const before = calls.sql.length
+
+    await $.tool.call({ tool: 'AskUserQuestion', questions: [asking('Which store?', 'Store')] })
+    expect(calls.sql).toHaveLength(before)
+  })
+
+  // They saw it and left it, so it waits.
+  test('a question left with Esc stays recorded as open', async ($, on) => {
+    const calls = world(on, empty)
+    on('tool.call', { tool: 'AskUserQuestion' }, () => ({ isError: true, result: "Error: The user doesn't want to proceed with this tool use." }) as never)
+    await start($)
+
+    await $.tool.call({ tool: 'AskUserQuestion', questions: [asking('Which store?', 'Store')] })
+    const [script] = recordedIn(calls, 'Which store?')
+    expect(script).toMatch(/"status":"open"/)
+    expect(script).not.toContain('"action":"replied"')
+  })
+
   /** A question of Claude's with the field `answers` already filled in, which is the dialog's to fill. */
   const filledIn = (question: string, header: string, answer: string) => ({
     tool: 'AskUserQuestion' as const,
@@ -3629,6 +3697,48 @@ describe('answering a decision from the pane', () => {
       ledger.rows = () => (ledger.given.length > 0 || ledger.chats.length === 0 ? rows : rows.map(row => JSON.stringify({ ...JSON.parse(row), ...change })))
       const { prompts } = await afterTwo($, on, ledger, words, reason)
       expect(prompts).toHaveLength(1)
+    })
+  }
+
+  // Claude read the words as the dialog's result, but not which decision
+  // holds them, nor that it is open: it is told that once the turn is over.
+  for (const [how, result, settles, isTold] of [
+    ['words of their own', { answers: {}, response: 'Neither' }, false, true],
+    ['words that Claude took as settling it', { answers: {}, response: 'Neither' }, true, false],
+    ['words that they had not sent', { answers: {}, response: 'Neither', afkTimeoutMs: 60_000 }, false, false],
+    ['a pick', { answers: { 'Which way?': '(a) Up' }, response: 'For now' }, false, false],
+    ['nothing', { answers: {} }, false, false],
+  ] as const) {
+    test(`Claude is ${isTold ? 'asked' : 'not asked'} to settle a question of a dialog answered with ${how}`, async ($, on) => {
+      const ledger = waiting()
+      let id: string | null = null
+      const rows = () => (id === null ? [] : [decisionRow(settles ? 'resolved' : 'open', null, id)])
+      const { clock } = lookingAt(on, {
+        ...ledger,
+        sqlite: (sql: string) => {
+          if (sql.includes('INSERT INTO items') && sql.includes('Which way?')) id = /"id":"(D-[0-9A-Z]{4})"/.exec(sql)?.[1] ?? null
+          return sql.includes('FROM items\nWHERE kind IN') ? holding(...rows())(sql) : ledger.sqlite(sql)
+        },
+      })
+      const seen = promptBox(on)
+      on('tool.call', { tool: 'AskUserQuestion' }, () => ({ result: { questions: [], ...result } }))
+      await start($)
+      await begin($)
+      await $.tool.call({
+        tool: 'AskUserQuestion',
+        questions: [{ question: 'Which way?', header: 'Way', multiSelect: false, options: [{ label: '(a) Up', description: '' }, { label: '(b) Down', description: '' }] }],
+      })
+      await clock.advance(LOOK_MS)
+      expect(seen.submitted).toEqual([])
+      await end($)
+      await clock.advance(LOOK_MS)
+      expect(id).not.toBeNull()
+      expect(seen.submitted.map(one => one.text.includes(`still open: ${id}.`))).toEqual(isTold ? [true] : [])
+      // Once, and not as the person's words.
+      expect(seen.submitted.some(one => one.asUser === true)).toBe(false)
+      await end($)
+      await clock.advance(LOOK_MS)
+      expect(seen.submitted).toHaveLength(isTold ? 1 : 0)
     })
   }
 
