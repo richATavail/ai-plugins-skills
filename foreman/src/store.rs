@@ -651,7 +651,7 @@ PRAGMA user_version = 21;
 ",
 	// That a check failed is told by itself from now on where no step says it. So
 	// those that were over before count as told, but for what the steps are still
-	// to say: then the check did not pass since.
+	// to say: then the check did not pass since, nor did the piece go on past it.
 	"
 UPDATE flow_runs SET told_at = COALESCE(ended_at, began_at)
 WHERE told_at IS NULL
@@ -668,7 +668,7 @@ WHERE told_at IS NULL
       WHERE later.project = flow_runs.project
         AND later.piece = flow_runs.piece AND later.id > flow_runs.id
         AND later.step = COALESCE(flow_runs.mends, flow_runs.step)
-        AND later.mends IS NULL AND later.result = 'passed'));
+        AND later.mends IS NULL AND later.result IN ('passed', 'left out')));
 PRAGMA user_version = 22;
 ",
 ];

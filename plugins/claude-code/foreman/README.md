@@ -737,9 +737,10 @@ if_failed = "build"
   on past a step that did not pass, the answer to that says what was found there, unless the session has heard it. If you have it go on in
   the view, the session hears that at its next look.
 - **It hears of a command that failed in the same way,** such as the quick checks: once, with the end of what it printed. Mostly the steps
-  say it. Where they no longer do, since the piece landed, was dropped, was stopped or went on past it, or since the step is done again, the
-  session is told by itself; also where the command still ran as the piece landed, and failed after that. Of one that passed, or passed once
-  it was mended, nothing is said, nor of one that the session stopped. One that you stop in the view is told of once, as stopped by you.
+  say it. Where they no longer do, since the piece landed, was dropped, was stopped or went on past it, the session is told by itself; also
+  where the command still ran as the piece landed, and failed after that. Where the step was done again, only the last time counts: while
+  that runs nothing is said of the earlier failure, nor once it passed, and if it fails too the session hears of that one alone. Of a
+  command that the session stopped nothing is said, and the time before it then counts. One that you stop in the view is told of once, as stopped by you.
 - **A stopped piece goes on by the steps that its kind has now.** So the session can give it another kind, or you can change the workflow:
   what was done of the steps that stay counts. A piece that goes keeps the steps it began with until it is stopped.
 - **The session can have a stopped piece go on with any step,** also with one that only an `if_failed` names. That one gets what the step

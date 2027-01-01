@@ -433,15 +433,21 @@ fn old_checks_of_steps_count_as_told() {
 		);
 	}
 	// It goes by itself, and the check passed after it was mended.
+	// The next one went on past it: 0.14.1 had the session told before that,
+	// and its run counts still.
 	script += "INSERT INTO flow_runs (project, piece, step, job, began_at,
 			ended_at, result)
 			VALUES ('p', 7, 'quick', 1, 1, 10, 'failed'),
-				('p', 7, 'quick', 2, 1, 11, 'passed');
+				('p', 7, 'quick', 2, 1, 11, 'passed'),
+				('p', 8, 'quick', 1, 1, 10, 'failed'),
+				('p', 8, 'quick', NULL, 11, 11, 'left out');
 		INSERT INTO pieces (project, number, session, name, branch, base,
 			kind, rank, created_at)
-			VALUES ('p', 7, 's', 'x', 'x', 'x', 'code', 1, 1);
+			VALUES ('p', 7, 's', 'x', 'x', 'x', 'code', 1, 1),
+				('p', 8, 's', 'x', 'x', 'x', 'code', 1, 1);
 		INSERT INTO flows (project, piece, steps, task, prompt, state,
-			began_at) VALUES ('p', 7, 'quick', 'x', '', 'goes', 1);
+			began_at) VALUES ('p', 7, 'quick', 'x', '', 'goes', 1),
+				('p', 8, 'quick', 'x', '', 'done', 1);
 		PRAGMA user_version = 21;";
 	raw.execute_batch(&script).expect("it is as it was");
 	drop(raw);
@@ -450,7 +456,8 @@ fn old_checks_of_steps_count_as_told() {
 		.read()
 		.prepare(
 			"SELECT piece FROM flow_runs WHERE told_at IS NULL
-				AND result IS NOT 'passed' ORDER BY id",
+				AND job IS NOT NULL AND result IS NOT 'passed'
+			 ORDER BY id",
 		)
 		.expect("it is understood");
 	let open = asked

@@ -80,6 +80,10 @@ const WILL_SPEAK: &str = "(pieces.landed_at IS NULL
 /// heard and the steps will say nothing any more: also those whose job is not
 /// over yet, or that the person stopped, for as long as nobody heard that. `?1`
 /// is the session. One that the session stopped is no news to it.
+///
+/// Only the last try of a step is told of: one before it is old news, also where
+/// the later one passed and no step read that, or still runs. A try whose job did
+/// not come to its own end says nothing of the code, and is no later one.
 const UNTOLD: &str = "FROM flow_runs
 		JOIN jobs ON jobs.id = flow_runs.job
 		JOIN flows USING (project, piece)
@@ -89,7 +93,17 @@ const UNTOLD: &str = "FROM flow_runs
 		AND flow_runs.result IS NOT 'passed'
 		AND NOT (jobs.exit IS 0 AND jobs.ended_by IS NULL)
 		AND jobs.ended_by IS NOT 'session'
-		AND (jobs.ended_by IS NOT 'person' OR jobs.stop_told_at IS NULL)";
+		AND (jobs.ended_by IS NOT 'person' OR jobs.stop_told_at IS NULL)
+		AND NOT EXISTS (SELECT 1 FROM flow_runs AS later
+			LEFT JOIN jobs AS its ON its.id = later.job
+			WHERE later.project = flow_runs.project
+				AND later.piece = flow_runs.piece AND later.id > flow_runs.id
+				AND ((later.mends IS NULL AND later.step
+						= COALESCE(flow_runs.mends, flow_runs.step))
+					OR (later.step = flow_runs.step
+						AND later.mends IS flow_runs.mends))
+				AND (later.ended_at IS NULL OR later.result IS 'passed'
+					OR (its.id IS NOT NULL AND its.ended_by IS NULL)))";
 
 /// That the steps will say how a run ended that a job did: it is open, or counts
 /// still, as it does not where it is done again or passed over.
@@ -2482,15 +2496,6 @@ fn advance(
 					write.execute(
 						"UPDATE workers SET told_at = ?2 WHERE id = ?1",
 						params![run.worker, now.0],
-					)?;
-					// Nor of what a check found before that, which was mended.
-					write.execute(
-						"UPDATE flow_runs SET told_at = ?4
-						 WHERE project = ?1 AND piece = ?2 AND counts
-							AND COALESCE(mends, step) = ?3
-							AND ?5 IS NULL AND job IS NOT NULL
-							AND told_at IS NULL AND ended_at IS NOT NULL",
-						params![project, id.0, run.step, now.0, run.mends],
 					)?;
 				}
 				let ran = lasting(now.seconds_since(run.began_at));

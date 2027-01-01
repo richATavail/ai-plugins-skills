@@ -1884,24 +1884,32 @@ fn a_check_that_ends_after_the_landing_is_told_where_it_failed() {
 	}
 }
 
-/// A check that is done again says nothing of the time before. That one failed is
-/// heard all the same, once: in the answer where the piece goes on past it.
+/// A check that is done again after a stop. That it failed before is heard only
+/// where the piece goes on past it, in the answer: else the later try says how it
+/// stands, and of that one the steps tell, once, should it fail too.
 #[test]
-fn a_check_that_failed_is_told_where_it_is_done_again() {
-	for (from, is_answered) in [("quick", false), ("look", true)] {
-		let site = checked(&faulty(true));
+fn a_check_that_is_done_again_speaks_for_the_time_before() {
+	for (from, is_mended, is_done) in [
+		("quick", true, true),
+		("quick", false, false),
+		("look", true, true),
+	] {
+		let site = checked(&faulty(is_mended));
 		jobs_end(&site);
 		does(&site, "stop");
-		commit(&site.tree, "done.txt", "done");
+		if is_done {
+			commit(&site.tree, "done.txt", "done");
+		}
 		let said = goes_on(&site, Some(from)).expect("it goes on");
 		let answered = said.matches(FAULT).count();
-		assert_eq!(answered, usize::from(is_answered), "{from}: {said}");
+		assert_eq!(answered, usize::from(from == "look"), "{from}: {said}");
 		jobs_end(&site);
 		let all = messages(&site, 4).join("\n");
-		let count = answered + all.matches(FAULT).count();
-		assert_eq!(count, 1, "{from}: {all}");
+		let told = all.matches(FAULT).count();
+		assert_eq!(told, usize::from(!is_done), "{from}: {all}");
+		assert!(!all.contains("The step quick"), "{from}: {all}");
 		let page = site.tool("one", "state", &json!({})).expect("a page");
-		assert!(page.contains("▶ look"), "{from}: {page}");
+		assert_eq!(page.contains("▶ look"), is_done, "{from}: {page}");
 	}
 }
 
@@ -1950,6 +1958,134 @@ fn a_check_that_passed_since_is_not_told_of() {
 		let all = messages(&site, 4).join("\n");
 		assert!(!all.contains(FAULT), "{then}: {all}");
 		assert!(!all.contains("The step quick"), "{then}: {all}");
+	}
+}
+
+/// What a check says of itself is told only where no later try of it says more.
+/// So one that passed since is the end of it, whether the piece ended after that
+/// or before it, and though no step read it; one that fails is told in place of
+/// the first. One that the session stopped says nothing of the code.
+#[test]
+fn of_a_check_done_again_only_the_last_try_is_told() {
+	for (action, is_over, how) in [
+		("landed", true, "passes"),
+		("landed", false, "passes"),
+		("stop", true, "passes"),
+		("drop", true, "passes"),
+		("landed", true, "fails"),
+		("landed", false, "fails"),
+		("landed", false, "taken back"),
+	] {
+		let case = format!("{action} {is_over} {how}");
+		let site = checked(&faulty(true).replace(
+			"echo UNIQUE-fault;",
+			"echo UNIQUE-fault; cat ../try; \
+			 until test -e ../end; do sleep 0.1; done;",
+		));
+		let beside = site.tree.parent().expect("it has one").to_owned();
+		let end = beside.join("end");
+		fs::write(beside.join("try"), "try-one\n").expect("it is written");
+		fs::write(&end, "").expect("it is written");
+		// The first may have looked for its words before they were there.
+		assert_eq!(until(&site, "build mends what quick found"), "", "{case}");
+		fs::remove_file(&end).expect("it was there");
+		fs::write(beside.join("try"), "try-two\n").expect("it is written");
+		if how == "passes" {
+			commit(&site.tree, "done.txt", "done");
+		}
+		ends(&site, "a1", "passed");
+		assert_eq!(until(&site, "▶ quick"), "", "{case}");
+		if is_over {
+			fs::write(&end, "").expect("it is written");
+			jobs_end(&site);
+		}
+		does(&site, action);
+		if !is_over {
+			let before = messages(&site, 3).join("\n");
+			assert!(!before.contains(FAULT), "{case}: {before}");
+			if how == "taken back" {
+				let mut store = site.ground.store();
+				let write = store.write().expect("it is its turn");
+				let now = foreman::text::Moment::now();
+				foreman::stop::ask(&write, 2, Some("one"), now)
+					.expect("it is its own");
+				write.commit().expect("it is kept");
+			} else {
+				fs::write(&end, "").expect("it is written");
+			}
+			jobs_end(&site);
+		}
+		let all = messages(&site, 4).join("\n");
+		let told = usize::from(how != "passes");
+		assert_eq!(all.matches(FAULT).count(), told, "{case}: {all}");
+		assert_eq!(all.matches("The step quick").count(), told, "{case}");
+		let is_second = all.contains("\ntry-two\n");
+		assert_eq!(is_second, how == "fails", "{case}: {all}");
+	}
+}
+
+/// A command that was to mend a check and failed is old news too, once the check
+/// itself has passed.
+#[test]
+fn a_command_that_did_not_mend_is_no_news_once_the_check_passed() {
+	let steps = faulty(true).replacen(
+		"if_failed = \"build\"",
+		"if_failed = \"fix\"",
+		1,
+	) + "[steps.fix]\ncommand = \"echo NO-fix; false\"\n";
+	for is_passed in [true, false] {
+		let site = checked(&steps);
+		jobs_end(&site);
+		// This look reads the check and starts what is to mend it.
+		assert_eq!(news(&site), "");
+		jobs_end(&site);
+		if is_passed {
+			// It stops there, and the session has not heard that yet.
+			views(&site);
+			commit(&site.tree, "done.txt", "done");
+			goes_on(&site, Some("quick")).expect("it goes on");
+			jobs_end(&site);
+		} else {
+			does(&site, "landed");
+		}
+		let all = messages(&site, 4).join("\n");
+		assert_eq!(all.contains("\nNO-fix\n"), !is_passed, "{all}");
+		assert_eq!(all.contains(FAULT), !is_passed, "{all}");
+	}
+}
+
+/// Which runs count as a later try of a check that failed, by what the record
+/// says of them: also one whose job is not noted yet, and one that an agent did
+/// since the settings changed. What mends is a try of its own.
+#[test]
+fn what_counts_as_a_later_try_of_a_check() {
+	for (step, later, is_told) in [
+		// It is just beginning.
+		("'quick', NULL", "'quick', NULL, NULL, NULL", false),
+		// It was stopped as it began, or passed over.
+		("'quick', NULL", "'quick', NULL, 9, 'unknown'", true),
+		("'quick', NULL", "'quick', NULL, 9, 'left out'", true),
+		// An agent did it.
+		("'quick', NULL", "'quick', NULL, 9, 'passed'", false),
+		// What is to mend it says nothing of the check itself.
+		("'quick', NULL", "'fix', 'quick', 9, 'passed'", true),
+		// A command that mends, done again for the same step or another.
+		("'fix', 'quick'", "'fix', 'quick', 9, 'passed'", false),
+		("'fix', 'quick'", "'fix', 'look', 9, 'passed'", true),
+	] {
+		let site = checked(&faulty(false));
+		jobs_end(&site);
+		does(&site, "landed");
+		site.sql(&format!(
+			"UPDATE flow_runs SET (step, mends) = (SELECT {step})
+				WHERE job IS NOT NULL;
+			 INSERT INTO flow_runs (project, piece, began_at, step, mends,
+				ended_at, result)
+				SELECT project, number, 1, {later} FROM pieces;"
+		));
+		let all = messages(&site, 2).join("\n");
+		let count = all.matches(FAULT).count();
+		assert_eq!(count, usize::from(is_told), "{step} {later}: {all}");
 	}
 }
 
