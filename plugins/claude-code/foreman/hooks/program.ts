@@ -63,20 +63,34 @@ const GONE = "foreman's program is no longer where this chat looks for it, as af
  */
 const TOO_OLD = 3
 
+/** What Claude is told in either case. Without it, Claude would try again and again, or wait. */
+const GO_ON_WITHOUT = 'tell them so. Until they have, go on without foreman and do not call its tools. Nothing in its record is lost.'
+
 /**
  * The program of this chat is too old for the record, as when foreman was
  * updated and the chat was not loaded again. Its message is for the person, who
- * alone can mend it; what Claude is told is `FOR_CLAUDE`.
+ * alone can mend it.
  */
 export class TooOld extends Error {
-  constructor() {
-    super('foreman was updated, and does not work in this chat until you type /reload-plugins. Nothing in its record is lost.')
+  /** The same for Claude, who cannot do what the person is told to do. */
+  readonly forClaude: string
+
+  /**
+   * @param isSinceLoad Whether it was so from the first look on: what was only
+   *   just loaded is the newest that is installed, and to load it again alone
+   *   mends nothing.
+   */
+  constructor(isSinceLoad = false) {
+    super(
+      isSinceLoad
+        ? "foreman's record is of a newer foreman than the plugin that this chat was loaded with, so foreman does not work here. Update the plugin foreman first, and then type /reload-plugins in this chat. Nothing in the record is lost."
+        : 'foreman was updated, and does not work in this chat until you type /reload-plugins. Nothing in its record is lost.',
+    )
+    this.forClaude = isSinceLoad
+      ? `foreman's record is of a newer foreman than the plugin that this chat was loaded with. Only the person can mend that, by updating the plugin foreman first and then typing /reload-plugins in this chat: ${GO_ON_WITHOUT}`
+      : `foreman was updated, and the program of this chat is too old for its record. Only the person can mend that, by typing /reload-plugins in this chat: ${GO_ON_WITHOUT}`
   }
 }
-
-/** What Claude is told then: without the last part it would try again and again, or wait. */
-export const FOR_CLAUDE =
-  'foreman was updated, and the program of this chat is too old for its record. Only the person can mend that, by typing /reload-plugins in this chat: tell them so. Until they have, go on without foreman and do not call its tools. Nothing in its record is lost.'
 
 /** The program as `start` runs it, given its arguments and its input. */
 export const programOf =

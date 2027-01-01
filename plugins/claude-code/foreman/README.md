@@ -64,13 +64,14 @@ the folders of the other two are replaced by that; `/foreman-terminal` is needed
 After some updates foreman does not work at all in a chat that was not loaded again, since its program is too old for foreman's record.
 What is in the record is not lost. You are told what to do:
 
-- **A chat that coordinates work** says once that it needs `/reload-plugins`. Claude is told so too when it uses foreman there, and
-  that it is to go on without: only you can type that.
+- **A chat that coordinates work** says once that it needs `/reload-plugins`, in a line that stays in the chat. Claude is told so too
+  when it uses foreman there, and that it is to go on without: only you can type that.
 - **`foreman run` and the other commands** say that their program is too old, and `foreman run` that your command was not run. Type
   `/reload-plugins` in any open chat, and give the command again.
 - **A view that is open** keeps what it last showed, and asks you to close it and open it anew.
 
-If a chat says it again after `/reload-plugins`, the update is not installed yet: run the four commands above first.
+If a chat says after `/reload-plugins`, or as it starts, that foreman is to be updated first, the update is not installed yet: run the
+four commands above, and then type `/reload-plugins` there.
 
 To see what it looks like, take [the tour](../../../docs/tour/README.md). To try the view first, with made-up work and without touching anything of yours, run `foreman/demo.sh` in a checkout of the
 repository; it takes Rust. `foreman/demo.sh --colors` shows it in other colors.
