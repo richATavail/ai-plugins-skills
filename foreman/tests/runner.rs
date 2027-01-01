@@ -974,6 +974,29 @@ fn two_commands_of_a_job_are_added_up_once() {
 	assert!(cpu <= all * 11 / 10, "{cpu} ms of {all} ms");
 }
 
+/// What was let go of is waited for by nobody, so the system never adds its
+/// time to that of the command: only the looks have it.
+#[cfg(unix)]
+#[test]
+fn a_program_that_nobody_waits_for_counts_with_the_cores_it_had() {
+	const LET_GO: &str = "(sh -c 'n=0; while [ $n -lt 600000 ]; do \
+		n=$((n+1)); done; times; : > ../over' &); \
+		while ! [ -e ../over ]; do sleep 0.1; done";
+	let yard = Yard::new();
+	let words = ["--piece", "W-01", "--as", "build", "--", "sh", "-c", LET_GO];
+	let (code, text) = done(&mut yard.runner(&yard.tree, "", &words));
+	assert_eq!(code, 0, "{text}");
+	let jobs = yard.jobs();
+	let said = times_in(Path::new(jobs[0].log.as_deref().expect("it has one")));
+	let [(own, _)] = said[..] else {
+		panic!("`times` was said once: {said:?}");
+	};
+	assert!(own >= 1000, "only {own} ms");
+	// What it did after the last look at it is in none.
+	let cpu = jobs[0].cpu_ms;
+	assert!(cpu >= own / 2, "{cpu} ms of {own} ms");
+}
+
 /// Writes the person's share of memory.
 fn share(yard: &Yard, gb: u32) {
 	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
