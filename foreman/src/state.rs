@@ -1147,40 +1147,6 @@ fn waves_used(
 	Ok(all)
 }
 
-/// Keeps of which open pieces the files are as committed after the last `break`
-/// job in their worktree. Only a look sees that somebody took a fault out by
-/// hand, and the next work there would hide it again.
-fn keep_whole(
-	store: &mut Store,
-	pieces: &[Stood<Piece>],
-	now: Moment,
-) -> Result<()> {
-	let mut whole = Vec::new();
-	for (piece, standing, _) in pieces {
-		// Only where there seem to be no changes, which spares a look at git.
-		if let Some(folder) = &standing.worktree
-			&& standing.changes == 0
-		{
-			let folder = crate::project::written(folder);
-			let found = outcome::whole_since(store.read(), &folder, now)?;
-			whole.extend(found.map(|what| (&piece.session, what)));
-		}
-	}
-	if whole.is_empty() {
-		return Ok(());
-	}
-	let write = store.write()?;
-	for (session, what) in whole {
-		// Two looks may see it at once.
-		write.execute(
-			"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
-			[session, &what],
-		)?;
-	}
-	write.commit()?;
-	Ok(())
-}
-
 /// Looks at a project's work.
 ///
 /// # Errors
@@ -1255,7 +1221,6 @@ pub fn look(
 		let waves = open_waves(store)?;
 		(stood_pieces, stood_waves) = stand_all(pieces, waves);
 	}
-	keep_whole(store, &stood_pieces, now)?;
 	let whose = (&*asker.home, &**project);
 	let workers = worker::with_latest(store.read(), whose, workers)?;
 	let jobs = job::open(store.read())?;

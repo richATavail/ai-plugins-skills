@@ -648,10 +648,18 @@ impl Evidence<'_> {
 	}
 }
 
-/// The last job that ran in a folder itself. One whose session said that it
-/// breaks only a copy put no fault there.
-fn last_in(read: &Connection, folder: &str) -> Result<Option<Job>> {
-	Ok(read
+/// Whether the worktree of a piece may still hold a fault that a `break` job
+/// was run with: it was the last to run there, and the files are not as they are
+/// committed. One whose session said that it breaks only a copy put none there.
+///
+/// # Errors
+/// That the jobs could not be read.
+pub fn may_hold_a_fault(
+	read: &Connection,
+	folder: &str,
+	code: Option<&Code>,
+) -> Result<bool> {
+	let last = read
 		.query_row(
 			&format!(
 				"SELECT {} FROM jobs WHERE folder = ?1 AND began_at IS NOT NULL
@@ -662,131 +670,8 @@ fn last_in(read: &Connection, folder: &str) -> Result<Option<Job>> {
 			[folder],
 			crate::job::job_of,
 		)
-		.optional()?)
-}
-
-/// By what the record keeps that the files were seen as committed after a job.
-/// A number alone would not do: that of a deleted job is given out again.
-fn whole_after(job: &Job) -> String {
-	let began = job.began_at.map_or(0, |it| it.0);
-	format!("whole since job {} of {began}", job.id)
-}
-
-/// Whether the files were seen as committed after a job. Under which session
-/// that stands does not matter, as a piece may change hands.
-fn was_seen_whole(read: &Connection, job: &Job) -> Result<bool> {
-	Ok(read.query_row(
-		"SELECT EXISTS (SELECT 1 FROM told WHERE what = ?1)",
-		[whole_after(job)],
-		|row| row.get(0),
-	)?)
-}
-
-/// Whether every other `break` job of a job's folder was over at a moment: one
-/// at work may put its fault in later.
-fn are_others_over(read: &Connection, job: &Job, at: Moment) -> Result<bool> {
-	Ok(read.query_row(
-		"SELECT NOT EXISTS (SELECT 1 FROM jobs WHERE folder = ?1
-			AND kind = 'break' AND NOT is_in_copy AND began_at IS NOT NULL
-			AND id != ?2 AND (ended_at IS NULL OR ended_at > ?3))",
-		params![job.folder, job.id, at.0],
-		|row| row.get(0),
-	)?)
-}
-
-/// Whether the code of a folder is that of its commit, with no file beside it
-/// that git does not know: such a one may hold a fault too.
-fn is_committed(folder: &Path, code: &Code) -> bool {
-	let commit = code.commit.as_deref();
-	code.untracked.is_empty()
-		&& commit
-			.and_then(|commit| code::of_commit(folder, commit))
-			.is_some_and(|it| it.tree == code.tree)
-}
-
-/// Whether a job shows by its own row that the files were as committed once
-/// `last` was over: that one itself, whose code was the same before and after
-/// it, or one in a copy that came later. What ran on another computer, or while
-/// files changed, shows nothing of this folder.
-fn has_run_whole(read: &Connection, last: &Job) -> Result<bool> {
-	let Some(ended) = last.ended_at else {
-		return Ok(false);
-	};
-	// None from before that end can pass what follows, so none is read.
-	let mut asked = read.prepare_cached(&format!(
-		"SELECT {} FROM jobs WHERE folder = ?1 AND host = ''
-			AND ended_at IS NOT NULL
-			AND (id = ?2 OR is_in_copy AND began_at >= ?3)
-		 ORDER BY id",
-		crate::job::JOB
-	))?;
-	let jobs = asked
-		.query_map(params![last.folder, last.id, ended.0], crate::job::job_of)?
-		.collect::<rusqlite::Result<Vec<_>>>()?;
-	// Many may have run on the same code, and git is asked of each once.
-	let mut seen: Vec<&Code> = Vec::new();
-	for job in &jobs {
-		let (RanOn::Known(code), Some(began)) = (&job.code, job.began_at)
-		else {
-			continue;
-		};
-		if seen.contains(&code) || !are_others_over(read, job, began)? {
-			continue;
-		}
-		if is_committed(Path::new(&job.folder), code) {
-			return Ok(true);
-		}
-		seen.push(code);
-	}
-	Ok(false)
-}
-
-/// What to keep in `told` where the last job in a folder was a `break` that is
-/// over, and the files are as committed now. `None` where that is not so, is not
-/// certain, or is kept already.
-///
-/// The folder is looked at anew: how a piece stands has a folder that git could
-/// not look at as one without changes.
-///
-/// # Errors
-/// That the jobs could not be read.
-pub fn whole_since(
-	read: &Connection,
-	folder: &str,
-	now: Moment,
-) -> Result<Option<String>> {
-	let Some(last) = last_in(read, folder)? else {
-		return Ok(None);
-	};
-	if last.kind != JobKind::Break
-		|| last.ended_at.is_none_or(|it| it > now)
-		|| was_seen_whole(read, &last)?
-		|| !are_others_over(read, &last, now)?
-	{
-		return Ok(None);
-	}
-	let folder = Path::new(folder);
-	let is_whole =
-		code::tree(folder).is_ok_and(|code| is_committed(folder, &code));
-	Ok(is_whole.then(|| whole_after(&last)))
-}
-
-/// Whether the worktree of a piece may still hold a fault that a `break` job
-/// was run with: it was the last to run there, the files are not as they are
-/// committed, and nothing shows that they were since that job.
-///
-/// # Errors
-/// That the jobs could not be read.
-pub fn may_hold_a_fault(
-	read: &Connection,
-	folder: &str,
-	code: Option<&Code>,
-) -> Result<bool> {
-	let last = last_in(read, folder)?;
-	let Some(last) = last.filter(|job| job.kind == JobKind::Break) else {
-		return Ok(false);
-	};
-	if was_seen_whole(read, &last)? {
+		.optional()?;
+	if last.as_ref().is_none_or(|job| job.kind != JobKind::Break) {
 		return Ok(false);
 	}
 	// The files as they are committed hold no fault that was put in to try.
@@ -801,15 +686,10 @@ pub fn may_hold_a_fault(
 	if is_clean {
 		return Ok(false);
 	}
-	// A job does not tell of a file that it left and git does not know. So
-	// while there is one, only a look that found none settles it.
-	if code.untracked.is_empty() && has_run_whole(read, &last)? {
-		return Ok(false);
-	}
 	// Nor do files on which every check passes, where a check did fail with the
 	// fault: that was put into a copy. That something builds says nothing, nor
 	// do quick checks, which may not cover it.
-	let is_caught = last.exit != Some(0);
+	let is_caught = last.is_some_and(|job| job.exit != Some(0));
 	let is_sound: bool = is_caught
 		&& read.query_row(
 			"SELECT EXISTS (SELECT 1 FROM jobs WHERE folder = ?1 AND tree = ?2

@@ -4,8 +4,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.14.4**
 
-- **A job that waits for other programs says what it needs:** whether it waits for memory, cores or both, how much, and how much is kept for foreman's own jobs. Where the need may be only foreman's guess of 8 GB, it says so; `--gb` tells better. What other programs hold is still for you alone, under `m` in the view.
-- **"Its folder may still hold a fault from a `break` job" does not come back with new work** once foreman saw the files as they are committed. Where it cannot be sure, the note stays.
+- **A job that waits for other programs says what it needs:** whether it waits for memory, cores or both, how much, and how much is kept for foreman's own jobs. The need is the one by which it really waits: on a smaller computer, foreman's guess of 8 GB waits for less than that to be free, and a job that takes all cores waits for three quarters of them. Where the need may be only that guess, the line says so; `--gb` tells better. What other programs hold is still for you alone, under `m` in the view.
 
 **New in 0.14.3**
 

@@ -5,7 +5,7 @@
 //! the same rule from the same record. Whoever may, marks itself as running in
 //! the same transaction, so two never take the same room.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, fmt::Write as _};
 
 use rusqlite::{Connection, params};
 
@@ -71,6 +71,25 @@ pub struct Room {
 }
 
 impl Room {
+	/// How much memory has to be really free for a job. A guess counts for less:
+	/// on a small computer it would hold up every new command. The rule and the
+	/// words for whoever waits both go by this and by [`Self::cores_for`].
+	fn free_for(self, job: &Job) -> u64 {
+		let needs = job.expects.min(self.memory);
+		let needs = if job.is_guess {
+			needs.min(self.memory / 6)
+		} else {
+			needs
+		};
+		needs.max(job.held)
+	}
+
+	/// How many cores others have to leave to a job that takes so many. One
+	/// that takes all would always wait, as something always runs.
+	fn cores_for(self, takes: u64) -> u64 {
+		takes.min(self.cores - self.cores / 4)
+	}
+
 	/// Whether there is room for one more beside what these take.
 	fn has(self, taken: (u64, u64), claim: &Claim) -> bool {
 		taken.0.saturating_add(claim.needs) <= self.memory
@@ -98,8 +117,8 @@ struct Real {
 	memory: u64,
 	/// Cores; all where their use is not known.
 	cores: u64,
-	/// The most cores that one waits for.
-	most_cores: u64,
+	/// What foreman's jobs share of all there is.
+	room: Room,
 	/// Whether a job would be ended now for want of memory.
 	is_low: bool,
 }
@@ -118,14 +137,14 @@ impl Real {
 				.free
 				.saturating_add(held)
 				.saturating_sub(used.spared()),
-			most_cores: room.cores - room.cores / 4,
+			room,
 			is_low: used.is_low(),
 		}
 	}
 
 	/// What a job lacks beside what these take.
 	fn lacks(self, taken: (u64, u64), claim: &Claim) -> Option<Lack> {
-		let wants = claim.cores.min(self.most_cores);
+		let wants = self.room.cores_for(claim.cores);
 		let lack = Lack {
 			memory: self.is_low
 				|| taken.0.saturating_add(claim.sure) > self.memory,
@@ -299,21 +318,27 @@ pub fn usual(
 	Ok(rows.next().transpose()?)
 }
 
+/// Whether the need of a job that waits is only foreman's guess: that of a
+/// command which nobody gave a need, and which never passed. The record cannot
+/// tell a `--gb` of just as much from it.
+///
+/// # Errors
+/// That the record could not be read.
+pub(crate) fn is_guess(read: &Connection, job: &Job) -> Result<bool> {
+	Ok(job.began_at.is_none()
+		&& job.ended_at.is_none()
+		&& job.expects == runner::USUAL_BYTES
+		&& usual(read, &job.project, &job.command, &job.host)?.is_none())
+}
+
 /// What the rule sees of a job.
 fn claim_of(read: &Connection, job: &Job, room: Room) -> Result<Claim> {
 	let usual = usual(read, &job.project, &job.command, &job.host)?;
-	let needs = job.expects.min(room.memory).max(job.held);
-	let is_guess = usual.is_none() && job.expects == runner::USUAL_BYTES;
 	Ok(Claim {
 		id: job.id,
 		host: job.host.clone(),
-		needs,
-		// On a small computer a guess would hold up every new command.
-		sure: if is_guess {
-			needs.min(room.memory / 6).max(job.held)
-		} else {
-			needs
-		},
+		needs: job.expects.min(room.memory).max(job.held),
+		sure: room.free_for(job),
 		held: job.held,
 		had: cores_of(job.cpu_ms, job.ran_ms),
 		cores: job.cores.min(room.cores),
@@ -380,8 +405,11 @@ pub(crate) fn used_by_others(lack: &str) -> &str {
 
 /// What a waiting job waits for, in words: `for 2 cores, 1 free`.
 ///
-/// Where others than foreman's jobs use it, the line has what the job needs and
-/// what is kept for foreman's jobs at work, by which the wait can be judged.
+/// Where others than foreman's jobs use it, the line has how much the
+/// rule wants to be free, which may be less than what the job takes, and what
+/// is kept for foreman's jobs at work. By that the wait can be judged. Both
+/// come from the settings, the computer's size and foreman's own jobs.
+///
 /// Whatever else the rule goes by would tell how much the others hold: what is
 /// free, what stays in reserve, and what a job really had of the cores.
 #[must_use]
@@ -410,25 +438,24 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 		}
 		let (mut need, mut kept) = (Vec::new(), Vec::new());
 		if lack.starts_with("memory") {
+			let free = room.free_for(job);
+			let mut words = format!("{} GB", free.div_ceil(1 << 30));
 			// A limit is no guess. Of a `--gb` of just this much the record does
 			// not tell, so the words are true of that as well.
-			let is_guess =
-				job.expects == runner::USUAL_BYTES && job.most_bytes.is_none();
-			need.push(format!(
-				"{} GB{}",
-				needs.div_ceil(1 << 30),
-				if is_guess {
-					" (foreman's guess unless --gb said so; --gb tells better)"
-				} else {
-					""
+			if job.expects == runner::USUAL_BYTES && job.most_bytes.is_none() {
+				if free < job.expects {
+					let _ = write!(words, " of {} GB", job.expects >> 30);
 				}
-			));
+				words += " (foreman's guess unless --gb said so; --gb tells \
+				          better)";
+			}
+			need.push(words);
 			if held > 0 {
 				kept.push(format!("{} GB", held.div_ceil(1 << 30)));
 			}
 		}
 		if lack.ends_with("cores") {
-			need.push(in_cores(wants));
+			need.push(in_cores(room.cores_for(wants)));
 			if cores > 0 {
 				kept.push(in_cores(cores));
 			}
@@ -861,6 +888,82 @@ mod tests {
 		assert_eq!(with(&[cores(1, 0)], &[], used(100, 8)), may);
 		let unknown = used(100, 8).map(|it| Used { cores: None, ..it });
 		assert_eq!(with(&[cores(1, 8)], &[], unknown), may);
+	}
+
+	/// The line names just the figure by which the rule waits: a job begins with
+	/// so much free, and not with a little less.
+	#[test]
+	fn a_job_begins_once_as_much_is_free_as_its_line_says() {
+		let gb = 1_u64 << 30;
+		let settings = Settings {
+			share: Some(24 * gb),
+			cores: Some(12),
+			..Settings::default()
+		};
+		let room = room(&settings);
+		let held = tempfile::tempdir().expect("a folder is made");
+		// What is free in GB, and how many cores others use.
+		let used = |free: u64, cores: u64| Used {
+			total: 24 * gb,
+			free: free * gb,
+			cores: Some(cores * 1000),
+			level: None,
+		};
+		let spared = used(0, 0).spared() / gb;
+		let guess = "(foreman's guess unless --gb said so; --gb tells better)";
+		let (capped, whole) =
+			(format!("4 GB of 8 GB {guess}"), format!("8 GB {guess}"));
+		// What it expects and is held to, its cores, whether the same passed
+		// before, the memory or the cores that it waits for, and the words.
+		let cases = [
+			(8, None, 0, false, (4, 0), capped.as_str()),
+			(8, Some(8), 0, false, (4, 0), "4 GB"),
+			(8, None, 0, true, (8, 0), whole.as_str()),
+			(6, None, 0, false, (6, 0), "6 GB"),
+			(1, None, 5, false, (0, 5), "5 cores"),
+			(1, None, 12, false, (0, 9), "9 cores"),
+		];
+		for (at, (expects, most, cores, is_known, wants, need)) in
+			cases.into_iter().enumerate()
+		{
+			let file = held.path().join(format!("{at}.db"));
+			let mut store = Store::open(&file).expect("opens");
+			let write = store.write().expect("it is written");
+			let insert = "INSERT INTO jobs (project, kind, command, folder,
+				expects, most_bytes, cores, is_alone, most_seconds, asked_at,
+				runner, ended_at, exit)
+				VALUES ('p', 'build', 'x', '/', ?1, ?2, ?3, 0, 1, 1, 'r', ?4,
+				?5)";
+			let bytes = |count: u64| i64::try_from(count * gb).expect("fits");
+			let cores = i64::from(cores);
+			let (expects, most) = (bytes(expects), most.map(bytes));
+			let row = params![expects, most, cores, None::<i64>, None::<i64>];
+			write.execute(insert, row).expect("it is there");
+			if is_known {
+				let row = params![expects, most, cores, 1, 0];
+				write.execute(insert, row).expect("it is there");
+			}
+			write.commit().expect("it is kept");
+			let mut look = |free, others| {
+				let used = Some(used(free, others));
+				let turn =
+					take_turn(&mut store, (1, "r"), room, used, Moment(1))
+						.expect("it is told");
+				let job = job::find(store.read(), 1).expect("it is there");
+				(turn, job)
+			};
+			// As much as does, and a little less.
+			let (just, short) = if wants.1 == 0 {
+				((spared + wants.0, 0), (spared + wants.0 - 1, 0))
+			} else {
+				((24, 12 - wants.1), (24, 13 - wants.1))
+			};
+			let (turn, job) = look(short.0, short.1);
+			assert_eq!(turn, Turn::Busy, "{need}");
+			let said = waits_for(&job, &[], &settings);
+			assert!(said.ends_with(&format!(": needs {need}")), "{said}");
+			assert_eq!(look(just.0, just.1).0, Turn::Its, "{need}");
+		}
 	}
 
 	#[test]

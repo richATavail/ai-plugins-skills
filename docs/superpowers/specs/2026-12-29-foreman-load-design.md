@@ -57,6 +57,8 @@ waits reads:
 > waits for memory that other programs hold: needs 6 GB, beside 12 GB kept for
 > foreman's jobs at work
 
+The need is the figure that the rule below really waits for, so of a guess, or
+of a job that takes all cores, it may be less than what the job takes.
 No project, session, program or command is named, and not how much others use.
 
 This keeps projects from being mixed up. It is not a lock: an agent that may run

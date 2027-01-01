@@ -301,8 +301,7 @@ also prints the log's last 40 lines.
 - **A job starts only once it is known** to the record and to a guard, a small process that ends it if
   the runner is killed.
 - **Where a `break` job was the last to run,** its worktree may still hold the fault. The piece says
-  so until a job of another kind has run there or the files were seen as they are committed, by a look
-  of foreman's or by a job that ran on them. New work there does not bring it back.
+  so until a job of another kind has run there or the files are as they were before.
 - If the guard is gone as well, the next use of the program ends what is left. It makes sure that
   they are the same processes: by their start as well as their numbers, and by the start of the
   computer.

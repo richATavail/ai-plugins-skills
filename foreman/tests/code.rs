@@ -29,6 +29,7 @@ fn passed(kind: JobKind, part: Option<&str>, code: &Code) -> Job {
 		folder: String::new(),
 		host: String::new(),
 		expects: 0,
+		is_guess: false,
 		is_alone: false,
 		is_in_copy: false,
 		most_bytes: None,

@@ -59,8 +59,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// - `landings` has what each landing lacked: null until somebody looked, and
 ///   empty where all was there.
 /// - `told` has what a session was told once: of what it took over, of full
-///   checks of a commit that is behind, and of agents compacted often; and of
-///   which `break` job its piece's files were seen as committed afterwards.
+///   checks of a commit that is behind, and of agents compacted often.
 /// - `happened` has what the person can look back on.
 const SCHEMA: &str = "
 CREATE TABLE sessions (
