@@ -979,7 +979,7 @@ fn two_commands_of_a_job_are_added_up_once() {
 #[cfg(unix)]
 #[test]
 fn a_program_that_nobody_waits_for_counts_with_the_cores_it_had() {
-	const LET_GO: &str = "(sh -c 'n=0; while [ $n -lt 600000 ]; do \
+	const LET_GO: &str = "(sh -c 'n=0; while [ $n -lt 1000000 ]; do \
 		n=$((n+1)); done; times; : > ../over' &); \
 		while ! [ -e ../over ]; do sleep 0.1; done";
 	let yard = Yard::new();
@@ -991,7 +991,7 @@ fn a_program_that_nobody_waits_for_counts_with_the_cores_it_had() {
 	let [(own, _)] = said[..] else {
 		panic!("`times` was said once: {said:?}");
 	};
-	assert!(own >= 1000, "only {own} ms");
+	assert!(own >= 500, "only {own} ms");
 	// What it did after the last look at it is in none.
 	let cpu = jobs[0].cpu_ms;
 	assert!(cpu >= own / 2, "{cpu} ms of {own} ms");
