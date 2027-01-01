@@ -1407,7 +1407,7 @@ fn join(
 
 /// How long a job still waits for what others than foreman's jobs use.
 struct Patience {
-	/// Measures that use; `None` where it does not count.
+	/// Measures that use; `None` where it never counts.
 	gauge: Option<Gauge>,
 	/// How long it waits for that at most.
 	most: Duration,
@@ -1418,12 +1418,15 @@ struct Patience {
 }
 
 impl Patience {
-	/// That of a job that waits so many minutes at most. Where it `wants_cores`,
-	/// their use is measured for a moment, or it would not be known at first.
+	/// That of a job that waits so many minutes at most; `None` for one that
+	/// needs nothing of this computer. Where it `wants_cores`, their use is
+	/// measured for a moment, or it would not be known at first.
 	fn new(minutes: Option<u64>, wants_cores: bool) -> Self {
+		let gauge = minutes
+			.filter(|&it| it > 0 || processes::HAS_LEVEL)
+			.and_then(|_| Gauge::new());
 		let minutes = minutes.unwrap_or(0);
-		let gauge = (minutes > 0).then(Gauge::new).flatten();
-		if gauge.is_some() && wants_cores {
+		if gauge.is_some() && minutes > 0 && wants_cores {
 			thread::sleep(MEASURED);
 		}
 		Self {
@@ -1437,18 +1440,41 @@ impl Patience {
 	/// How much of the computer is in use; `None` where that does not count, or
 	/// no longer.
 	fn used(&mut self) -> Option<Used> {
-		if self.waited >= self.most {
+		if self.is_over() && !processes::HAS_LEVEL {
 			return None;
 		}
-		self.gauge.as_mut().map(Gauge::look)
+		let used = self.gauge.as_mut()?.look();
+		self.counts(used)
 	}
 
-	/// Counts the time that it waits for others, and no other.
+	/// Whether it has waited as long as it does.
+	fn is_over(&self) -> bool {
+		self.waited >= self.most
+	}
+
+	/// What of the use counts for it: once it has waited long enough, only that
+	/// it would be ended for want of memory, which no patience changes.
+	fn counts(&self, used: Used) -> Option<Used> {
+		if !self.is_over() {
+			return Some(used);
+		}
+		used.is_low().then_some(Used {
+			cores: None,
+			..used
+		})
+	}
+
+	/// Counts the time that it waits for others, and no other. A shortage of
+	/// memory is waited out anyway, and what it waited for before is then looked
+	/// at once more: a job that begins without it has to say so.
 	fn count(&mut self, turn: line::Turn) {
 		let now = Instant::now();
 		if let Some(since) = self.since.take() {
 			// Not while the computer sleeps.
 			self.waited += (now - since).min(MOST_PASSED);
+		}
+		if turn == line::Turn::Low {
+			self.waited = self.waited.min(self.most.saturating_sub(TELL));
 		}
 		self.since = (turn == line::Turn::Busy).then_some(now);
 	}
@@ -2550,8 +2576,91 @@ mod tests {
 		patience.count(line::Turn::Busy);
 		assert_eq!(patience.waited, waited);
 		patience.waited = patience.most;
-		assert_eq!(patience.used(), None);
-		assert_eq!(Patience::new(Some(0), true).used(), None);
+		// A Mac without memory is another matter.
+		let counts = |used: Option<Used>| used.is_some_and(|it| !it.is_low());
+		assert!(!counts(patience.used()));
+		assert!(!counts(Patience::new(Some(0), true).used()));
 		assert_eq!(Patience::new(None, true).used(), None);
+	}
+
+	/// Begun anyway, a job would only be ended; and the use of the cores keeps
+	/// none waiting for longer than it says.
+	#[test]
+	fn no_patience_is_enough_while_a_job_would_be_ended() {
+		let used = |free, level| Used {
+			total: 120,
+			free,
+			cores: Some(9000),
+			level,
+		};
+		let still_counts = |used| Patience::new(None, false).counts(used);
+		let low = used(19, Some(2));
+		let still = Used { cores: None, ..low };
+		assert_eq!(still_counts(low), Some(still));
+		assert!(still_counts(used(19, Some(4))).is_some());
+		assert_eq!(still_counts(used(20, Some(4))), None);
+		assert_eq!(still_counts(used(20, Some(2))), None);
+		assert_eq!(still_counts(used(0, Some(1))), None);
+		assert_eq!(still_counts(used(0, None)), None);
+	}
+
+	/// What a job waited for is told as it begins without it, by what the record
+	/// says then. A shortage has another word there, so it must not be what a
+	/// job's patience ends in.
+	#[test]
+	fn a_shortage_in_between_uses_up_no_patience() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let mut store = Store::open(&held.path().join("x.db")).expect("opens");
+		let write = store.write().expect("it is written");
+		write
+			.execute(
+				"INSERT INTO jobs (id, project, kind, command, folder, expects,
+				is_alone, most_seconds, asked_at, runner)
+				VALUES (1, 'p', 'build', 'x', '/', 40, 0, 1, 1, 'r')",
+				[],
+			)
+			.expect("it is there");
+		write.commit().expect("it is kept");
+		let room = line::Room {
+			memory: 100,
+			cores: 8,
+		};
+		let mut look = |patience: &mut Patience, free| {
+			let used = patience.counts(Used {
+				total: 120,
+				free,
+				cores: None,
+				level: Some(2),
+			});
+			let turn =
+				line::take_turn(&mut store, (1, "r"), room, used, Moment(1))
+					.expect("it is told");
+			patience.count(turn);
+			let job = job::find(store.read(), 1).expect("it is there");
+			(turn, job.busy.unwrap_or_default())
+		};
+		let most = Duration::from_secs(60);
+		let mut patience = Patience {
+			gauge: None,
+			most,
+			waited: Duration::ZERO,
+			since: None,
+		};
+		let busy = (line::Turn::Busy, "memory".to_owned());
+		let low = (line::Turn::Low, "memory to come free".to_owned());
+		assert_eq!(look(&mut patience, 45), busy);
+		assert_eq!(look(&mut patience, 19), low);
+		assert!(patience.since.is_none(), "this time does not count");
+		// It had waited long enough just as the shortage began.
+		patience.waited = most;
+		assert_eq!(look(&mut patience, 19), low);
+		assert_eq!(look(&mut patience, 45), busy);
+		patience.waited = most;
+		let begun = (line::Turn::Its, "memory".to_owned());
+		assert_eq!(
+			look(&mut patience, 45),
+			begun,
+			"it says for what it waited"
+		);
 	}
 }

@@ -250,7 +250,8 @@ pub struct Job {
 	/// How long its processes had a core, all together, in milliseconds.
 	pub cpu_ms: u64,
 	/// What it waits for, or waited for to the end of its patience, because
-	/// something that is not foreman's uses it: `memory`, `cores`.
+	/// something that is not foreman's uses it: `memory`, `cores`. `memory to
+	/// come free` where a job would be ended for want of it.
 	pub busy: Option<String>,
 	/// How many commands it has, one after another.
 	pub steps: u64,

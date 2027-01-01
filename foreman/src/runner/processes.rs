@@ -337,31 +337,48 @@ pub const fn reserve(total: u64) -> u64 {
 	total / 12
 }
 
-/// How long macOS has to warn that memory is short before a job is ended for
-/// it: a small Mac warns now and then for a moment, and copes. As long nobody
-/// else is ended after one was, since every runner waits for itself and the
-/// system needs a while to see what became free.
+/// How much is to stay free while macOS warns that memory is short, or calls it
+/// critical. It is more than [`reserve`], since macOS keeps files at hand in
+/// some of the memory even then, a seventh of it or so, and rather compresses
+/// what programs hold: what counts as free hardly falls to a twelfth, however
+/// short memory is.
+const fn reserve_warned(total: u64) -> u64 {
+	total / 6
+}
+
+/// How long macOS has to warn that memory is short, and little be free, before
+/// a job is ended for it: a small Mac warns now and then for a moment, and
+/// copes. As long nobody else is ended after one was, since every runner waits
+/// for itself and the system needs a while to see what became free.
 pub const WARNED: Duration = Duration::from_secs(10);
 
-/// Since when macOS warns that memory is short.
-#[cfg(any(target_os = "macos", test))]
+/// Since when macOS warns that memory is short, and little is free.
 #[derive(Debug, Default)]
 struct Warning(Option<Instant>);
 
-#[cfg(any(target_os = "macos", test))]
 impl Warning {
-	/// Whether memory is so short now that a job has to end, by what macOS
-	/// calls it: 1 is as usual, 2 a warning, and 4 that it is critical, which
-	/// is not waited out.
-	fn is_low(&mut self, level: i32, now: Instant) -> bool {
-		if level < 2 {
+	/// Whether memory is so short now that a job has to end. Where the system
+	/// has no word for it, only what is free counts.
+	fn is_low(&mut self, used: Used, now: Instant) -> bool {
+		let Some(level) = used.level else {
+			return used.free < used.spared();
+		};
+		if !used.is_low() {
 			self.0 = None;
 			return false;
 		}
 		let since = *self.0.get_or_insert(now);
-		level >= 4 || now.duration_since(since) >= WARNED
+		level >= CRITICAL || now.duration_since(since) >= WARNED
 	}
 }
+
+/// From which level on macOS warns that memory is short; 1 is as usual.
+const WARNS: i32 = 2;
+
+/// From which level on macOS calls that critical. It is not waited out, but is
+/// no reason by itself either: macOS says so for a while after a large program
+/// is over.
+const CRITICAL: i32 = 4;
 
 /// What macOS says of how short memory is; `None` where it does not.
 #[cfg(target_os = "macos")]
@@ -374,6 +391,29 @@ fn level() -> Option<i32> {
 		CtlValue::U32(level) => i32::try_from(level).ok(),
 		_ => None,
 	}
+}
+
+/// What a file says in place of macOS, for the tests, since no computer is to be
+/// filled for them: the level, and how many hundredths of all memory are free,
+/// such as `4 10`.
+#[cfg(target_os = "macos")]
+fn told_by_file() -> Option<(i32, u64)> {
+	if !cfg!(debug_assertions) {
+		return None;
+	}
+	let file = std::env::var_os("FOREMAN_TEST_LEVEL")?;
+	let told = std::fs::read_to_string(file).ok()?;
+	let (level, free) = told.split_once(' ')?;
+	Some((level.parse().ok()?, free.parse().ok()?))
+}
+
+/// Whether the system has a word for how short memory is.
+pub const HAS_LEVEL: bool = cfg!(target_os = "macos");
+
+/// No other system has such a word.
+#[cfg(not(target_os = "macos"))]
+const fn level() -> Option<i32> {
+	None
 }
 
 /// Over how long the use of the cores is averaged, so that a short peak holds
@@ -390,6 +430,49 @@ pub struct Used {
 	/// How many thousandths of a core are in use; `None` until that was measured
 	/// over some time.
 	pub cores: Option<u64>,
+	/// What macOS says of how short memory is; `None` where the system does not
+	/// say.
+	pub level: Option<i32>,
+}
+
+impl Used {
+	/// What the system tells of its memory, as last looked at, beside so much
+	/// use of the cores.
+	fn of(system: &System, cores: Option<u64>) -> Self {
+		let used = Self {
+			total: system.total_memory(),
+			free: free(system),
+			cores,
+			level: level(),
+		};
+		#[cfg(target_os = "macos")]
+		if let Some((level, free)) = told_by_file() {
+			return Self {
+				free: used.total / 100 * free,
+				level: Some(level),
+				..used
+			};
+		}
+		used
+	}
+
+	/// How much memory has to stay free as things are. This one number says both
+	/// whether a job may start and whether one has to end: with two, a job would
+	/// be started only to be ended.
+	#[must_use]
+	pub const fn spared(self) -> u64 {
+		match self.level {
+			Some(WARNS..) => reserve_warned(self.total),
+			_ => reserve(self.total),
+		}
+	}
+
+	/// Whether macOS warns that memory is short or calls it critical, and little
+	/// is free. A job is ended for that, so none is started while it is so.
+	#[must_use]
+	pub const fn is_low(self) -> bool {
+		matches!(self.level, Some(WARNS..)) && self.free < self.spared()
+	}
 }
 
 /// Measures how much of the computer is in use.
@@ -445,11 +528,7 @@ impl Gauge {
 				is_wanted
 			});
 		}
-		Used {
-			total: self.system.total_memory(),
-			free: free(&self.system),
-			cores: average(&self.seen),
-		}
+		Used::of(&self.system, average(&self.seen))
 	}
 }
 
@@ -493,7 +572,6 @@ pub struct Family {
 	/// Whether the computer has almost no memory left.
 	pub is_low: bool,
 	/// Since when the system itself says so.
-	#[cfg(target_os = "macos")]
 	warning: Warning,
 	/// How long each of its processes had a core as last seen, in
 	/// milliseconds, also of those that are over; by number and start.
@@ -525,27 +603,9 @@ impl Family {
 			mark: format!("{MARK}={mark}"),
 			others: BTreeSet::new(),
 			is_low: false,
-			#[cfg(target_os = "macos")]
 			warning: Warning::default(),
 			had_core: BTreeMap::new(),
 		})
-	}
-
-	/// Whether memory is short, by the system's own word: how much is free says
-	/// little on a Mac, which copes for long by compressing what is held.
-	#[cfg(target_os = "macos")]
-	fn is_short(&mut self) -> bool {
-		level().map_or_else(
-			|| free(&self.system) < reserve(self.system.total_memory()),
-			|level| self.warning.is_low(level, Instant::now()),
-		)
-	}
-
-	/// Whether less of the memory is left than what keeps all of the computer
-	/// from suffering.
-	#[cfg(not(target_os = "macos"))]
-	fn is_short(&self) -> bool {
-		free(&self.system) < reserve(self.system.total_memory())
 	}
 
 	/// Looks which are there now, and gives how much memory they hold, in
@@ -560,7 +620,8 @@ impl Family {
 				.without_tasks(),
 		);
 		self.system.refresh_memory();
-		self.is_low = self.is_short();
+		let used = Used::of(&self.system, None);
+		self.is_low = self.warning.is_low(used, Instant::now());
 		self.ask_strays();
 		let all = self.system.processes();
 		let mut members: BTreeMap<u32, Member> = BTreeMap::new();
@@ -967,21 +1028,82 @@ fn most_held(
 mod tests {
 	use super::*;
 
+	/// So much of 120 is free, and macOS says this of it.
+	fn used(free: u64, level: Option<i32>) -> Used {
+		Used {
+			total: 120,
+			free,
+			cores: None,
+			level,
+		}
+	}
+
 	#[test]
 	fn a_short_warning_ends_no_job() {
 		let begun = Instant::now();
 		let at = |seconds| begun + Duration::from_secs(seconds);
 		let mut warning = Warning::default();
-		assert!(!warning.is_low(1, at(0)));
-		assert!(!warning.is_low(2, at(1)));
-		assert!(!warning.is_low(2, at(10)));
+		let mut is_low =
+			|level, seconds| warning.is_low(used(5, Some(level)), at(seconds));
+		assert!(!is_low(1, 0));
+		assert!(!is_low(2, 1));
+		assert!(!is_low(2, 10));
 		// It is over, and the next one counts from its own beginning.
-		assert!(!warning.is_low(1, at(11)));
-		assert!(!warning.is_low(2, at(12)));
-		assert!(!warning.is_low(2, at(21)));
-		assert!(warning.is_low(2, at(22)));
-		assert!(!warning.is_low(1, at(23)));
-		assert!(warning.is_low(4, at(24)), "that is not waited out");
+		assert!(!is_low(1, 11));
+		assert!(!is_low(2, 12));
+		assert!(!is_low(2, 21));
+		assert!(is_low(2, 22));
+		assert!(!is_low(1, 23));
+		assert!(is_low(4, 24), "that is not waited out");
+	}
+
+	/// macOS goes on warning for minutes after a large program is over, or
+	/// calls memory critical, since what it compressed comes back only as it is
+	/// used.
+	#[test]
+	fn with_much_free_no_word_of_macos_ends_a_job() {
+		let begun = Instant::now();
+		let at = |seconds| begun + Duration::from_secs(seconds);
+		let mut warning = Warning::default();
+		for seconds in 0..600 {
+			let level = if seconds % 60 < 30 { 2 } else { 4 };
+			assert!(!warning.is_low(used(20, Some(level)), at(seconds)));
+		}
+		// The ten seconds count from when little was free, and anew each time.
+		assert!(!warning.is_low(used(19, Some(2)), at(600)));
+		assert!(!warning.is_low(used(19, Some(2)), at(609)));
+		assert!(!warning.is_low(used(20, Some(2)), at(610)));
+		assert!(!warning.is_low(used(19, Some(2)), at(611)));
+		assert!(warning.is_low(used(19, Some(2)), at(621)));
+		// Critical is not waited out, but is no reason by itself either.
+		assert!(!warning.is_low(used(20, Some(4)), at(622)));
+		assert!(warning.is_low(used(19, Some(4)), at(623)));
+	}
+
+	/// As on Linux and Windows, where less than a twelfth ends one at once.
+	#[test]
+	fn without_a_word_of_the_system_what_is_free_decides() {
+		let mut warning = Warning::default();
+		let now = Instant::now();
+		assert!(!warning.is_low(used(10, None), now));
+		assert!(warning.is_low(used(9, None), now));
+		assert!(!used(0, None).is_low(), "and starts go as they did");
+	}
+
+	/// With two measures, a job is started only to be ended.
+	#[test]
+	fn what_ends_a_job_keeps_the_next_from_starting() {
+		let now = Instant::now();
+		for level in [1, 2, 4] {
+			for free in 0..=120 {
+				let used = used(free, Some(level));
+				let mut warning = Warning::default();
+				let _ = warning.is_low(used, now);
+				let ends = warning.is_low(used, now + WARNED);
+				assert_eq!(ends, used.is_low(), "{used:?}");
+				assert_eq!(ends, level > 1 && free < 20, "{used:?}");
+			}
+		}
 	}
 
 	/// The name and the kind of the number are macOS's, and may change.
