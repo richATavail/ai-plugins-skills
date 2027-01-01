@@ -1732,12 +1732,10 @@ fn jobs_take_turns_and_a_place_is_kept_for_who_comes_back() {
 	assert!(jobs[1].has_passed() && jobs[2].has_passed(), "{jobs:#?}");
 }
 
-/// Two jobs for no piece are the same work only in the same folder: another has
-/// other code, so its job neither takes the place of this one nor is named as
-/// one too many.
-#[test]
-fn jobs_for_no_piece_in_two_folders_are_not_the_same_work() {
-	let yard = Yard::new();
+/// Two jobs are the same work only in the same folder, whatever they are for:
+/// another has other code, as a reviewer's copy has, so its job neither takes the
+/// place of this one nor is named as one too many.
+fn two_folders_are_two_works(yard: &Yard, named: &[&str], own: &Path) {
 	let mut first = yard
 		.act("stay first", &["--as", "build", "--alone"])
 		.spawn()
@@ -1745,10 +1743,13 @@ fn jobs_for_no_piece_in_two_folders_are_not_the_same_work() {
 	yard.until("runs", |jobs| {
 		jobs.first().is_some_and(|job| job.process.is_some())
 	});
-	let root = yard.ground.root.clone();
-	let other = yard.ground.worktree("other");
+	// At the same commit, as such a copy may be.
+	let other = yard.ground.folder.join("copy");
+	let path = other.to_str().expect("it is text");
+	git(own, &["worktree", "add", "-q", "--detach", path]);
 	let wait = |folder: &Path| {
-		let words = ["--as", "quick", "--", "git", "status"];
+		let end = ["--as", "quick", "--", "git", "status"];
+		let words = [named, &end].concat();
 		let mut run = yard.runner(folder, "", &words);
 		let before = yard.jobs().len();
 		let run = run.env("CLAUDE_CODE_SESSION_ID", "one").spawn();
@@ -1762,13 +1763,13 @@ fn jobs_for_no_piece_in_two_folders_are_not_the_same_work() {
 		});
 		run
 	};
-	let mut lost = wait(&root);
+	let mut lost = wait(own);
 	let elsewhere = wait(&other);
-	let again = wait(&root);
+	let again = wait(own);
 	kill(&mut lost);
 	let late = wait(&other);
 	let jobs = yard.jobs();
-	let real = foreman::project::real(&root).expect("it is there");
+	let real = foreman::project::real(own).expect("it is there");
 	assert_eq!(jobs[1].folder, real, "its place is not taken");
 	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id IN (1, 2)");
 	first.wait().expect("it ends");
@@ -1781,6 +1782,29 @@ fn jobs_for_no_piece_in_two_folders_are_not_the_same_work() {
 	assert!(!said[0].contains(same), "{}", said[0]);
 	assert!(said[1].contains("already: 2."), "{}", said[1]);
 	assert!(said[2].contains("already: 3."), "{}", said[2]);
+}
+
+#[test]
+fn jobs_for_no_piece_in_two_folders_are_not_the_same_work() {
+	let yard = Yard::new();
+	two_folders_are_two_works(&yard, &[], &yard.ground.root);
+}
+
+#[test]
+fn jobs_for_a_piece_in_two_folders_are_not_the_same_work() {
+	let yard = Yard::new();
+	two_folders_are_two_works(&yard, &["--piece", "W-1"], &yard.tree);
+}
+
+#[test]
+fn jobs_for_a_wave_in_two_folders_are_not_the_same_work() {
+	let yard = Yard::new();
+	let wave = yard.ground.worktree("wave");
+	commit(&wave, "wave.txt", "x");
+	let start = json!({"action": "start_wave", "name": "1227",
+		"branch": "wave", "worktree": wave});
+	yard.tool("piece", start);
+	two_folders_are_two_works(&yard, &["--wave", "1227"], &wave);
 }
 
 /// A session takes back a job of its own work, in line or running, and nobody

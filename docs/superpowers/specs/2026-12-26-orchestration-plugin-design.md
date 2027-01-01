@@ -274,7 +274,7 @@ also prints the log's last 40 lines.
   result reads "code not confirmed",** unless the command prints `foreman-code: <commit or tree>`
   there, since the code on the other computer may be other than the code here.
 - **A place in line outlives its agent.** If a waiting job's process ends, its place is kept for
-  15 minutes for the same command of the same piece.
+  15 minutes for the same command of the same piece in the same folder: another has other code.
 - Claude runs a job in the background, and Claude Code wakes the agent when it ends. Nothing
   polls.
 - **Reviewers build too.** Their plugin needs to know nothing of this: the person's own

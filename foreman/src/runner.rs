@@ -1297,9 +1297,9 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 }
 
 /// Takes a place in line: the one that was kept for the same command of the
-/// same piece, or a new one at the end. Without a piece or a wave, only what is
-/// in the same folder is the same work: another has other code. This process
-/// stands for its runner until that is started.
+/// same work in the same folder, or a new one at the end. Whatever it is for,
+/// what is in another folder is other work, since that has other code. This
+/// process stands for its runner until that is started.
 fn join(
 	store: &mut Store,
 	plan: &Plan,
@@ -1318,8 +1318,8 @@ fn join(
 	let mut asked = write.prepare(
 		"SELECT id FROM jobs WHERE project = ?1 AND piece IS ?2
 			AND wave IS ?3 AND kind = ?4 AND part IS ?5 AND command = ?6
-			AND host = ?7 AND began_at IS NULL AND ended_at IS NULL
-			AND (piece IS NOT NULL OR wave IS NOT NULL OR folder = ?8)
+			AND host = ?7 AND folder = ?8
+			AND began_at IS NULL AND ended_at IS NULL
 		 ORDER BY asked_at, id",
 	)?;
 	let same: Vec<i64> = asked

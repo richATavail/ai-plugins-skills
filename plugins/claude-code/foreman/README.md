@@ -474,7 +474,7 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 - Any other job has 3 hours, or `--minutes`, which counts what the command builds first, and not the time in line.
 - **`foreman stop 197`** has a session take back a job that it or one of its workers ordered, or that is of its own work, in line or
   running; `foreman stop 81 82 83` takes back several. It is told when a full run still waits though its branch has newer commits, and
-  when it orders a command that already waits for the same work in a job that it could stop.
+  when it orders a command that already waits for the same work, in the same folder, in a job that it could stop.
 - **You stop any job with `x` in the view.** Each has its number there, so that you and Claude can name the same one: "stop job 81". The
   box shows five at once, those that run first; go down in it for the others.
 - **foreman says early which quick checks the code lacks:** before full checks and those on another system, as a review of the piece
@@ -741,7 +741,8 @@ if_failed = "build"
   works. Only what Claude Code still counts as the worker's own holds the step, and not a job of foreman that the worker handed over or was let go
   from. foreman cannot tell that from a command that waits for input for ever, so it ends neither the step nor the command. A minute after the
   worker's words the session is told once: whether it ended with `passed` or `failed`, what still runs and for how long, where Claude Code says so,
-  and what it can do. If the worker ends its turn again and a command of it still runs, the session is told again.
+  and what it can do. If the worker ends its turn again and a command of it still runs, the session is told again. Of a worker that Claude
+  Code calls blocked it hears only that the worker waits for you.
 - **A worker that stopped without that line,** and that Claude Code still calls working, counts as over after five minutes with nothing of it
   running. They count from its last words, or from the end of the last thing it had running, whichever is later.
 - **foreman merges nothing.** After the last step the session is told that the piece is ready. If the piece lands before that, its steps end
