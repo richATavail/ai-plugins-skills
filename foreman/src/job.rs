@@ -213,7 +213,9 @@ pub struct Job {
 	pub command: String,
 	/// The folder it runs in.
 	pub folder: String,
-	/// The other computer it is on; empty for this one.
+	/// The name it was given with `--on`, for whose system its result counts;
+	/// empty without one. Whether it runs there is another question:
+	/// [`Self::is_here`].
 	pub host: String,
 	/// How much memory it expects to hold, in bytes.
 	pub expects: u64,
@@ -239,7 +241,9 @@ pub struct Job {
 	/// The process of whoever ordered it and watches it, and with which it ends;
 	/// `None` where it goes on by itself.
 	pub watcher: Option<String>,
-	/// By what its processes are found, should the runner be gone.
+	/// By what its processes are found, should the runner be gone. Only what runs
+	/// here has any: until it begins it is empty for one under a name that is no
+	/// other computer's, and `None` for every other.
 	pub process: Option<String>,
 	/// How much memory it holds now.
 	pub held: u64,
@@ -273,6 +277,13 @@ pub struct Job {
 }
 
 impl Job {
+	/// Whether its command runs on this computer, or will once it is its turn,
+	/// whatever name it was given: then it takes of what there is here.
+	#[must_use]
+	pub const fn is_here(&self) -> bool {
+		self.host.is_empty() || self.process.is_some()
+	}
+
 	/// Whether it ended by itself, and well.
 	#[must_use]
 	pub fn has_passed(&self) -> bool {
@@ -383,6 +394,15 @@ impl Job {
 		)
 	}
 }
+
+/// What [`Job::is_here`] says, asked of the record.
+pub(crate) const IS_HERE: &str = "(host = '' OR process IS NOT NULL)";
+
+/// Why a job ended that no runner ends, in an `UPDATE` whose third parameter is
+/// the reason that whoever finds it so would give. What stands there goes first,
+/// and then the person's stop in the view, which is only asked for.
+pub(crate) const KEPT_REASON: &str = "COALESCE(ended_by,
+	CASE WHEN stop_asked_at IS NOT NULL THEN 'person' ELSE ?3 END)";
 
 /// The columns that [`job_of`] reads.
 pub(crate) const JOB: &str =

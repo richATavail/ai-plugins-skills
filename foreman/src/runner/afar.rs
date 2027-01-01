@@ -159,9 +159,13 @@ fn folder_there(computer: &Computer, plan: &Plan) -> Result<String> {
 impl Running {
 	/// Whether the job is to be stopped, and by whose word.
 	fn is_to_stop(&mut self) -> Option<EndedBy> {
+		let asked = |job: &job::Job| {
+			job.stop_asked_at?;
+			Some(job.ended_by.unwrap_or(EndedBy::Person))
+		};
 		let job = job::find(self.store.read(), self.id).ok()?;
-		if job.stop_asked_at.is_some() {
-			return Some(job.ended_by.unwrap_or(EndedBy::Person));
+		if let Some(by) = asked(&job) {
+			return Some(by);
 		}
 		if watcher::is_gone(job.watcher.as_deref()) {
 			let since = self.gone_since.get_or_insert_with(Instant::now);
@@ -170,16 +174,18 @@ impl Running {
 			if watcher::is_told() || !is_wish {
 				return None;
 			}
-			// Kept, for a runner that comes after this one.
+			// Kept, for a runner that comes after this one. Somebody may have
+			// stopped it since it was read.
 			let write = self.store.write().ok()?;
 			let set = "UPDATE jobs SET stop_asked_at = ?2, ended_by = ?3
-				WHERE id = ?1 AND ended_at IS NULL";
+				WHERE id = ?1 AND ended_at IS NULL AND stop_asked_at IS NULL";
 			let by = EndedBy::CutOff.name();
 			write
 				.execute(set, params![self.id, Moment::now().0, by])
 				.ok()?;
+			let job = job::find(&write, self.id).ok()?;
 			write.commit().ok()?;
-			return Some(EndedBy::CutOff);
+			return asked(&job).or(Some(EndedBy::CutOff));
 		}
 		None
 	}
@@ -916,5 +922,59 @@ impl Running {
 			wrap: Wrap::default(),
 			reckoned: (0, 0),
 		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{
+		super::tests::{at_work, runner, sql},
+		*,
+	};
+
+	/// Whoever watched a job is gone just as the person stops it. This runner
+	/// saw the one before the other was written, and must not write over it.
+	#[test]
+	fn a_stop_that_came_just_before_is_kept() {
+		for (by, reason) in
+			[("NULL", EndedBy::Person), ("'session'", EndedBy::Session)]
+		{
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			let mut store = at_work(&path, &[(1, "build", 1, 1)]);
+			// Told by ctrl-c, so that it need not wait first.
+			sql(&mut store, "UPDATE jobs SET watcher = 'interrupted'");
+			let mut running = runner(&path, 1);
+			let write = store.write().expect("it is held");
+			let told = thread::scope(|scope| {
+				let asks = scope.spawn(|| running.is_to_stop());
+				// Until it has read, and waits for the lock.
+				thread::sleep(Duration::from_millis(300));
+				let set = format!(
+					"UPDATE jobs SET stop_asked_at = 7, ended_by = {by}"
+				);
+				write.execute(&set, []).expect("it is there");
+				write.commit().expect("it is kept");
+				asks.join().expect("it asks")
+			});
+			assert_eq!(told, Some(reason));
+			assert_eq!(running.is_to_stop(), Some(reason), "it is kept");
+			let job = job::find(store.read(), 1).expect("it is there");
+			assert_eq!(job.stop_asked_at, Some(Moment(7)));
+		}
+	}
+
+	/// Without a stop the job ends since nobody watches it, and it says so.
+	#[test]
+	fn a_job_that_nobody_watches_any_more_is_cut_off() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let mut store = at_work(&path, &[(1, "build", 1, 1)]);
+		sql(&mut store, "UPDATE jobs SET watcher = 'interrupted'");
+		let mut running = runner(&path, 1);
+		assert_eq!(running.is_to_stop(), Some(EndedBy::CutOff));
+		let job = job::find(store.read(), 1).expect("it is there");
+		assert!(job.stop_asked_at.is_some(), "for a runner after this one");
+		assert_eq!(job.ended_by, Some(EndedBy::CutOff));
 	}
 }

@@ -491,9 +491,12 @@ fn is_seen_to(store: &mut Store, id: i64) -> Result<bool> {
 	let write = store.write()?;
 	// A runner that came just now has it.
 	let count = write.execute(
-		"UPDATE jobs SET ended_at = ?2, ended_by = ?3, token = NULL
-		 WHERE id = ?1 AND began_at IS NULL AND ended_at IS NULL
-			AND runner IS ?4",
+		&format!(
+			"UPDATE jobs SET ended_at = ?2, ended_by = {}, token = NULL
+			 WHERE id = ?1 AND began_at IS NULL AND ended_at IS NULL
+				AND runner IS ?4",
+			job::KEPT_REASON
+		),
 		params![id, Moment::now().0, EndedBy::GivenUp.name(), job.runner],
 	)?;
 	write.commit()?;
@@ -993,5 +996,31 @@ mod tests {
 		assert_eq!(read_answer("Welcome to Windows"), None);
 		let said = read_answer("foreman-says:{\"no\":\"why\"}\r\n");
 		assert_eq!(said, Some(Said::No("why".into())));
+	}
+
+	/// A job that nothing came of is given up, for whoever asks for it again;
+	/// but one that the person here stopped says so.
+	#[test]
+	fn a_job_without_a_runner_leaves_the_persons_stop() {
+		for (asked, by) in [("7", EndedBy::Person), ("NULL", EndedBy::GivenUp)]
+		{
+			let folder = tempfile::tempdir().expect("a folder is made");
+			let path = folder.path().join("x.db");
+			let mut store = Store::open(&path).expect("it opens");
+			let write = store.write().expect("it is written");
+			write
+				.execute_batch(&format!(
+					"INSERT INTO jobs (id, project, kind, command, folder,
+						expects, is_alone, most_seconds, asked_at, runner,
+						token, stop_asked_at)
+					 VALUES (1, 'p', 'build', 'x', '/', 1, 0, 1, 1, '1:1 x',
+						't', {asked})"
+				))
+				.expect("it is there");
+			write.commit().expect("it is kept");
+			assert!(!is_seen_to(&mut store, 1).expect("it is looked at"));
+			let job = job::find(store.read(), 1).expect("it is there");
+			assert_eq!(job.ended_by, Some(by));
+		}
 	}
 }

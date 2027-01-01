@@ -126,9 +126,10 @@ the command itself changes into another folder does not count.
   --on <name>       it runs on another computer. One that foreman computer
                     lists gets the files of this folder as git knows them, also
                     those not committed, and runs the command there, in a folder
-                    with just them; the log and the result come back. Any other
-                    name only takes turns for that computer: the command runs
-                    here, and the result counts once it prints which commit was
+                    with just them; the log and the result come back. With any
+                    other name the command runs here, and takes its turn and
+                    its memory and cores here like every job, one at a time of
+                    each name. Its result counts once it prints which commit was
                     there, whole, in a line of its own: foreman-code: <commit>
   --try             with --on: only to see how that computer does, for no piece
                     and no wave; it counts for nothing, and needs no --as

@@ -154,7 +154,7 @@ impl Known {
 		pieces.extend(piece::all(read, project, Which::Finished)?);
 		let jobs = job::open(read)?.into_iter();
 		let mut inside: Vec<(String, String)> = jobs
-			.filter(|it| it.host.is_empty())
+			.filter(|it| it.is_here())
 			.map(|it| (it.folder.clone(), format!("job {}", line(&it.title()))))
 			.collect();
 		let sessions = running::all(home).into_iter();

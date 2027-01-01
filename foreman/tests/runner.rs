@@ -2534,3 +2534,76 @@ fn an_agent_keeps_a_note_on_its_piece() {
 	let expected = expected.map(|(by, text)| (by.into(), text.into()));
 	assert_eq!(notes, expected);
 }
+
+/// Its command runs here, so it has the computer as little to itself as any
+/// other. What it is called only has those of one name take turns.
+#[test]
+fn a_job_under_another_name_takes_turns_with_all_that_run_here() {
+	let yard = Yard::new();
+	watch_for(&yard, 1);
+	fs::write(yard.ground.folder.join("notes.md"), "Judge it.").expect("so");
+	let start = |act: &str, options: &[&str]| {
+		let all = [&["--as", "build", "--gb", "1"], options].concat();
+		yard.act(act, &all).spawn().expect("it starts")
+	};
+	let mut all = vec![start("stay ci", &["--on", "ci"])];
+	begins("stay ci");
+	all.push(start("stay again", &["--on", "ci"]));
+	// By this the record says while it waits that it will run here.
+	yard.until("has its runner", |jobs| {
+		jobs.get(1)
+			.is_some_and(|it| it.process.as_deref() == Some(""))
+	});
+	all.push(start("stay alone", &["--alone"]));
+	yard.until("waits too", |jobs| jobs.len() == 3);
+	thread::sleep(Duration::from_millis(2500));
+	let jobs = yard.jobs();
+	let began = [0, 1, 2].map(|at| jobs[at].began_at.is_some());
+	assert_eq!(began, [true, false, false]);
+	assert_eq!(jobs[2].process, None, "it was given no name");
+
+	// A computer that gets this name meanwhile changes nothing for these.
+	let own = yard.home().join(".claude/foreman.toml");
+	let set = fs::read_to_string(&own).expect("it reads");
+	fs::write(&own, format!("{set}[computers.ci]\nssh = \"ci\"\n"))
+		.expect("it is written");
+	let (code, text) = yard.by_agent(&["wait", "1"]);
+	assert_eq!(code, 75, "{text}");
+	assert!(text.contains("so this runs here"), "{text}");
+	let (code, text) = yard.by_agent(&["hand", "2", "--then", "../notes.md"]);
+	assert!(code == 0 && text.contains("foreman-code:"), "{text}");
+
+	yard.sql("UPDATE jobs SET stop_asked_at = 1");
+	for mut it in all {
+		it.wait().expect("it ends");
+	}
+	yard.until("are over", |jobs| {
+		jobs.iter().all(|it| it.ended_at.is_some())
+	});
+}
+
+/// What else uses the computer is in its way as in that of any other job.
+#[test]
+fn a_job_under_another_name_waits_while_the_computer_is_really_full() {
+	let yard = Yard::new();
+	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
+	let text = "[machine]\nwait_minutes = 9\nshare_gb = 200000\n";
+	fs::write(yard.home().join(".claude/foreman.toml"), text)
+		.expect("it is written");
+	let words = [
+		"--piece", "W-1", "--as", "quick", "--gb", "100000", "--on", "ci",
+		"--", "git", "status",
+	];
+	let mut run = yard
+		.runner(&yard.tree, "", &words)
+		.spawn()
+		.expect("it starts");
+	let jobs = yard.until("waits for others, or is over", |jobs| {
+		jobs.first()
+			.is_some_and(|it| it.busy.is_some() || it.ended_at.is_some())
+	});
+	assert_eq!(jobs[0].busy.as_deref(), Some("memory"));
+	assert_eq!(jobs[0].began_at, None);
+	yard.sql("UPDATE jobs SET stop_asked_at = 1");
+	run.wait().expect("it ends");
+}

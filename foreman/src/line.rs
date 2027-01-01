@@ -35,8 +35,10 @@ const SHORT: u64 = 10 * 60;
 pub struct Claim {
 	/// Its number.
 	pub id: i64,
-	/// The computer it is on; empty for this one.
-	pub host: String,
+	/// The name it was given with `--on`; empty without one.
+	pub name: String,
+	/// Whether it runs on this computer, and so takes of what there is here.
+	pub is_here: bool,
 	/// How much memory it takes: what it expects, or holds where that is more.
 	pub needs: u64,
 	/// How much it needs of memory that is really free, which is less where its
@@ -107,7 +109,7 @@ struct Real {
 impl Real {
 	/// What it is while so much is in use and these jobs run.
 	fn of(used: Used, room: Room, running: &[Claim]) -> Self {
-		let here = || running.iter().filter(|it| it.host.is_empty());
+		let here = || running.iter().filter(|it| it.is_here);
 		let held = here().fold(0, |all: u64, it| all.saturating_add(it.held));
 		let own = here().map(|it| it.cores.max(it.had)).sum::<u64>();
 		let others = used.cores.unwrap_or(0) / 1000;
@@ -183,7 +185,8 @@ struct Turns {
 /// runs may be over sooner, and the other then waits no longer than that.
 ///
 /// One that waits only for what others than these jobs use holds nobody up:
-/// nobody knows when that ends.
+/// nobody knows when that ends. Nor does one that waits for another of its name:
+/// those take turns, wherever they run, and what is free here is no use to it.
 fn turns(
 	waiting: &[Claim],
 	running: &[Claim],
@@ -193,31 +196,32 @@ fn turns(
 	let real = used.map(|used| Real::of(used, room, running));
 	let mut running: Vec<Claim> = running.to_vec();
 	let mut turns = Turns::default();
-	// For each computer, in how many seconds the first that waits could start.
-	let mut held_up: Vec<(&str, (u64, bool))> = Vec::new();
+	// In how many seconds those that wait for room here could start.
+	let mut held_up: Vec<(u64, bool)> = Vec::new();
 	for claim in waiting {
+		let is_its = |it: &Claim| it.name == claim.name;
+		if !claim.name.is_empty() && running.iter().any(is_its) {
+			continue;
+		}
+		if !claim.is_here {
+			// It takes nothing of what there is to share.
+			turns.may.push(claim.id);
+			running.push(claim.clone());
+			continue;
+		}
 		let there: Vec<&Claim> =
-			running.iter().filter(|it| it.host == claim.host).collect();
+			running.iter().filter(|it| it.is_here).collect();
 		let is_free = there.is_empty();
 		let taken = taken_by(there.iter().copied());
-		// Another computer is one job's at a time. More than there is to share
-		// is as good as alone.
+		// More than there is to share is as good as alone.
 		let fits = is_free
-			|| (claim.host.is_empty()
-				&& !claim.is_alone
+			|| (!claim.is_alone
 				&& !there.iter().any(|it| it.is_alone)
 				&& room.has(taken, claim));
-		let ahead: Vec<(u64, bool)> = held_up
-			.iter()
-			.filter(|(host, _)| *host == claim.host)
-			.map(|(_, starts_in)| *starts_in)
-			.collect();
-		let may_pass = ahead.iter().all(|&(starts_in, is_known)| {
+		let may_pass = held_up.iter().all(|&(starts_in, is_known)| {
 			claim.takes <= starts_in && (is_known || claim.takes <= SHORT)
 		});
-		let lack = real
-			.filter(|_| claim.host.is_empty())
-			.and_then(|real| real.lacks(taken, claim));
+		let lack = real.and_then(|real| real.lacks(taken, claim));
 		if fits && let Some(lack) = lack {
 			if may_pass {
 				turns.lack.push((claim.id, lack));
@@ -226,8 +230,7 @@ fn turns(
 			turns.may.push(claim.id);
 			running.push(claim.clone());
 		} else {
-			let starts_in = starts_in(claim, &there, room);
-			held_up.push((claim.host.as_str(), starts_in));
+			held_up.push(starts_in(claim, &there, room));
 		}
 	}
 	turns
@@ -242,10 +245,9 @@ fn starts_in(claim: &Claim, running: &[&Claim], room: Room) -> (u64, bool) {
 		.map(|it| (it.ends_in.unwrap_or(it.over_in), *it))
 		.collect();
 	ends.sort_unstable_by_key(|(at, _)| *at);
-	let wants_all = claim.is_alone || !claim.host.is_empty();
 	for (over, (at, _)) in ends.iter().enumerate() {
 		let left = ends[over + 1..].iter().map(|(_, it)| *it);
-		if !wants_all && room.has(taken_by(left), claim) {
+		if !claim.is_alone && room.has(taken_by(left), claim) {
 			return (*at, is_known);
 		}
 	}
@@ -306,7 +308,8 @@ fn claim_of(read: &Connection, job: &Job, room: Room) -> Result<Claim> {
 	let is_guess = usual.is_none() && job.expects == runner::USUAL_BYTES;
 	Ok(Claim {
 		id: job.id,
-		host: job.host.clone(),
+		name: job.host.clone(),
+		is_here: job.is_here(),
 		needs,
 		// On a small computer a guess would hold up every new command.
 		sure: if is_guess {
@@ -335,6 +338,11 @@ pub fn room(settings: &Settings) -> Room {
 		}),
 		cores: settings.cores.unwrap_or_else(processes::cores),
 	}
+}
+
+/// Whether a job may keep another waiting: both run here, or they have one name.
+fn is_in_way(it: &Job, waits: &Job) -> bool {
+	(it.is_here() && waits.is_here()) || it.host == waits.host
 }
 
 /// Those in line for whom nobody waits any more, by their numbers.
@@ -372,7 +380,7 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 	let room = room(settings);
 	let there: Vec<&Job> = all
 		.iter()
-		.filter(|it| it.began_at.is_some() && it.host == job.host)
+		.filter(|it| it.began_at.is_some() && is_in_way(it, job))
 		.collect();
 	if let Some(lack) = &job.busy {
 		if lack == LOW {
@@ -392,7 +400,7 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 	if there.is_empty() {
 		return "for its turn".into();
 	}
-	if !job.host.is_empty() {
+	if !job.host.is_empty() && there.iter().any(|it| it.host == job.host) {
 		return "for the job that is there".into();
 	}
 	if let Some(alone) = there.iter().find(|it| it.is_alone) {
@@ -536,7 +544,7 @@ pub fn tidy(store: &mut Store, now: Moment) -> Result<()> {
 			continue;
 		}
 		if job.began_at.is_some() {
-			if !job.host.is_empty() && has_token(store.read(), job.id)? {
+			if !job.is_here() && has_token(store.read(), job.id)? {
 				// It goes on there: another runner asks after it, of those
 				// that are started now the first.
 				let words = ["take-up".to_owned(), job.id.to_string()];
@@ -569,16 +577,21 @@ fn has_token(read: &Connection, id: i64) -> Result<bool> {
 	Ok(read.query_row(asked, [id], |row| row.get(0))?)
 }
 
-/// Ends a job in the record that no runner ends.
+/// Ends a job in the record that no runner ends: for this reason, unless there is
+/// one already.
 fn close(store: &mut Store, job: &Job, by: EndedBy, now: Moment) -> Result<()> {
 	let write = store.write()?;
 	// Several programs may see it at once.
 	let count = write.execute(
-		"UPDATE jobs SET ended_at = ?2, ended_by = ?3, held = 0
-		 WHERE id = ?1 AND ended_at IS NULL AND runner IS ?4",
+		&format!(
+			"UPDATE jobs SET ended_at = ?2, ended_by = {}, held = 0
+			 WHERE id = ?1 AND ended_at IS NULL AND runner IS ?4",
+			job::KEPT_REASON
+		),
 		params![job.id, now.0, by.name(), job.runner],
 	)?;
 	if count > 0 && by == EndedBy::CutOff {
+		let by = job::find(&write, job.id)?.ended_by.unwrap_or(by);
 		let parts = job.subject.as_ref().map(crate::piece::Subject::parts);
 		happened::note(
 			&write,
@@ -612,7 +625,8 @@ mod tests {
 	fn claim(id: i64, needs: u64) -> Claim {
 		Claim {
 			id,
-			host: String::new(),
+			name: String::new(),
+			is_here: true,
 			needs,
 			sure: needs,
 			held: 0,
@@ -786,7 +800,8 @@ mod tests {
 		assert_eq!(with(&one, &[], warned(60, 4)), may);
 		// Another computer has memory of its own.
 		let there = Claim {
-			host: "winbox".into(),
+			name: "winbox".into(),
+			is_here: false,
 			..claim(1, 60)
 		};
 		assert_eq!(with(&[there], &[], warned(0, 4)), may);
@@ -831,7 +846,8 @@ mod tests {
 		);
 		// On another computer none of it matters.
 		let there = Claim {
-			host: "winbox".into(),
+			name: "winbox".into(),
+			is_here: false,
 			..claim(1, 60)
 		};
 		assert_eq!(with(&[there], &[], used(0, 8)), (vec![1], vec![]));
@@ -840,10 +856,126 @@ mod tests {
 	#[test]
 	fn another_computer_has_a_line_of_its_own_for_one_at_a_time() {
 		let on = |id| Claim {
-			host: "winbox".into(),
+			name: "winbox".into(),
+			is_here: false,
 			..claim(id, 1)
 		};
 		assert_eq!(next(&[on(1), on(2)], &[alone(9)], ROOM), [1]);
 		assert_eq!(next(&[on(2), claim(3, 1)], &[on(1)], ROOM), [3]);
+	}
+
+	/// A record with these jobs, numbered from 1 on and in line in that order,
+	/// each as its own part of an `UPDATE` sets it. This process stands for the
+	/// runner of each.
+	fn record(folder: &tempfile::TempDir, jobs: &[&str]) -> Store {
+		let path = folder.path().join("x.db");
+		let mut store = Store::open(&path).expect("it opens");
+		let runner = processes::own().expect("it has a name");
+		let write = store.write().expect("it is written");
+		for (id, set) in (1_i64..).zip(jobs) {
+			let insert = "INSERT INTO jobs (id, project, kind, command, folder,
+					expects, is_alone, most_seconds, asked_at, waits_seen_at,
+					runner)
+				VALUES (?1, 'p', 'build', 'x', '/', 10, 0, 6000, ?1, 1, ?2)";
+			write.execute(insert, params![id, runner]).expect("put");
+			let set = format!("UPDATE jobs SET {set} WHERE id = ?1");
+			write.execute(&set, [id]).expect("it is set");
+		}
+		write.commit().expect("it is kept");
+		store
+	}
+
+	/// Whether a job of such a record begins, when it asks.
+	fn begins(store: &mut Store, id: i64) -> bool {
+		let runner = processes::own().expect("it has a name");
+		let turn = take_turn(store, (id, &runner), ROOM, None, Moment(1));
+		turn.expect("it is told") == Turn::Its
+	}
+
+	/// The memory that it holds is this computer's, whatever it is called.
+	#[test]
+	fn a_job_here_under_another_name_takes_room_here() {
+		let folder = tempfile::tempdir().expect("a folder is made");
+		let runs = "host = 'ci', process = 'x', began_at = 1, expects = 60";
+		let jobs = [runs, "expects = 60", "is_alone = 1", "expects = 40"];
+		let mut store = record(&folder, &jobs);
+		assert!(!begins(&mut store, 2) && !begins(&mut store, 3));
+		// Nor does it begin beside one that leaves it no room.
+		let folder = tempfile::tempdir().expect("a folder is made");
+		let waits = "host = 'ci', process = '', expects = 60";
+		let jobs = ["began_at = 1, expects = 60", waits, "expects = 10"];
+		let mut store = record(&folder, &jobs);
+		assert!(!begins(&mut store, 2), "there is no room for it");
+		assert!(!begins(&mut store, 3), "it came after one that waits");
+	}
+
+	/// What waits only for its name could not use the room that is free.
+	#[test]
+	fn jobs_of_one_name_take_turns_and_hold_up_no_other() {
+		let folder = tempfile::tempdir().expect("a folder is made");
+		let jobs = [
+			"host = 'ci', process = 'x', began_at = 1",
+			"host = 'ci', process = '', is_alone = 1",
+			"host = 'cd', process = ''",
+			"expects = 60",
+		];
+		let mut store = record(&folder, &jobs);
+		assert!(!begins(&mut store, 2), "one of its name runs");
+		assert!(begins(&mut store, 4), "nobody else waits for a name");
+		assert!(begins(&mut store, 3), "nobody has its name");
+	}
+
+	/// By what it is known there is in the record only once it was sent, which
+	/// may take minutes.
+	#[test]
+	fn a_job_that_is_being_sent_away_takes_nothing_here() {
+		let folder = tempfile::tempdir().expect("a folder is made");
+		let sent = "host = 'pc', began_at = 1, is_alone = 1, held = 90";
+		let jobs = [sent, "host = 'pc', is_alone = 1", "expects = 60"];
+		let mut store = record(&folder, &jobs);
+		assert!(begins(&mut store, 3), "both are another computer's");
+		assert!(!begins(&mut store, 2), "one of its name runs");
+	}
+
+	/// Whoever finds that a runner is gone knows no more of why than what stands
+	/// there. The person's stop is only asked for, and gives no reason.
+	#[test]
+	fn a_runner_that_is_gone_leaves_the_reason_that_was_given() {
+		let folder = tempfile::tempdir().expect("a folder is made");
+		let runs = "began_at = 1, runner = '999999999:1 x'";
+		let waits = "runner = '999999999:1 x'";
+		let asked = "stop_asked_at = 1";
+		let jobs = [
+			format!("{runs}, {asked}, ended_by = 'low'"),
+			format!("{runs}, {asked}, ended_by = 'session'"),
+			format!("{runs}, {asked}"),
+			runs.to_owned(),
+			format!("{waits}, {asked}"),
+			waits.to_owned(),
+		];
+		let jobs: Vec<&str> = jobs.iter().map(String::as_str).collect();
+		let mut store = record(&folder, &jobs);
+		tidy(&mut store, Moment::now()).expect("it is tidied");
+		let by: Vec<_> = (1..=6)
+			.map(|id| job::find(store.read(), id).expect("a job").ended_by)
+			.collect();
+		let expected = [
+			EndedBy::Low,
+			EndedBy::Session,
+			EndedBy::Person,
+			EndedBy::CutOff,
+			EndedBy::Person,
+			EndedBy::GivenUp,
+		];
+		assert_eq!(by, expected.map(Some));
+		let told = happened::last(store.read(), "p", None, 9).expect("told");
+		let mut told: Vec<_> = told.into_iter().map(|it| it.detail).collect();
+		told.sort();
+		let mut expected: Vec<_> = expected[..4]
+			.iter()
+			.map(|by| format!("build: {}", by.words()))
+			.collect();
+		expected.sort();
+		assert_eq!(told, expected);
 	}
 }

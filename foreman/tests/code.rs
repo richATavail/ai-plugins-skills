@@ -600,3 +600,40 @@ fn what_held_the_memory_is_read_from_the_end_of_the_log() {
 	fs::write(&log, own).expect("it is written");
 	assert_eq!(how(low), low.words(), "nothing is written for that");
 }
+
+/// One under a name that is no computer's runs here, and so waits for the same
+/// as all others; and for whoever has its name.
+#[test]
+fn a_waiting_job_under_another_name_says_for_what() {
+	let code = Code::default();
+	let settings = foreman::settings::Settings {
+		share: Some(10 << 30),
+		cores: Some(4),
+		..foreman::settings::Settings::default()
+	};
+	let job = |began: bool, gb: u64, host: &str, process: Option<&str>| Job {
+		began_at: began.then_some(Moment(1)),
+		ended_at: None,
+		expects: gb << 30,
+		host: host.to_owned(),
+		process: process.map(str::to_owned),
+		..passed(JobKind::Build, None, &code)
+	};
+	let words = |waits: &Job, runs: &Job| {
+		foreman::line::waits_for(waits, std::slice::from_ref(runs), &settings)
+	};
+	let here = job(false, 2, "", None);
+	let named = job(false, 2, "ci", Some(""));
+	let sent = job(false, 2, "pc", None);
+	let large = |host, process| job(true, 9, host, process);
+	let room = "for 2 GB, 1 free";
+	assert_eq!(words(&named, &large("", Some("x"))), room);
+	assert_eq!(words(&named, &large("cd", Some("x"))), room);
+	assert_eq!(words(&here, &large("ci", Some("x"))), room);
+	let its = "for the job that is there";
+	assert_eq!(words(&named, &large("ci", Some("x"))), its);
+	assert_eq!(words(&sent, &large("pc", None)), its);
+	// What is sent away is in nobody's way here, and the other way round.
+	assert_eq!(words(&named, &large("pc", None)), "for its turn");
+	assert_eq!(words(&sent, &large("ci", Some("x"))), "for its turn");
+}

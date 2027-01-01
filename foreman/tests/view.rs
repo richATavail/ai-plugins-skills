@@ -2976,3 +2976,47 @@ fn the_settings_say_how_to_add_a_computer() {
 	shown.keep("settings-computer");
 	shown.quit();
 }
+
+/// What a job under a name that is no computer's uses is this computer's, and
+/// is measured here. It does not wait for an answer of any other.
+#[test]
+fn a_job_here_under_another_name_is_shown_as_one_of_here() {
+	let project = Project::new();
+	project.piece("Side", "side", 1);
+	let mut store = project.ground.store();
+	let write = store.write().expect("it writes");
+	let insert =
+		"INSERT INTO jobs (project, piece, kind, command, folder, host,
+			expects, is_alone, most_seconds, asked_at, began_at, runner, held,
+			process)
+		 VALUES (?1, 1, 'build', 'x', '/', ?2, 1, 0, 60, 1, 1, ?3, ?4, ?5)";
+	let own = foreman::runner::processes::own().expect("it has a name");
+	let root = project.ground.project();
+	for (host, gb, process) in [("ci", 3_i64, Some("x")), ("pc", 5, None)] {
+		let held = gb << 30;
+		write
+			.execute(insert, rusqlite::params![root, host, own, held, process])
+			.expect("it is there");
+		let silent =
+			"INSERT INTO computers (name, silent_since) VALUES (?1, 1)";
+		write.execute(silent, [host]).expect("it is there");
+	}
+	write.commit().expect("it is kept");
+	drop(store);
+	let line_of = |text: &str, host: &str| {
+		let mut lines = text.lines();
+		let found = lines.find(|it| it.contains(&format!("on {host}")));
+		found.unwrap_or_else(|| panic!("{host}: {text}")).to_owned()
+	};
+	let mut shown = Shown::of(&project.ground, (150, 40), None);
+	let text = shown.see(" in use");
+	assert!(text.contains("3 of "), "of the two only its memory: {text}");
+	assert!(!line_of(&text, "ci").contains("no answer"), "{text}");
+	assert!(line_of(&text, "pc").contains("no answer"), "{text}");
+	shown.press("m");
+	let text = shown.see("foreman's jobs");
+	// Nothing of it runs in truth, so nothing is measured.
+	assert!(!line_of(&text, "ci").contains("3.0 GB"), "{text}");
+	assert!(line_of(&text, "pc").contains("5.0 GB"), "{text}");
+	shown.quit();
+}

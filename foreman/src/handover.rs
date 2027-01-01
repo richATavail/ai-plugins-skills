@@ -119,11 +119,7 @@ impl Given {
 
 	/// What whoever hands a job over reads.
 	#[must_use]
-	pub fn words(
-		&self,
-		job: &job::Job,
-		settings: &crate::settings::Settings,
-	) -> String {
+	pub fn words(&self, job: &job::Job) -> String {
 		let next = if self.is_for_failure && job.kind == JobKind::Measure {
 			"with your notes only if it is ended before it is over or its code \
 			 is not known: a measurement has no wrong end, so an exit code \
@@ -133,11 +129,10 @@ impl Given {
 		} else {
 			"with your notes"
 		};
-		let mut computers = settings.computers.iter();
 		let code = if job.host.is_empty() {
 			"Change nothing in this folder: the result would count for no code"
 				.into()
-		} else if computers.any(|it| it.name == job.host) {
+		} else if !job.is_here() {
 			// It is sent once it is the job's turn.
 			format!(
 				"Its files go to {} once it is its turn there: change nothing \
@@ -249,8 +244,7 @@ pub fn hand(
 	keep(&write, &job, Some(&given), Moment::now())?;
 	write.execute("UPDATE jobs SET watcher = NULL WHERE id = ?1", [id])?;
 	write.commit()?;
-	let settings = crate::settings::Settings::of(home, Path::new(&job.project));
-	println!("{}", given.words(&job, &settings));
+	println!("{}", given.words(&job));
 	Ok(0)
 }
 

@@ -325,8 +325,11 @@ pub fn start(
 	let write = store.write()?;
 	let now = Moment::now();
 	let count = write.execute(
-		"UPDATE jobs SET ended_at = ?2, ended_by = ?3
-		 WHERE id = ?1 AND ended_at IS NULL AND runner IS ?4",
+		&format!(
+			"UPDATE jobs SET ended_at = ?2, ended_by = {}
+			 WHERE id = ?1 AND ended_at IS NULL AND runner IS ?4",
+			job::KEPT_REASON
+		),
 		params![id, now.0, EndedBy::GivenUp.name(), own],
 	)?;
 	if count > 0 {
@@ -501,8 +504,7 @@ pub struct Watching<'a> {
 pub fn watch(store: &mut Store, how: &Watching) -> Result<i32> {
 	heed();
 	if let Ok(job) = job::find(store.read(), how.id) {
-		let mut computers = how.settings.computers.iter();
-		if !job.host.is_empty() && !computers.any(|it| it.name == job.host) {
+		if !job.host.is_empty() && job.is_here() {
 			eprintln!(
 				"foreman: foreman knows no computer {}, so this runs here, and \
 				 counts as run there.",
@@ -667,7 +669,10 @@ impl Watch {
 			return Ok(None);
 		}
 		write.execute(
-			"UPDATE jobs SET ended_at = ?2, ended_by = ?3 WHERE id = ?1",
+			&format!(
+				"UPDATE jobs SET ended_at = ?2, ended_by = {} WHERE id = ?1",
+				job::KEPT_REASON
+			),
 			params![how.id, Moment::now().0, EndedBy::GivenUp.name()],
 		)?;
 		write.commit()?;
@@ -746,5 +751,71 @@ mod tests {
 		] {
 			assert_eq!(quoted(word), line);
 		}
+	}
+
+	/// A record with two jobs in line whose runner is gone. The person stopped
+	/// the first.
+	fn left_in_line(home: &Path) -> Store {
+		let mut store = Store::open(&home.join("x.db")).expect("it opens");
+		let write = store.write().expect("it is written");
+		write
+			.execute_batch(
+				"INSERT INTO jobs (id, project, kind, command, folder, expects,
+					is_alone, most_seconds, asked_at, runner, stop_asked_at)
+				 VALUES (1, 'p', 'build', 'x', '/', 1, 0, 1, 1, '1:1 x', 7),
+					(2, 'p', 'build', 'x', '/', 1, 0, 1, 1, '1:1 x', NULL)",
+			)
+			.expect("they are there");
+		write.commit().expect("it is kept");
+		store
+	}
+
+	/// Why each of the two ended.
+	fn reasons(store: &Store) -> [Option<EndedBy>; 2] {
+		[1, 2].map(|id| job::find(store.read(), id).expect("a job").ended_by)
+	}
+
+	/// What the two are to have ended for.
+	const KEPT: [Option<EndedBy>; 2] =
+		[Some(EndedBy::Person), Some(EndedBy::GivenUp)];
+
+	#[test]
+	fn a_runner_that_does_not_start_leaves_the_persons_stop() {
+		let home = tempfile::tempdir().expect("a folder is made");
+		let mut store = left_in_line(home.path());
+		// Nothing can be started in a folder that is not there.
+		let here = home.path().join("gone");
+		for id in [1, 2] {
+			let done = start((home.path(), &here), &mut store, id, &[]);
+			assert!(done.is_err(), "it did not start");
+		}
+		assert_eq!(reasons(&store), KEPT);
+	}
+
+	#[test]
+	fn a_place_without_a_runner_leaves_the_persons_stop() {
+		let home = tempfile::tempdir().expect("a folder is made");
+		let mut store = left_in_line(home.path());
+		let now = Instant::now();
+		let watch = Watch {
+			begun: now,
+			tidied: now,
+			told: None,
+			has_said: false,
+			has_begun: false,
+			pause: LOOK,
+		};
+		let settings = Settings::default();
+		for id in [1, 2] {
+			let how = Watching {
+				home: home.path(),
+				id,
+				is_own: true,
+				most: None,
+				settings: &settings,
+			};
+			assert!(watch.unmanned(&mut store, &how).is_err(), "nobody did it");
+		}
+		assert_eq!(reasons(&store), KEPT);
 	}
 }

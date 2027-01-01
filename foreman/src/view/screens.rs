@@ -957,7 +957,7 @@ fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 /// The memory that all jobs hold, of what there is to share.
 fn in_use(found: &Found) -> String {
 	// What another computer has is none of this one's.
-	let here = found.state.jobs.iter().filter(|job| job.host.is_empty());
+	let here = found.state.jobs.iter().filter(|job| job.is_here());
 	let held: u64 = here.map(|job| job.held).sum();
 	format!("{} of {} in use", held.div_ceil(GB), gigabytes(found.share))
 }
@@ -2995,7 +2995,7 @@ fn job_here(job: &Job, state: &State, load: &Load, column: usize) -> Row {
 	}
 	let its = load.of(|it| *it == Whose::Job(job.id)).next();
 	let mut used = its.map_or((0, 0), |it| (it.memory, it.cores));
-	if !job.host.is_empty() {
+	if !job.is_here() {
 		used.0 = job.held;
 		let words = state.silence(job).map(|it| format!("  {it}"));
 		left.extend(words.map(|it| part(it, &[Tag::Waiting])));
