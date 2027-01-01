@@ -450,6 +450,9 @@ pub enum Turn {
 	Waits,
 	/// It would be, but something that is not foreman's uses what it needs.
 	Busy,
+	/// It would be, but a job would be ended now for want of memory. This is
+	/// waited out, however long it takes.
+	Low,
 }
 
 /// Starts a job for its runner, if it is its turn, and says whether it was.
@@ -507,6 +510,7 @@ pub fn take_turn(
 	write.commit()?;
 	Ok(match lack {
 		_ if is_mine => Turn::Its,
+		Some(lack) if lack.is_low => Turn::Low,
 		Some(_) => Turn::Busy,
 		None => Turn::Waits,
 	})
@@ -773,11 +777,13 @@ mod tests {
 		assert_eq!(with(&one, &[], warned(60, 2)), may);
 		let lacks = (vec![], vec![(1, "memory")]);
 		assert_eq!(with(&one, &[], warned(59, 2)), lacks);
-		// With less free, and at a critical level, whatever it needs.
+		// With less free, whatever it needs; critical alone is no reason.
 		let small = [claim(1, 0)];
 		assert_eq!(with(&small, &[], warned(20, 2)), may);
 		assert_eq!(with(&small, &[], warned(19, 2)), low);
-		assert_eq!(with(&small, &[], warned(120, 4)), low);
+		assert_eq!(with(&small, &[], warned(20, 4)), may);
+		assert_eq!(with(&small, &[], warned(19, 4)), low);
+		assert_eq!(with(&one, &[], warned(60, 4)), may);
 		// Another computer has memory of its own.
 		let there = Claim {
 			host: "winbox".into(),

@@ -4,8 +4,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.14.3**
 
-- **On a Mac with much memory free, no job is stopped any more for want of memory,** though macOS may go on warning for minutes after a large program has ended. One is stopped once macOS warns and less than a sixth is free, or calls it critical, and until that is over no other job begins.
-- **A job that is stopped for that says how much was free,** and which of your own programs held the most.
+- **On a Mac with much memory free, no job is stopped any more for want of memory,** though macOS may go on warning for minutes after a large program has ended. One is stopped only when less than a sixth is free, and macOS has also warned for ten seconds or calls it critical. Until that is over no other job begins.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew. A job that runs already still goes by the old rule.
 

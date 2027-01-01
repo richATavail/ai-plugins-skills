@@ -737,21 +737,21 @@ fn a_job_waits_while_the_computer_is_really_full() {
 	assert!(said(&large).contains(words), "{}", said(&large));
 }
 
-/// While macOS calls memory critical a job would be ended for it, so none
-/// starts, also where none is to wait; and one that is ended says what was
-/// short. A file stands for macOS.
+/// While macOS calls memory critical and little is free, a job would be ended
+/// for it, so none starts, also where none is to wait. With much free neither
+/// is so. One that is ended tells nobody which programs hold memory, or how
+/// much: that is the person's to see. A file stands for macOS.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_job_waits_while_it_would_be_ended_for_want_of_memory() {
 	let yard = Yard::new();
-	let text = "[machine]
-wait_minutes = 0
-";
+	let text = "[machine]\nwait_minutes = 0\n";
 	fs::write(yard.home().join(".claude/foreman.toml"), text)
 		.expect("it is written");
 	let level = yard.ground.folder.join("level");
 	let says = |what: &str| fs::write(&level, what).expect("it is written");
-	says("4");
+	// Critical, and a tenth is free.
+	says("4 10");
 	let run = yard
 		.act("grow 600", &["--as", "build", "--gb", "1"])
 		.env("FOREMAN_TEST_LEVEL", &level)
@@ -766,10 +766,13 @@ wait_minutes = 0
 	let words = "for memory to come free: macOS says that it is short";
 	let page = yard.tool("state", json!({}));
 	assert!(page.contains(words), "{page}");
-	says("1");
+	says("4 50");
 	let jobs = yard.until("holds", |jobs| jobs[0].held > 400 << 20);
 	assert_eq!(jobs[0].busy, None);
-	says("4");
+	// More than one look, each of which would end it.
+	thread::sleep(Duration::from_millis(1500));
+	assert_eq!(yard.jobs()[0].ended_by, None);
+	says("4 10");
 	let ran = run.wait_with_output().expect("it ends");
 	let text = said(&ran);
 	assert_eq!(ran.status.code(), Some(137), "{text}");
@@ -777,15 +780,13 @@ wait_minutes = 0
 	assert!(!text.contains("began anyway"), "{text}");
 	let job = &yard.jobs()[0];
 	assert_eq!(job.ended_by, Some(EndedBy::Low));
-	let how = job.how();
-	let begin = format!("{}: ", EndedBy::Low.words());
-	assert!(how.starts_with(&begin), "{how}");
-	assert!(how.contains(" was free, and macOS called that critical; of your"));
-	assert!(
-		text.contains(&how),
-		"{how}
-{text}"
-	);
+	assert_eq!(job.how(), EndedBy::Low.words());
+	// Right behind it comes what is told of every job, as how long it ran.
+	let words = format!("{} · ", EndedBy::Low.words());
+	assert!(text.contains(&words) && !text.contains(" held "), "{text}");
+	let log = job.log.as_ref().expect("it has one");
+	let log = fs::read_to_string(log).expect("it is there");
+	assert!(!log.contains("foreman: "), "{log}");
 }
 
 /// What a job used is what the same command is taken to need the next time.

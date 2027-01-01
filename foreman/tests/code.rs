@@ -562,10 +562,9 @@ fn a_waiting_job_says_for_what() {
 	assert!(words(&small, &[job(true, 1, 1, false)]).contains("behind"));
 }
 
-/// What held the memory, at a limit of it or where the computer ran out, stands
-/// at the end of the log, where nothing but foreman writes last. A program's
-/// words elsewhere in it are not believed, and where the line is missing the
-/// plain words do.
+/// What held the memory stands at the end of the log, where nothing but
+/// foreman writes last. A program's words elsewhere in it are not believed, and
+/// where the line is missing the plain words do.
 #[test]
 fn what_held_the_memory_is_read_from_the_end_of_the_log() {
 	let folder = tempfile::tempdir().expect("a folder is made");
@@ -585,9 +584,8 @@ fn what_held_the_memory_is_read_from_the_end_of_the_log() {
 		.how()
 	};
 	let (memory, share) = (EndedBy::Memory, EndedBy::Share);
-	let (low, time) = (EndedBy::Low, EndedBy::Time);
 	assert_eq!(how(memory), memory.words(), "there is no log");
-	for by in [memory, share, low] {
+	for by in [memory, share] {
 		let told = format!("{}: rustc held 5.9 GB", by.words());
 		fs::write(&log, format!("one\n\nforeman: {told}\n\n")).expect("so");
 		assert_eq!(how(by), told);
@@ -597,7 +595,8 @@ fn what_held_the_memory_is_read_from_the_end_of_the_log() {
 	let other = format!("foreman: {}: rustc held 1 GB\n", memory.words());
 	fs::write(&log, other).expect("it is written");
 	assert_eq!(how(share), share.words(), "it is of another end");
-	let own = format!("foreman: {}: rustc held 1 GB\n", time.words());
+	let low = EndedBy::Low;
+	let own = format!("foreman: {}: rustc held 1 GB\n", low.words());
 	fs::write(&log, own).expect("it is written");
-	assert_eq!(how(time), time.words(), "nothing is written for that");
+	assert_eq!(how(low), low.words(), "nothing is written for that");
 }

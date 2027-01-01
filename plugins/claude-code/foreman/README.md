@@ -456,10 +456,11 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 - **All jobs together may hold three quarters of your memory.** Beyond that, the one furthest over what it expected is stopped. The message
   names what held the most of that job's own memory.
 - **A job also waits while something else fills the computer,** such as a build that was started without foreman: until the memory it needs is
-  really free, with a twelfth of all to spare (a sixth while macOS warns that it is short), and the cores that others leave are enough. The session hears only that the computer is
-  busy. After 10 minutes the job begins anyway, so that a program that always runs cannot hold it up for good; `wait_minutes` under
-  `[machine]` sets another time, and 0 has it not wait. On a Mac no job begins, however long it has waited, while memory is [so short that
-  it would be stopped for it](#what-it-cannot-do): it then waits "for memory to come free". `m` in the view shows you what is in the way.
+  really free, with a twelfth of all to spare, and the cores that others leave are enough. While macOS warns that memory is short, or calls
+  it critical, a sixth is to spare. The session hears only that the computer is busy. After 10 minutes the job begins anyway, so that a
+  program that always runs cannot hold it up for good; `wait_minutes` under `[machine]` sets another time, and 0 has it not wait.
+  On a Mac no job begins while memory is [so short that it would be stopped for it](#what-it-cannot-do), whatever `wait_minutes` says. It
+  then waits "for memory to come free", and that time does not count toward the 10 minutes. `m` in the view shows you what is in the way.
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
   you see while they run. With any other job a `--why` is only kept with it. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
@@ -793,9 +794,9 @@ foreman worker forget 3                       # watch it no longer
 - What is started without `foreman run` is neither in line nor limited. Jobs only [wait for it](#running-builds-and-tests) for a while.
 - It looks several times a second, and once a second at a job that has done nothing for half a minute, so a job can pass its limit
   for a moment before it is stopped. When less than a twelfth of
-  all memory is left, foreman stops a job whatever its limit. On a Mac that alone is no reason: there it stops one once macOS has warned for ten seconds that memory is short
-  and less than a sixth of it was free all that time, or at once when macOS calls it critical. The message then says how much was free, and which of your own programs held
-  the most: macOS does not tell this of other users' programs and its own services.
+  all memory is left, foreman stops a job whatever its limit. On a Mac it goes by macOS's own word as well: there it stops one when less
+  than a sixth is free and macOS warns that memory is short, once both have lasted for ten seconds, or at once when macOS calls it
+  critical. With a sixth or more free it stops none for that, whatever macOS says.
   It ends one job and then gives the computer ten seconds to recover before another one goes. One that holds next to nothing is left alone.
 - A program that makes itself a service of the system gets away.
 - `--on` with a name that is not one of [your other computers](#jobs-on-another-computer) runs the command here, says so, and counts it

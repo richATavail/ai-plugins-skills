@@ -76,24 +76,12 @@ pub(crate) fn held_by(process: &Process) -> u64 {
 /// the system does not tell this of, what it has in RAM.
 #[cfg(target_os = "macos")]
 pub(crate) fn held_by(process: &Process) -> u64 {
-	told_by(process).unwrap_or_else(|| process.memory())
-}
-
-/// The same; `None` of a process that the system does not tell this of, as
-/// it is with the programs of other users.
-#[cfg(target_os = "macos")]
-fn told_by(process: &Process) -> Option<u64> {
 	use libproc::pid_rusage::{RUsageInfoV2, pidrusage};
 
-	let pid = i32::try_from(process.pid().as_u32()).ok()?;
-	let used = pidrusage::<RUsageInfoV2>(pid).ok()?;
-	Some(used.ri_phys_footprint)
-}
-
-/// The same: every other system tells it of each that holds any.
-#[cfg(not(target_os = "macos"))]
-fn told_by(process: &Process) -> Option<u64> {
-	Some(held_by(process)).filter(|it| *it > 0)
+	i32::try_from(process.pid().as_u32())
+		.ok()
+		.and_then(|pid| pidrusage::<RUsageInfoV2>(pid).ok())
+		.map_or_else(|| process.memory(), |used| used.ri_phys_footprint)
 }
 
 /// How much memory a process holds: on Windows all that it claimed for itself,
@@ -349,10 +337,11 @@ pub const fn reserve(total: u64) -> u64 {
 	total / 12
 }
 
-/// How much is to stay free while macOS warns that memory is short. It is more
-/// than [`reserve`], since macOS keeps files at hand in some of the memory even
-/// then, a seventh of it or so, and rather compresses what programs hold: what
-/// counts as free hardly falls to a twelfth, however short memory is.
+/// How much is to stay free while macOS warns that memory is short, or calls it
+/// critical. It is more than [`reserve`], since macOS keeps files at hand in
+/// some of the memory even then, a seventh of it or so, and rather compresses
+/// what programs hold: what counts as free hardly falls to a twelfth, however
+/// short memory is.
 const fn reserve_warned(total: u64) -> u64 {
 	total / 6
 }
@@ -386,20 +375,15 @@ impl Warning {
 /// From which level on macOS warns that memory is short; 1 is as usual.
 const WARNS: i32 = 2;
 
-/// From which level on macOS calls that critical, which is not waited out.
+/// From which level on macOS calls that critical. It is not waited out, but is
+/// no reason by itself either: macOS says so for a while after a large program
+/// is over.
 const CRITICAL: i32 = 4;
 
-/// What macOS says of how short memory is; `None` where it does not. The tests
-/// have a file say it, since no computer is to be filled for them.
+/// What macOS says of how short memory is; `None` where it does not.
 #[cfg(target_os = "macos")]
 fn level() -> Option<i32> {
 	use sysctl::{Ctl, CtlValue, Sysctl};
-
-	if cfg!(debug_assertions)
-		&& let Some(file) = std::env::var_os("FOREMAN_TEST_LEVEL")
-	{
-		return std::fs::read_to_string(file).ok()?.trim().parse().ok();
-	}
 
 	let told = Ctl::new("kern.memorystatus_vm_pressure_level").ok()?;
 	match told.value().ok()? {
@@ -407,6 +391,20 @@ fn level() -> Option<i32> {
 		CtlValue::U32(level) => i32::try_from(level).ok(),
 		_ => None,
 	}
+}
+
+/// What a file says in place of macOS, for the tests, since no computer is to be
+/// filled for them: the level, and how many hundredths of all memory are free,
+/// such as `4 10`.
+#[cfg(target_os = "macos")]
+fn told_by_file() -> Option<(i32, u64)> {
+	if !cfg!(debug_assertions) {
+		return None;
+	}
+	let file = std::env::var_os("FOREMAN_TEST_LEVEL")?;
+	let told = std::fs::read_to_string(file).ok()?;
+	let (level, free) = told.split_once(' ')?;
+	Some((level.parse().ok()?, free.parse().ok()?))
 }
 
 /// Whether the system has a word for how short memory is.
@@ -441,29 +439,36 @@ impl Used {
 	/// What the system tells of its memory, as last looked at, beside so much
 	/// use of the cores.
 	fn of(system: &System, cores: Option<u64>) -> Self {
-		Self {
+		let used = Self {
 			total: system.total_memory(),
 			free: free(system),
 			cores,
 			level: level(),
+		};
+		#[cfg(target_os = "macos")]
+		if let Some((level, free)) = told_by_file() {
+			return Self {
+				free: used.total / 100 * free,
+				level: Some(level),
+				..used
+			};
 		}
+		used
 	}
 
-	/// How much memory has to stay free as things are; more than there is where
-	/// macOS calls it critical. This one number says
-	/// both whether a job may start and whether one has to end: with two, a job
-	/// would be started only to be ended.
+	/// How much memory has to stay free as things are. This one number says both
+	/// whether a job may start and whether one has to end: with two, a job would
+	/// be started only to be ended.
 	#[must_use]
 	pub const fn spared(self) -> u64 {
 		match self.level {
-			Some(CRITICAL..) => u64::MAX,
 			Some(WARNS..) => reserve_warned(self.total),
 			_ => reserve(self.total),
 		}
 	}
 
-	/// Whether macOS warns and little is free, or memory is critical to it. A
-	/// job is ended for that once it lasts, so none is started while it is so.
+	/// Whether macOS warns that memory is short or calls it critical, and little
+	/// is free. A job is ended for that, so none is started while it is so.
 	#[must_use]
 	pub const fn is_low(self) -> bool {
 		matches!(self.level, Some(WARNS..)) && self.free < self.spared()
@@ -566,8 +571,6 @@ pub struct Family {
 	others: BTreeSet<(u32, u64)>,
 	/// Whether the computer has almost no memory left.
 	pub is_low: bool,
-	/// How much memory was in use at the last look.
-	used: Option<Used>,
 	/// Since when the system itself says so.
 	warning: Warning,
 	/// How long each of its processes had a core as last seen, in
@@ -600,7 +603,6 @@ impl Family {
 			mark: format!("{MARK}={mark}"),
 			others: BTreeSet::new(),
 			is_low: false,
-			used: None,
 			warning: Warning::default(),
 			had_core: BTreeMap::new(),
 		})
@@ -620,7 +622,6 @@ impl Family {
 		self.system.refresh_memory();
 		let used = Used::of(&self.system, None);
 		self.is_low = self.warning.is_low(used, Instant::now());
-		self.used = Some(used);
 		self.ask_strays();
 		let all = self.system.processes();
 		let mut members: BTreeMap<u32, Member> = BTreeMap::new();
@@ -686,33 +687,6 @@ impl Family {
 	pub fn most_held(&self, is_build: bool) -> Option<String> {
 		let all = self.called(names_of);
 		most_held(&all, is_build, cfg!(windows))
-	}
-
-	/// How short memory was at the last look, in words, and which programs of
-	/// the whole computer held the most: what filled it is seldom the job that
-	/// is ended. `None` where the system has no word for it.
-	///
-	/// macOS tells what a program holds only to the user who runs it, so the
-	/// words claim it of the person's own programs alone.
-	#[must_use]
-	pub fn shortage(&self) -> Option<String> {
-		let used = self.used.filter(|it| it.level.is_some())?;
-		let all = self.system.processes();
-		let told: Vec<(Pid, u64, u64)> = all
-			.values()
-			.filter(|it| is_live(it))
-			.filter_map(|it| Some((it.pid(), start_of(it), told_by(it)?)))
-			.collect();
-		let pids: Vec<Pid> = told.iter().map(|(pid, ..)| *pid).collect();
-		let mut names = names_of(&pids);
-		let held: Vec<(String, u64)> = told
-			.into_iter()
-			.filter_map(|(pid, start, held)| {
-				let (now, name) = names.remove(&pid.as_u32())?;
-				(now == start).then_some((name, held))
-			})
-			.collect();
-		Some(shortage(used, &held))
 	}
 
 	/// What each process is called now, and what it held at the last look.
@@ -984,23 +958,34 @@ fn is_compiler(name: &str, is_windows: bool) -> bool {
 		|| name.strip_prefix("clang-").is_some_and(is_version)
 }
 
-/// How many processes there are of each name, and how many bytes they hold.
-type ByName = BTreeMap<String, (usize, u64)>;
-
-/// Counts processes of one name together.
-fn by_name(all: &[(String, u64)]) -> ByName {
-	let mut by_name = ByName::new();
+/// What held the most of a job's memory, by the name of each process and how
+/// many bytes it held; `None` where nothing worth a word did. For example
+/// `rustc (5 processes) held 5.9 GB, cargo held 120 MB`.
+///
+/// Where compilers and linkers held three quarters of it or more, it says also
+/// that it was the build and no test: a test that holds a good part of it
+/// itself is never excused so. It only seems so, since what is compiled can
+/// make a compiler grow. What may help is always the same, and no promise:
+/// whether it does depends on more than can be seen here. Only a job that
+/// `is_build` itself is not told to have an ordinary build before it.
+fn most_held(
+	all: &[(String, u64)],
+	is_build: bool,
+	is_windows: bool,
+) -> Option<String> {
+	let mut by_name: BTreeMap<String, (usize, u64)> = BTreeMap::new();
 	for (name, held) in all {
 		let (count, sum) = by_name.entry(crate::text::line(name)).or_default();
 		*count += 1;
 		*sum = sum.saturating_add(*held);
 	}
-	by_name
-}
-
-/// The few that hold the most, in words: `rustc (5 processes) held 5.9 GB,
-/// cargo held 120 MB`. `None` where nothing worth a word is held.
-fn largest(by_name: &ByName) -> Option<String> {
+	let sum_of = |are_all: bool| -> u128 {
+		let some = by_name
+			.iter()
+			.filter(|(name, _)| are_all || is_compiler(name, is_windows));
+		some.map(|(_, (_, held))| u128::from(*held)).sum()
+	};
+	let is_of_build = sum_of(false) * 4 >= sum_of(true) * 3;
 	let mut largest: Vec<_> = by_name
 		.iter()
 		// What would read as 0 MB says nothing.
@@ -1026,50 +1011,7 @@ fn largest(by_name: &ByName) -> Option<String> {
 			format!("{name}{several} held {}", size(*held))
 		})
 		.collect();
-	Some(told.join(", "))
-}
-
-/// What was short as a job had to end for it, by what macOS said and by what
-/// each of the person's own programs held: `7.0 GB of 96.0 GB was free, and
-/// macOS warned; of your own programs qemu held 16.0 GB`.
-fn shortage(used: Used, all: &[(String, u64)]) -> String {
-	let said = match used.level {
-		Some(CRITICAL..) => "called that critical",
-		_ => "warned",
-	};
-	let (free, total) = (size(used.free), size(used.total));
-	let mut told = format!("{free} of {total} was free, and macOS {said}");
-	if let Some(largest) = largest(&by_name(all)) {
-		told.push_str("; of your own programs ");
-		told.push_str(&largest);
-	}
-	told
-}
-
-/// What held the most of a job's memory, by the name of each process and how
-/// many bytes it held; `None` where nothing worth a word did. For example
-/// `rustc (5 processes) held 5.9 GB, cargo held 120 MB`.
-///
-/// Where compilers and linkers held three quarters of it or more, it says also
-/// that it was the build and no test: a test that holds a good part of it
-/// itself is never excused so. It only seems so, since what is compiled can
-/// make a compiler grow. What may help is always the same, and no promise:
-/// whether it does depends on more than can be seen here. Only a job that
-/// `is_build` itself is not told to have an ordinary build before it.
-fn most_held(
-	all: &[(String, u64)],
-	is_build: bool,
-	is_windows: bool,
-) -> Option<String> {
-	let by_name = by_name(all);
-	let sum_of = |are_all: bool| -> u128 {
-		let some = by_name
-			.iter()
-			.filter(|(name, _)| are_all || is_compiler(name, is_windows));
-		some.map(|(_, (_, held))| u128::from(*held)).sum()
-	};
-	let is_of_build = sum_of(false) * 4 >= sum_of(true) * 3;
-	let mut told = largest(&by_name)?;
+	let mut told = told.join(", ");
 	if is_of_build {
 		told.push_str(
 			"; mostly compilers and linkers, so the build and no test, as it \
@@ -1115,15 +1057,17 @@ mod tests {
 		assert!(is_low(4, 24), "that is not waited out");
 	}
 
-	/// macOS goes on warning for minutes after a large program is over, since
-	/// what it compressed comes back only as it is used.
+	/// macOS goes on warning for minutes after a large program is over, or
+	/// calls memory critical, since what it compressed comes back only as it is
+	/// used.
 	#[test]
-	fn a_warning_with_much_free_ends_no_job() {
+	fn with_much_free_no_word_of_macos_ends_a_job() {
 		let begun = Instant::now();
 		let at = |seconds| begun + Duration::from_secs(seconds);
 		let mut warning = Warning::default();
 		for seconds in 0..600 {
-			assert!(!warning.is_low(used(20, Some(2)), at(seconds)));
+			let level = if seconds % 60 < 30 { 2 } else { 4 };
+			assert!(!warning.is_low(used(20, Some(level)), at(seconds)));
 		}
 		// The ten seconds count from when little was free, and anew each time.
 		assert!(!warning.is_low(used(19, Some(2)), at(600)));
@@ -1131,7 +1075,9 @@ mod tests {
 		assert!(!warning.is_low(used(20, Some(2)), at(610)));
 		assert!(!warning.is_low(used(19, Some(2)), at(611)));
 		assert!(warning.is_low(used(19, Some(2)), at(621)));
-		assert!(warning.is_low(used(120, Some(4)), at(622)));
+		// Critical is not waited out, but is no reason by itself either.
+		assert!(!warning.is_low(used(20, Some(4)), at(622)));
+		assert!(warning.is_low(used(19, Some(4)), at(623)));
 	}
 
 	/// As on Linux and Windows, where less than a twelfth ends one at once.
@@ -1155,36 +1101,9 @@ mod tests {
 				let _ = warning.is_low(used, now);
 				let ends = warning.is_low(used, now + WARNED);
 				assert_eq!(ends, used.is_low(), "{used:?}");
+				assert_eq!(ends, level > 1 && free < 20, "{used:?}");
 			}
 		}
-	}
-
-	#[test]
-	fn a_shortage_says_what_was_short_and_who_held_the_most() {
-		let all = [
-			("vm", 16),
-			("disk", 10),
-			("disk", 6),
-			("chat", 12),
-			("a", 1),
-		];
-		let all = all.map(|(name, gb)| (name.to_owned(), gb << 30));
-		let used = |level| Used {
-			total: 96 << 30,
-			free: 7 << 30,
-			cores: None,
-			level: Some(level),
-		};
-		assert_eq!(
-			shortage(used(2), &all),
-			"7.0 GB of 96.0 GB was free, and macOS warned; of your own \
-			 programs disk (2 processes) held 16.0 GB, vm held 16.0 GB, chat \
-			 held 12.0 GB"
-		);
-		assert_eq!(
-			shortage(used(4), &[]),
-			"7.0 GB of 96.0 GB was free, and macOS called that critical"
-		);
 	}
 
 	/// The name and the kind of the number are macOS's, and may change.
