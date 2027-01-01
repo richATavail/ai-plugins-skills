@@ -18,7 +18,7 @@ type World = {
   // What its environment says besides.
   env?: Record<string, string>
   machine: { sysname: string; machine: string }
-  // What the program was asked, and how it answers; a thrown error is its refusal.
+  // What the program was asked, and how it answers; a thrown error is its refusal, with exit code 1 or its own.
   asks: { what: string; given: Record<string, unknown> }[]
   answer: (what: string, given: Record<string, unknown>) => unknown
   // Whether Claude Code does not say which agents there are.
@@ -46,6 +46,8 @@ type World = {
   // What the session has cost, in dollars, and what the person was shown.
   usd?: number
   toasts: string[]
+  // The lines that stay in the transcript.
+  lines: string[]
   tools: string[]
   // The types of agent that are offered, with their windows.
   workers: { name: string; at?: number }[]
@@ -68,6 +70,7 @@ const world = (part: Partial<World> = {}): World => ({
   window: 1_000_000,
   limits: [],
   toasts: [],
+  lines: [],
   tools: [],
   workers: [],
   ...part,
@@ -96,7 +99,10 @@ function stand(on: On, it: World) {
     return { value: { tool: `mcp__foreman__${e.name}` } }
   })
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
-  on('ui.log', () => ({ value: undefined }))
+  on('ui.log', (_$, e) => {
+    if (e.to !== 'debug') it.lines.push(e.text)
+    return { value: undefined } as never
+  })
   on('fs.exists', () => ({ value: false }))
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_$, e) => ({ text: e.answer }))
@@ -135,7 +141,7 @@ function stand(on: On, it: World) {
     try {
       return said(0, JSON.stringify(await it.answer(what, given)))
     } catch (error) {
-      return said(1, '', `foreman: ${(error as Error).message}\n`)
+      return said((error as { exitCode?: number }).exitCode ?? 1, '', `foreman: ${(error as Error).message}\n`)
     }
   })
   return clock
@@ -150,6 +156,10 @@ const turn = async ($: Engine, agentId?: string) => {
   const whose = agentId === undefined ? {} : { agentId }
   await $.turn.start({ turnId: 't', ...whose } as never)
   return () => $.turn.complete({ turnId: 't', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer', ...whose } as never)
+}
+/** What the program says of a record that is newer than it. */
+const tooOld = (): never => {
+  throw Object.assign(new Error("foreman's record has schema 99"), { exitCode: 3 })
 }
 /** What the program was told of agents. */
 const told = (it: World) => it.asks.filter(({ what }) => what === 'agents').flatMap(({ given }) => given['told'] as { what: string }[])
@@ -1096,4 +1106,208 @@ test('an agent starts though the program fails', async ($, on) => {
   await clock.advance(TICK_MS)
   await $.agent.spawn({ prompt: 'You work on W-01', description: 'Write it' } as never)
   expect(it.spawned).toEqual(['You work on W-01'])
+})
+
+describe('a chat whose foreman is too old for the record', () => {
+  /** A session that coordinates work until `it.isOld` is set. */
+  const aging = (part: Partial<World> = {}) => {
+    const it = { isOld: false, ...world(part) }
+    const { answer } = it
+    it.answer = (what, given) => (it.isOld && what !== 'install' && what !== 'switch' ? tooOld() : answer(what, given))
+    return it
+  }
+
+  test('is told once what to type, whatever is asked and however often', async ($, on) => {
+    const it = aging()
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(TICK_MS)
+    expect(it.toasts).toEqual([])
+    it.isOld = true
+    // Several questions are under way at once.
+    await Promise.all([report($, 'completed', 'REPORT'), $.agent.spawn({ prompt: 'x', description: 'x' } as never), $.tool.call({ tool: 'mcp__foreman__state' } as never), clock.advance(TICK_MS)])
+    await clock.advance(30 * TICK_MS)
+    expect(it.toasts.length).toBe(1)
+    expect(it.toasts[0]).toContain('until you type /reload-plugins')
+    expect(it.toasts[0]).toContain('update the plugin foreman first')
+    // Whoever comes back to the chat later finds it there.
+    expect(it.lines).toEqual(it.toasts)
+    // It may be used for a while, as where the newer one was taken back.
+    it.isOld = false
+    await clock.advance(13 * TICK_MS)
+    it.isOld = true
+    await clock.advance(13 * TICK_MS)
+    it.session = 'chat-2'
+    await clock.advance(13 * TICK_MS)
+    await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start' } as never)
+    expect(it.toasts.length).toBe(1)
+    expect(it.lines.length).toBe(1)
+  })
+
+  test('is told though only something else than a look is refused', async ($, on) => {
+    const it = world({ answer: what => (what === 'agents' ? tooOld() : { orchestrates: true, news: [] }) })
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(TICK_MS)
+    await report($, 'completed', 'REPORT')
+    expect(it.toasts.length).toBe(1)
+  })
+
+  test('is told nothing of any other failure, and asks as often as ever', async ($, on) => {
+    let isBroken = false
+    const it = world({
+      answer: () => {
+        if (isBroken) throw new Error("foreman's record could not be used: schema 99, /reload-plugins")
+        return { orchestrates: true, news: [] }
+      },
+    })
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(TICK_MS)
+    isBroken = true
+    const before = it.asks.length
+    await clock.advance(12 * TICK_MS)
+    expect(it.asks.length - before).toBeGreaterThan(10)
+    expect((await $.tool.call({ tool: 'mcp__foreman__state' } as never)).deny).toContain('could not be used')
+    expect([...it.toasts, ...it.lines]).toEqual([])
+  })
+
+  test('hears nothing while it coordinates nothing, until Claude would begin to', async ($, on) => {
+    const it = aging({ answer: () => ({ orchestrates: false, news: [] }), usd: 0 })
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(13 * TICK_MS)
+    it.isOld = true
+    await (await turn($))()
+    it.usd = 1
+    await (await turn($))()
+    await $.agent.spawn({ prompt: 'x', description: 'x' } as never)
+    await $.tool.call({ tool: 'mcp__foreman__state' } as never)
+    await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'x' } as never)
+    await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start', agentId: 'a1' } as never)
+    await clock.advance(13 * TICK_MS)
+    // It was loaded in order, and is another session now.
+    it.session = 'chat-2'
+    await clock.advance(13 * TICK_MS)
+    expect(it.asks.some(({ what }) => what === 'cost')).toBe(true)
+    expect([...it.toasts, ...it.lines]).toEqual([])
+    await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start' } as never)
+    expect(it.toasts.length).toBe(1)
+    expect(it.lines).toEqual(it.toasts)
+    expect(it.lines[0]).toContain('until you type /reload-plugins')
+  })
+
+  test('is looked at once a minute, until a look goes through', async ($, on) => {
+    const it = aging()
+    const clock = stand(on, it)
+    const looks = async (count: number) => {
+      const before = it.asks.filter(({ what }) => what === 'tick').length
+      await clock.advance(count * TICK_MS)
+      return it.asks.filter(({ what }) => what === 'tick').length - before
+    }
+    await start($)
+    await clock.advance(TICK_MS)
+    expect(await looks(12)).toBe(12)
+    it.isOld = true
+    await looks(1)
+    expect(await looks(24)).toBe(2)
+    // What never opens the record goes through, and says nothing of it.
+    let meanwhile = 0
+    for (let at = 0; at < 12; at += 1) {
+      await typed($, 'foreman', 'ledger off')
+      meanwhile += await looks(1)
+    }
+    expect(meanwhile).toBe(1)
+    it.isOld = false
+    await looks(12)
+    expect(await looks(12)).toBe(12)
+  })
+
+  test('has Claude told that only the person can mend it, by a tool and after a compaction', async ($, on) => {
+    const it = aging()
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(TICK_MS)
+    it.isOld = true
+    for (const tool of ['state', 'piece', 'compact']) {
+      const { deny } = await $.tool.call({ tool: `mcp__foreman__${tool}`, keep: 'x' } as never)
+      expect(deny).toContain('Only the person can')
+      expect(deny).toContain('/reload-plugins')
+      expect(deny).toContain('do not call its tools')
+      expect(deny).toContain('update the plugin foreman first')
+    }
+    const page = (await $.session.compact({ messages: [SUMMARY], trigger: 'auto' } as never)).messages?.at(-1)?.text
+    expect(page).toContain('Only the person can')
+    expect(page).not.toContain("Call foreman's tool")
+  })
+
+  for (const typing of ['on', 'take']) {
+    test(`answers /foreman ${typing} in words, which is telling the person`, async ($, on) => {
+      const it = aging({ answer: () => ({ orchestrates: false, news: [] }) })
+      const clock = stand(on, it)
+      await start($)
+      await clock.advance(TICK_MS)
+      it.isOld = true
+      const { text } = (await typed($, 'foreman', typing)) as { text: string }
+      expect(text).toContain('until you type /reload-plugins')
+      await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start' } as never)
+      await clock.advance(13 * TICK_MS)
+      expect([...it.toasts, ...it.lines]).toEqual([])
+    })
+  }
+
+  test('says it at its very first look too, whether or not it coordinates', async ($, on) => {
+    const it = world({ answer: tooOld })
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(1)
+    expect(it.toasts.length).toBe(1)
+    expect(it.toasts[0]).toContain('until you type /reload-plugins')
+    expect(it.toasts[0]).toContain('update the plugin foreman first')
+    expect(it.lines).toEqual(it.toasts)
+    const { deny } = await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start' } as never)
+    expect(deny).toContain('Only the person can')
+    expect(deny).toContain('update the plugin foreman first')
+    expect(deny).toContain('do not call its tools')
+    expect(((await typed($, 'foreman', 'on')) as { text: string }).text).toContain(it.toasts[0])
+    it.session = 'chat-2'
+    await clock.advance(30 * TICK_MS)
+    expect(it.toasts.length).toBe(1)
+    expect(it.lines.length).toBe(1)
+  })
+
+  test('is as any other once a look goes through, though its first ones were refused', async ($, on) => {
+    const it = aging({
+      agents: [{ id: 'a1', tokenCount: 9, taskStatus: 'running', status: 'running' }],
+      answer: (what, given) => (what === 'tick' ? { orchestrates: true, news: [], workers: given['is_start'] === true ? [67] : null } : { orchestrates: true }),
+    })
+    const clock = stand(on, it)
+    const looks = () => it.asks.filter(({ what }) => what === 'tick')
+    it.isOld = true
+    await start($)
+    await clock.advance(24 * TICK_MS)
+    expect(looks().length).toBe(3)
+    it.isOld = false
+    await clock.advance(12 * TICK_MS)
+    // Only the look of a start has what is at work and the workers.
+    expect(looks()[3]?.given).toMatchObject({ is_start: true, agents: ['a1'] })
+    expect(it.workers.length).toBe(1)
+    expect(told(it)).toMatchObject([{ what: 'began', id: 'a1' }])
+    const before = looks().length
+    await clock.advance(12 * TICK_MS)
+    expect(looks().length - before).toBe(12)
+    expect(looks().at(-1)?.given['is_start']).toBe(false)
+  })
+
+  test('that coordinates nothing looks no more once a look goes through', async ($, on) => {
+    const it = aging({ answer: () => ({ orchestrates: false, news: [] }) })
+    const clock = stand(on, it)
+    it.isOld = true
+    await start($)
+    await clock.advance(12 * TICK_MS)
+    expect(it.asks.length).toBe(2)
+    it.isOld = false
+    await clock.advance(36 * TICK_MS)
+    expect(it.asks.length).toBe(3)
+  })
 })

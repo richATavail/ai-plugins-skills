@@ -5,9 +5,9 @@
  * `foreman/` at the top of the repository; `FOREMAN_PROGRAM` names another
  * build.
  */
-import { after, assert, execFile, execFileSync, existsSync, fileURLToPath, join, mkdtempSync, realpathSync, rmSync, test, tmpdir, writeFileSync } from 'testing'
+import { after, assert, execFile, execFileSync, existsSync, fileURLToPath, holdDatabase, join, mkdtempSync, realpathSync, rmSync, test, tmpdir, writeFileSync } from 'testing'
 
-import { programOf } from '../hooks/program.ts'
+import { TooOld, programOf } from '../hooks/program.ts'
 import type { Ask, CommandResult } from '../hooks/program.ts'
 import { TOOLS } from '../hooks/tools.ts'
 import type { ToolName } from '../hooks/tools.ts'
@@ -41,7 +41,8 @@ function desk() {
     (words, input) =>
       new Promise<CommandResult>(resolve => {
         const child = execFile(BUILD, [...words], { env: { ...process.env, HOME: home, USERPROFILE: home } }, (error, stdout, stderr) =>
-          resolve({ exitCode: error === null ? 0 : 1, stdout, stderr }),
+          // A number where it ran and failed, and a word where it did not run.
+          resolve({ exitCode: error === null ? 0 : typeof error.code === 'number' ? error.code : 1, stdout, stderr }),
         )
         child.stdin?.end(input)
       }),
@@ -50,7 +51,7 @@ function desk() {
     program(what, { session, folder: root, tokens: 410_000, window: 1_000_000, ...more })
   const call = async (tool: ToolName, input: Record<string, unknown>) => ((await ask('tool', { tool, input })) as { text: string }).text
 
-  return { root, git, ask, call }
+  return { root, home, git, ask, call }
 }
 
 type Field = { type?: string; enum?: readonly string[]; items?: Field; properties?: Record<string, Field> }
@@ -129,4 +130,17 @@ test('the copy for the terminal is put in place and runs', async () => {
   // A session that brings it up to date leaves it as it is.
   writeFileSync(join(folder('other '), 'x'), '')
   assert.deepEqual(await ask('install', { is_update: true }), copy)
+})
+
+// The program says it by a number and the plugin reads that number: each side's
+// own tests would pass with another one on either.
+test('a record that is too new is told apart from every other failure', async () => {
+  const { home, ask, call } = desk()
+  await call('piece', { action: 'start', name: 'Side', branch: 'side' })
+  await assert.rejects(call('piece', { action: 'none' }), (error: Error) => !(error instanceof TooOld))
+  holdDatabase(join(home, '.claude', 'foreman', 'foreman.db'), 'PRAGMA user_version = 99; PRAGMA application_id = 99;').close()
+  for (const what of ['tick', 'cost', 'agents'] as const) {
+    await assert.rejects(ask(what, { told: [] }), (error: Error) => error instanceof TooOld)
+  }
+  await assert.rejects(call('state', {}), (error: Error) => error instanceof TooOld)
 })

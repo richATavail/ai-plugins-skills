@@ -967,6 +967,18 @@ fn signed(number: u64) -> i64 {
 	i64::try_from(number).unwrap_or(i64::MAX)
 }
 
+/// Says too that the command was not run where the record is too new for this
+/// program: the record is opened before anything else is done, and who reads only
+/// of a record would not know.
+fn not_run(why: Trouble) -> Trouble {
+	match why {
+		Trouble::Newer(_) => {
+			Trouble::Refused(format!("the command was not run: {why}"))
+		}
+		other => other,
+	}
+}
+
 /// Has what was ordered done by a runner of its own, and gives the exit code for
 /// whoever ordered it; or, as that runner, does it.
 ///
@@ -974,9 +986,9 @@ fn signed(number: u64) -> i64 {
 /// That it was not started, and why.
 pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let Some(id) = order.job else {
-		return give_order(home, here, order);
+		return give_order(home, here, order).map_err(not_run);
 	};
-	let done = do_job(home, here, order, id);
+	let done = do_job(home, here, order, id).map_err(not_run);
 	if let Err(why) = &done {
 		watcher::refuse(home, id, &why.to_string());
 	}

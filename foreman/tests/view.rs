@@ -3081,3 +3081,32 @@ fn a_job_here_under_another_name_is_shown_as_one_of_here() {
 	assert!(line_of(&text, "pc").contains("5.0 GB"), "{text}");
 	shown.quit();
 }
+
+/// A view that is open as foreman is updated can do nothing more. It says what
+/// helps there, keeps what it showed, and one that is begun on such a record
+/// says what renews it.
+#[test]
+fn a_view_that_is_too_old_says_to_open_it_anew() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("Login limits");
+	project.ground.is_newer(99);
+	let anew = "Close this view and open it anew";
+	let text = shown.see(anew);
+	shown.keep("too-old");
+	assert!(text.contains("Order totals"), "{text}");
+	assert!(!text.contains("reload-plugins"), "{text}");
+	// What a key asks for is refused in the same words.
+	shown.press(RIGHT);
+	shown.press(RIGHT);
+	shown.press("a");
+	let text = shown.until("a refusal", |text| {
+		text.contains(anew) || text.contains("any open chat")
+	});
+	assert!(text.contains(anew), "{text}");
+	assert!(text.contains("Order totals"), "{text}");
+	shown.quit();
+	let mut late = Shown::new(&project, (128, 40));
+	let text = late.see("any open chat");
+	assert!(text.contains("/reload-plugins"), "{text}");
+}

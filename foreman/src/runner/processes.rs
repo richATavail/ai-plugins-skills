@@ -1152,10 +1152,21 @@ mod tests {
 	#[test]
 	fn memory_that_a_program_uses_is_not_free() {
 		const MUCH: usize = 1 << 29;
+		// macOS gives every program the same answer for up to a second, so a
+		// look right after a change may tell of the time before it.
+		const RENEWED: Duration = Duration::from_millis(1100);
 		let mut gauge = Gauge::new().expect("it tells");
+		let mut look = || {
+			std::thread::sleep(RENEWED);
+			gauge.look()
+		};
 		let mut number = 1_u64;
+		let mut seen = Vec::new();
+		// Kept to the end: what is given back stays with this process, in use
+		// for the system, and the next try would take the same and show nothing.
+		let mut all_held = Vec::new();
 		let mut is_seen = || {
-			let before = gauge.look();
+			let before = look();
 			assert!(before.free < before.total, "{before:?}");
 			let mut held = vec![1_u8; MUCH];
 			// In use, and of a kind that cannot be compressed.
@@ -1165,11 +1176,14 @@ mod tests {
 					.wrapping_add(1_442_695_040_888_963_407);
 				*some = number.to_be_bytes();
 			}
-			let after = gauge.look();
-			assert!(std::hint::black_box(&held).len() == MUCH);
+			all_held.push(std::hint::black_box(held));
+			let after = look();
+			seen.push((before.free, after.free));
 			before.free.saturating_sub(after.free) > 1 << 27
 		};
-		assert!((0..5).any(|_| is_seen()));
+		let is_any_seen = (0..5).any(|_| is_seen());
+		drop(std::hint::black_box(all_held));
+		assert!(is_any_seen, "free before and after: {seen:?}");
 	}
 
 	/// So many processes of these names, each with so many MB.

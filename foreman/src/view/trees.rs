@@ -97,7 +97,7 @@ impl Looking {
 			let trees = match looked {
 				Ok(trees) => trees,
 				Err(why) => {
-					held(&into).trouble = Some(why.to_string());
+					held(&into).trouble = Some(why.in_view());
 					return;
 				}
 			};

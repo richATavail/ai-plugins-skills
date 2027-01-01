@@ -16,9 +16,19 @@ use foreman::{
 	runner::{self, Order},
 	settings::Settings,
 	sharing::{self, Left},
-	there, view, watcher, worker,
+	there,
+	trouble::Trouble,
+	view, watcher, worker,
 };
 use serde_json::Value;
+
+/// The exit code of what was not done.
+const FAILED: u8 = 1;
+
+/// That of `foreman plugin` where the record is too new for this program, and of
+/// nothing else there: the plugin of another version goes by it. Other commands
+/// have [`FAILED`] for it too, as a script may go by that.
+const TOO_OLD: u8 = 3;
 
 /// How the program is used, as `--help` gives it.
 const USAGE: &str = "\
@@ -176,17 +186,21 @@ fn home() -> Result<PathBuf, String> {
 }
 
 /// Does what the plugin asks, by the JSON on standard input.
-fn plugin(what: &str) -> Result<String, String> {
+fn plugin(what: &str) -> Result<String, (u8, String)> {
+	let other = |why: String| (FAILED, why);
 	let mut given = String::new();
 	io::stdin()
 		.lock()
 		.read_to_string(&mut given)
-		.map_err(|error| format!("nothing could be read: {error}"))?;
+		.map_err(|error| other(format!("nothing could be read: {error}")))?;
 	let given: Value = serde_json::from_str(&given)
-		.map_err(|error| format!("that is no JSON: {error}"))?;
-	ask::answer(&home()?, what, &given)
+		.map_err(|error| other(format!("that is no JSON: {error}")))?;
+	ask::answer(&home().map_err(other)?, what, &given)
 		.map(|answer| answer.to_string())
-		.map_err(|why| why.to_string())
+		.map_err(|why| match why {
+			Trouble::Newer(_) => (TOO_OLD, why.to_string()),
+			_ => other(why.to_string()),
+		})
 }
 
 /// Reads what is to be run.
@@ -952,7 +966,6 @@ fn run(arguments: &[String]) -> Result<String, String> {
 			Ok(format!("foreman {}", env!("CARGO_PKG_VERSION")))
 		}
 		["--help" | "-h"] => Ok(USAGE.trim_end().to_owned()),
-		["plugin", what] => plugin(what),
 		["view"] => show(),
 		["stop", first, ref more @ ..] => stop(first, more),
 		["view", "--looks"] => looks(),
@@ -1027,7 +1040,11 @@ fn main() -> ExitCode {
 		runner::stand_guard(io::stdin(), io::stdout());
 		return ExitCode::SUCCESS;
 	}
-	match run(&arguments) {
+	let ran = match *words {
+		["plugin", what] => plugin(what),
+		_ => run(&arguments).map_err(|why| (FAILED, why)),
+	};
+	match ran {
 		Ok(answer) => {
 			// Whoever reads it may be gone.
 			if !answer.is_empty() {
@@ -1035,9 +1052,9 @@ fn main() -> ExitCode {
 			}
 			ExitCode::SUCCESS
 		}
-		Err(why) => {
+		Err((code, why)) => {
 			let _ = writeln!(io::stderr(), "foreman: {why}");
-			ExitCode::FAILURE
+			ExitCode::from(code)
 		}
 	}
 }

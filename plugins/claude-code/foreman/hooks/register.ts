@@ -2,7 +2,7 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import { Meter } from './cost.ts'
 import { windowsPath } from './paths.ts'
-import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
+import { TooOld, buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
 import type { Ask, Machine } from './program.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { TOOLS } from './tools.ts'
@@ -14,7 +14,7 @@ import { PROMPT, USUAL_RESERVE, workerOf } from './workers.ts'
 /** How often a session that coordinates work asks what is new. */
 const TICK_MS = 5000
 
-/** Every how many of these a session asks that is known and coordinates nothing now. */
+/** Every how many of these a session asks that is known and coordinates nothing now, or whose program is too old for the record. */
 const SLOWLY = 12
 
 /** How long the program may take: git is asked several times for each piece, and Windows looks a new program over. */
@@ -89,9 +89,20 @@ let ownWindow: { tokens: number; isSet: boolean } | undefined
 let windowAskedAt = 0
 // The session that all of this is of.
 let mine = ''
+// Whether the record was too new for this program when it was last asked for, until a look goes through.
+let isTooOld = false
+// Whether a look has gone through since this was loaded: until then nobody knows whether it coordinates.
+let hasLooked = false
+// Whether the look of a start was refused for that, so that the next one is to be that of a start.
+let isStartOwed = false
+// Whether the person was told of it. None of these four is of a session, but of the program that was loaded with this.
+let isToldTooOld = false
 
 /** What is wrong, without the word `Error` before it. */
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** The same for Claude, who cannot do what the person is told to do. */
+const reasonForClaude = (error: unknown): string => (error instanceof TooOld ? error.forClaude : reason(error))
 
 const written = (path: string): string => (onWindows ? windowsPath(path) : path)
 
@@ -125,7 +136,24 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   return true
 }
 
-/** Asks the program something, as this session in its project. */
+/**
+ * Tells the person, once for each load, that this chat's foreman is too old for
+ * the record. The line stays for whoever comes back to the chat later, or sees
+ * it in an app that shows no toast.
+ */
+function tellTooOld($: EngineInterface, error: TooOld): void {
+  if (isToldTooOld) return
+  isToldTooOld = true
+  $.ui.log(error.message)
+  $.ui.toast(error.message)
+}
+
+/**
+ * Asks the program something, as this session in its project. Every question
+ * goes through here, so here it is noticed that the record is too new. A session
+ * that coordinates nothing is not told of it, as it misses nothing, unless it was
+ * so from the first look on: then nobody knows yet whether it coordinates.
+ */
 async function ask($: EngineInterface, what: Ask, more: Record<string, unknown>): Promise<unknown> {
   // Where the session started: a shell's `cd` does not move this.
   const [session, folder, { context, rateLimits, cost }] = [await $.session.id(), written(await $.session.root()), await $.session.usage()]
@@ -133,11 +161,21 @@ async function ask($: EngineInterface, what: Ask, more: Record<string, unknown>)
   if (context.tokens !== staleTokens) staleTokens = undefined
   const given = { session, folder, tokens: staleTokens === undefined ? context.tokens : undefined, window: Math.min(context.window, ownWindow?.tokens ?? context.window), ...(rateLimits.length === 0 ? {} : { limits: rateLimits }), ...(billed === undefined ? {} : { cost: billed }), ...(doing === undefined ? {} : { doing }), ...more }
 
-  return programOf(async (words, input) => {
-    if (programPath === null) throw new Error(noProgram)
+  try {
+    return await programOf(async (words, input) => {
+      if (programPath === null) throw new Error(noProgram)
 
-    return $.process.run([programPath, ...words], { cwd: $.plugin.root, stdin: input, timeoutMs: PROGRAM_TIMEOUT_MS })
-  })(what, given)
+      return $.process.run([programPath, ...words], { cwd: $.plugin.root, stdin: input, timeoutMs: PROGRAM_TIMEOUT_MS })
+    })(what, given)
+  } catch (error) {
+    if (error instanceof TooOld) {
+      isTooOld = true
+      // Who typed one of these gets the same words as its answer.
+      if (what === 'turn' || what === 'take') isToldTooOld = true
+      else if (isOn || (what === 'tick' && !hasLooked)) tellTooOld($, error)
+    }
+    throw error
+  }
 }
 
 /** Notes for whoever looks into it that something was not done. Nothing here may stop the session. */
@@ -371,9 +409,10 @@ const atWork = async ($: EngineInterface): Promise<string[]> =>
   (await $.agent.list()).filter(isAtWork).map(({ id }) => id)
 
 /** Asks what is new, for a session that coordinates work. */
-async function tick($: EngineInterface, isStart = false): Promise<void> {
+async function tick($: EngineInterface, isNew = false): Promise<void> {
   if (isTicking) return
   isTicking = true
+  const isStart = isNew || isStartOwed
   compactedSince = new Set()
   const whose = mine
   try {
@@ -385,6 +424,9 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
       await tell($, [...watch.look(listed, await $.clock.now()), ...(meter.isBilled ? watch.costs(listed) : [])])
     }
     const { orchestrates, is_known, news, over: jobs, remind, has_plan, size: words, workers, toast } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; remind?: { id: string; text: string }[]; has_plan?: boolean; size?: string | null; workers?: number[] | null; toast?: string | null }
+    isTooOld = false
+    hasLooked = true
+    isStartOwed = false
     if (typeof toast === 'string') $.ui.toast(toast)
     if (whose !== mine) return
     isOn = orchestrates
@@ -406,6 +448,7 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
     if (isStart && isOn) await followThose($)
     if (has_plan === true) await askPlan($, whose)
   } catch (error) {
+    if (isStart && error instanceof TooOld) isStartOwed = true
     note($, 'looking for what is new', error)
   } finally {
     isTicking = false
@@ -469,7 +512,10 @@ async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise
 
     return { result: text }
   } catch (error) {
-    return { deny: reason(error) }
+    // A call that would begin to coordinate: this session is not known to do so, and misses foreman all the same.
+    if (error instanceof TooOld && agentId === undefined && tool !== 'state' && tool !== 'compact') tellTooOld($, error)
+
+    return { deny: reasonForClaude(error) }
   }
 }
 
@@ -532,7 +578,7 @@ async function pageAfter($: EngineInterface, trigger: string): Promise<string> {
   } catch (error) {
     note($, 'the state page after a compaction', error)
 
-    return "Foreman's state page could not be made after the compaction. Call foreman's tool state."
+    return error instanceof TooOld ? error.forClaude : "Foreman's state page could not be made after the compaction. Call foreman's tool state."
   }
 }
 
@@ -646,8 +692,9 @@ export const register: Register = on => {
       void tick($, true)
     }
     $.clock.every(TICK_MS, async () => {
-      if (await isAnother($)) await tick($, true)
-      else if (isOn || hasNews() || (isKnown && ++ticks % SLOWLY === 0)) void tick($)
+      if (await isAnother($)) return tick($, true)
+      const isUsual = (isOn || hasNews()) && !isTooOld
+      if (isUsual || ((isKnown || isTooOld) && ++ticks % SLOWLY === 0)) void tick($)
     })
 
     return next(e)
