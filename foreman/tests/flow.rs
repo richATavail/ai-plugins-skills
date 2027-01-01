@@ -2125,3 +2125,27 @@ fn a_check_that_the_person_stopped_is_told_once() {
 	assert!(all[0].contains("does not go on by itself"), "{all:?}");
 	assert!(all[0].contains("stopped by the person"), "{all:?}");
 }
+
+/// An agent of the chat that handed in may be woken by its own shell and edit
+/// files again. No step begins beside it in the same worktree.
+#[test]
+fn a_step_waits_for_an_agent_that_its_own_shell_woke() {
+	const NOTICE: &str =
+		"<task-notification>\n<task-id>b1</task-id>\n</task-notification>";
+	let site = Site::new();
+	site.set(STEPS);
+	let woken = |task: &str| json!({"what": "began", "id": "c1", "title": "Write", "task": task});
+	let told = json!({"told": [
+		woken("You work on W-01."),
+		{"what": "ended", "id": "c1", "how": "completed",
+			"has_reported": true},
+		woken(NOTICE),
+		{"what": "seen", "ids": ["c1"]},
+	]});
+	ask(&site, "agents", &told).expect("it is told");
+	go(&site).expect("it goes on");
+	news(&site);
+	assert_eq!(started(&site), 0);
+	let page = site.tool("one", "state", &json!({})).expect("a page");
+	assert!(page.contains("the agent \"Write\" of the chat"), "{page}");
+}

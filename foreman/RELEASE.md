@@ -4,8 +4,8 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.14.3**
 
-- **No "no sign of life" any more of an agent that handed in** and was given nothing since. It came once a shell of such an agent ended later.
-- **A standing approval is marked as done also where it names an epic that its work is no part of,** as in "Start ab-1.2 (outside ab-9)?", or a closed `bd` ticket that is on no row of the plan.
+- **An agent that handed in, and that only the end of its own shell woke, is no longer told of as silent.** It counts as at work while it gives signs of life, and as over again after that. One that was given something is told of as before.
+- **A standing approval is marked as done also where it names a closed `bd` ticket** that is on no row of the plan.
 - **Counts read right:** `2 processes`, and `1 more line`.
 
 **New in 0.14.2**

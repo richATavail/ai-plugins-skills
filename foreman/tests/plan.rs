@@ -1971,52 +1971,41 @@ fn what_the_person_changes_of_a_release_is_told() {
 	assert!(!it.news().contains("release"), "{}", it.news());
 }
 
-/// A question may name an epic only to say what its work is no part of, and a
-/// ticket that is on no row. The tracker knows both. What may still be open
-/// keeps the mark away, and no approval leaves the page by any of it.
+/// A question may name a ticket that is on no row, and the tracker knows it.
+/// What may still be open keeps the mark away, also an epic that the work seems
+/// to be no part of: that the words do not tell.
 #[cfg(unix)]
 #[test]
-fn an_approval_is_marked_though_it_names_an_epic_of_other_work() {
+fn an_approval_is_marked_though_it_names_a_closed_ticket_of_no_row() {
 	let it = Planned::new(&json!([
-		{"label": "W0", "title": "Fixtures", "tickets": ["u-1.1"],
-			"waits_for": ["D-1", "D-3", "D-8"]},
-		{"label": "W1", "title": "Stack", "tickets": ["e-9.1"],
-			"waits_for": ["D-2"]},
+		{"label": "W0", "title": "Fixtures", "tickets": ["u-1.1"]},
+		{"label": "W1", "title": "Stack", "tickets": ["e-9.1"]},
 	]));
 	let beads = |last: &str| {
 		it.beads(Some(&[
 			("u-1", "", "open"),
 			("u-1.1", "u-1", "closed"),
-			("e-9", "", "open"),
-			("e-9.1", "e-9", "closed"),
-			("e-9.2", "e-9", "open"),
+			("u-1.2", "u-1", last),
+			("u-1.2.1", "u-1.2", last),
+			("e-9", "", last),
+			("e-9.1", "e-9", last),
 			("x-3", "", last),
-			("t-5", "", "open"),
-			("t-5.1", "t-5", "open"),
 		]));
-		// A task with others below it is no epic.
-		let bd = it.ground.folder.join("bin/bd");
-		let all = fs::read_to_string(&bd).expect("it reads");
-		let task = r#""id":"t-5","issue_type":"task","#;
-		assert!(all.contains(r#""id":"t-5","#), "{all}");
-		let all = all.replace(r#""id":"t-5","#, task);
-		fs::write(&bd, all).expect("it is written");
 	};
 	beads("open");
-	it.piece("one", &json!({"tickets": ["u-1"], "waits_for": ["D-6"]}));
-	it.piece("two", &json!({"tickets": ["q-7"], "waits_for": ["D-7"]}));
+	// Its ticket is the epic above the one that is asked for.
+	it.piece("one", &json!({"tickets": ["u-1"], "waits_for": ["D-1"]}));
+	// One that waits has its ticket elsewhere, and one has none.
+	it.piece("two", &json!({"tickets": ["u-1.1"], "waits_for": ["D-2"]}));
+	it.piece("three", &json!({"rows": ["W1"], "waits_for": ["D-2"]}));
+	it.piece("four", &json!({"tickets": ["u-1.1"], "waits_for": ["D-3"]}));
 	let project = it.ground.project();
 	for (id, question) in [
-		("D-1", "Start u-1.1 (outside e-9)?"),
-		("D-2", "Build e-9, first e-9.1?"),
-		("D-3", "Mend u-1.1 and x-3?"),
-		("D-4", "Mend u-1.1 and x-4?"),
-		// Nothing waited for it, so the epic may be what it is about.
-		("D-5", "Mend u-1.1 outside e-9?"),
-		("D-6", "Try it outside e-9?"),
-		// Where q-7 lies nobody knows, so it may lie below the epic.
-		("D-7", "Try it outside e-9?"),
-		("D-8", "Start u-1.1 (outside t-5)?"),
+		("D-1", "Build u-1.2 as designed?"),
+		("D-2", "Build e-9 and mend u-1.1?"),
+		("D-3", "Start u-1.1 (outside e-9)?"),
+		("D-4", "Mend u-1.1 and x-3?"),
+		("D-5", "Mend u-1.1 and x-4?"),
 	] {
 		it.sql(&format!(
 			"INSERT INTO approvals (project, decision, session, question,
@@ -2033,25 +2022,24 @@ fn an_approval_is_marked_though_it_names_an_epic_of_other_work() {
 			line.expect("it stands")
 				.contains("all that it names is done")
 		};
-		["D-1", "D-2", "D-3", "D-4", "D-5", "D-6", "D-7", "D-8"]
+		["D-1", "D-2", "D-3", "D-4", "D-5"]
 			.into_iter()
 			.filter(is_marked)
 			.collect()
 	};
-	assert_eq!(marked(), [""; 0]);
-	for row in ["W0", "W1"] {
-		let input = json!({"action": "done", "row": row});
-		it.built("tool", &json!({"tool": "plan", "input": input}));
-	}
-	for piece in ["W-01", "W-02"] {
+	for piece in ["W-01", "W-02", "W-03", "W-04"] {
 		let input =
 			json!({"action": "drop", "piece": piece, "why": "not needed"});
 		it.built("tool", &json!({"tool": "piece", "input": input}));
 	}
-	assert_eq!(marked(), ["D-1", "D-6"]);
+	for row in ["W0", "W1"] {
+		let input = json!({"action": "drop", "row": row, "why": "not needed"});
+		it.built("tool", &json!({"tool": "plan", "input": input}));
+	}
+	assert_eq!(marked(), [""; 0]);
 	beads("closed");
-	assert_eq!(marked(), ["D-1", "D-3", "D-6"]);
-	// Whether the epic is another's is not known without the tracker.
+	assert_eq!(marked(), ["D-1", "D-2", "D-3", "D-4"]);
+	// Without the tracker nobody knows.
 	it.beads(None);
 	assert_eq!(marked(), [""; 0]);
 }

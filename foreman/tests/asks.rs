@@ -1311,16 +1311,17 @@ fn the_next_agent_is_given_what_the_last_one_left() {
 }
 
 /// An agent that handed in is woken by Claude Code once a shell of its ends. It
-/// was given nothing by that, and its silence is no news. One that only waited
-/// for its shell has still to hand in, and one that is sent a message has a
-/// task again.
+/// counts as at work then, for it may mend what it reads there, but was given
+/// nothing: once it gives no sign, it is over again and no news. One that only
+/// waited for its shell has still to hand in, and one that is sent a message
+/// has a task again.
 #[test]
-fn one_that_handed_in_is_not_at_work_again_by_its_own_shells() {
+fn one_that_handed_in_is_over_again_once_it_is_silent() {
 	/// What an agent is woken with as something of its own ends.
 	const NOTICE: &str =
 		"<task-notification>\n<task-id>b1</task-id>\n</task-notification>";
 	let desk = Desk::new();
-	desk.start("side");
+	let tree = desk.start("side");
 	let tell = |told: Value| {
 		desk.ask("agents", &json!({"told": told}))
 			.expect("it is told");
@@ -1334,13 +1335,20 @@ fn one_that_handed_in_is_not_at_work_again_by_its_own_shells() {
 		));
 	};
 	let news = || desk.ask("tick", &json!({})).expect("so")["news"].to_string();
-	let still_runs = || desk.page().contains("something of its still runs");
+	let is_at_work = |id: &str| {
+		let record = rusqlite::Connection::open(ask::record(&desk.home()));
+		let record = record.expect("it opens");
+		foreman::agent::find(&record, id)
+			.expect("it is read")
+			.expect("it is known")
+			.ended_at
+			.is_none()
+	};
 	tell(json!([
 		woken("done", "W-01"),
 		ended("done", "completed", true),
 		{"what": "left", "id": "done", "is_running": true},
 		woken("done", NOTICE),
-		{"what": "waits", "id": "done"},
 		woken("busy", "W-01"),
 		{"what": "waits", "id": "busy"},
 		woken("busy", NOTICE),
@@ -1351,27 +1359,85 @@ fn one_that_handed_in_is_not_at_work_again_by_its_own_shells() {
 		ended("cut", "stopped", false),
 		woken("cut", NOTICE),
 	]));
-	assert!(still_runs(), "{}", desk.page());
-	ago(50);
+	assert!(!desk.page().contains("something of its still runs"));
+	// For as long as its silence would be no news of another, it is at work.
+	ago(19);
+	assert!(!news().contains("no sign of life"));
+	assert!(is_at_work("done"));
+	fs::write(tree.join("half.txt"), "half").expect("it is written");
+	ago(2);
 	let said = news();
 	assert!(!said.contains("(done)"), "{said}");
 	assert!(said.contains("(busy)"), "{said}");
 	assert!(said.contains("(cut)"), "{said}");
-	// The shell was the last of it, and no second report comes.
-	tell(json!([ended("done", "completed", false)]));
-	assert!(!still_runs(), "{}", desk.page());
-	// Two shells may end at once, and a message may come between them.
-	tell(json!([woken("done", &format!("{NOTICE}\n{NOTICE}"))]));
-	ago(50);
-	assert!(!news().contains("(done)"));
-	for task in [
-		"Now mend line 7.".to_owned(),
-		format!("{NOTICE}\nNow mend line 7.\n{NOTICE}"),
+	assert!(!is_at_work("done"));
+	assert!(is_at_work("busy"));
+	tell(json!([
+		ended("busy", "completed", true),
+		ended("cut", "stopped", false)
+	]));
+	// What it wrote meanwhile is lying there.
+	let page = desk.page();
+	assert!(page.contains("handed in, not committed: done"), "{page}");
+	// It thought for long, or its chat was asleep, and goes on.
+	for sign in [
+		json!({"what": "seen", "ids": ["done"]}),
+		json!({"what": "waits", "id": "done"}),
+		json!({"what": "compacted", "id": "done"}),
+		json!({"what": "began", "id": "done", "title": "done", "task": "",
+			"is_there": true}),
 	] {
-		tell(json!([woken("done", &task)]));
+		tell(json!([sign]));
+		assert!(is_at_work("done"), "{sign}");
+		// One that waits may do so for longer.
+		let waits = sign["what"] == "waits";
+		ago(21);
+		assert!(!news().contains("(done)"), "{sign}");
+		assert_eq!(is_at_work("done"), waits, "{sign}");
+		ago(25);
+		assert!(!news().contains("(done)"), "{sign}");
+		assert!(!is_at_work("done"), "{sign}");
+	}
+	// A sign that comes after an end that was told wakes nobody.
+	tell(json!([
+		ended("done", "completed", false),
+		{"what": "seen", "ids": ["done"]},
+	]));
+	assert!(!is_at_work("done"));
+	// Two shells may end at once, and a message may come between them, or
+	// while it is at work by a notice.
+	tell(json!([woken("done", &format!("{NOTICE}\n{NOTICE}"))]));
+	ago(21);
+	assert!(!news().contains("(done)"));
+	for told in [
+		vec!["Now mend line 7.".to_owned()],
+		vec![format!("{NOTICE}\nNow mend line 7.\n{NOTICE}")],
+		vec![NOTICE.to_owned(), "Now mend line 7.".to_owned()],
+		vec!["Now mend line 7.".to_owned(), NOTICE.to_owned()],
+	] {
+		for task in &told {
+			tell(json!([woken("done", task)]));
+		}
 		ago(21);
 		let said = news();
-		assert!(said.contains("(done)"), "{task}: {said}");
+		assert!(said.contains("(done)"), "{told:?}: {said}");
+		assert!(is_at_work("done"), "{told:?}");
 		tell(json!([ended("done", "completed", true)]));
 	}
+	// What woke it again after its end is not known here.
+	tell(json!([{"what": "woke", "id": "done"}]));
+	ago(21);
+	assert!(news().contains("(done)"));
+	// The signs of its agents are not taken of a session that coordinates
+	// nothing, so there is no silence in that.
+	tell(json!([
+		ended("done", "completed", true),
+		woken("done", NOTICE)
+	]));
+	let input = json!({"action": "drop", "piece": "W-01", "why": "not needed"});
+	desk.tool("piece", &input).expect("it is dropped");
+	desk.sql("UPDATE sessions SET is_on = 0");
+	ago(21);
+	news();
+	assert!(is_at_work("done"));
 }

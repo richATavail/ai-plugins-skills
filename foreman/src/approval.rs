@@ -9,10 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
 	happened,
-	link::{
-		ledger::{Decision, Source},
-		tickets::Bead,
-	},
+	link::ledger::{Decision, Source},
 	piece::Piece,
 	plan::{Look, Standing},
 	text::{Moment, line},
@@ -50,15 +47,10 @@ impl Approval {
 			.map(|it| it.trim_end_matches('.'))
 			.collect();
 		let mut found: Vec<(String, bool)> = Vec::new();
-		// The tickets of what waited for it.
-		let mut waited: Vec<&str> = Vec::new();
 		for piece in pieces {
 			let id = piece.id.to_string();
-			let is_for = piece.waits_for.contains(&self.decision);
-			if is_for {
-				waited.extend(piece.tickets.iter().map(|it| &**it));
-			}
-			if is_for || words.contains(&&*id) {
+			if words.contains(&&*id) || piece.waits_for.contains(&self.decision)
+			{
 				found.push((id, piece.is_finished()));
 			}
 		}
@@ -70,9 +62,6 @@ impl Approval {
 					.pointers
 					.iter()
 					.any(|it| it.kind == "decision" && it.to == self.decision);
-			if is_for {
-				waited.extend(row.tickets.iter().map(|it| &**it));
-			}
 			if is_for || words.contains(&&*name) {
 				let is_over = matches!(
 					look.standing,
@@ -95,18 +84,12 @@ impl Approval {
 			}
 		}
 		let beads = plan.and_then(|it| it.beads.as_ref());
-		let beads = beads.map_or(&[][..], |it| it.as_slice());
-		let others: Vec<&Bead> = beads
-			.iter()
-			.filter(|it| it.outside.is_none() && words.contains(&&*it.id))
-			.filter(|it| found.iter().all(|(name, _)| *name != it.id))
-			.collect();
-		// Open epics that say nothing of whether its work is done.
-		let mut passed_over: Vec<&str> = Vec::new();
-		for bead in others {
-			if bead.is_open() && is_of_other_work(bead, &waited, beads) {
-				passed_over.push(&bead.id);
-			} else {
+		for bead in beads.iter().flat_map(|it| it.iter()) {
+			let is_named = words.contains(&&*bead.id);
+			if is_named
+				&& bead.outside.is_none()
+				&& found.iter().all(|(name, _)| *name != bead.id)
+			{
 				found.push((bead.id.clone(), !bead.is_open()));
 			}
 		}
@@ -128,7 +111,6 @@ impl Approval {
 				(is_like_a_name(it)
 					|| before.is_some_and(|it| trackers.contains(&it)))
 					&& **it != self.decision
-					&& !passed_over.contains(it)
 					&& found.iter().all(|(name, _)| name != it)
 			});
 		if !is_unknown && found.iter().all(|(_, is_over)| *is_over) {
@@ -136,27 +118,6 @@ impl Approval {
 			self.is_done.dedup();
 		}
 	}
-}
-
-/// Whether a question names an epic only for what its work is no part of, as in
-/// "Start ab-1.2 (outside ab-9)?": something waited for the answer, and none of
-/// its tickets lies below the epic. Where nothing did, or the place of a ticket
-/// is not known, the epic may be what was approved.
-fn is_of_other_work(epic: &Bead, waited: &[&str], beads: &[Bead]) -> bool {
-	let find = |id: &str| beads.iter().find(|it| it.id == id);
-	let holds_some = beads
-		.iter()
-		.any(|it| it.parent.as_deref() == Some(&*epic.id));
-	// A tracker's epics are no deeper than this, and might have a circle.
-	let is_within = |id: &str| {
-		std::iter::successors(Some(id), |at| find(at)?.parent.as_deref())
-			.take(16)
-			.any(|at| at == epic.id)
-	};
-	epic.is_epic
-		&& holds_some
-		&& !waited.is_empty()
-		&& waited.iter().all(|id| find(id).is_some() && !is_within(id))
 }
 
 /// Whether a word looks like the name of a piece, a row or a ticket: `W-12`,
