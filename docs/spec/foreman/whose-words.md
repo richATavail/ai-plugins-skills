@@ -59,8 +59,8 @@ time. Every program and every place that acts on the person's words goes by what
 of it. Where it looked like an answer to an open decision, it is said that it was not taken for one, and how the person can give it.
 *Why:* they may have written it after all, and must not wait for something that they think they have said.
 
-**WRD-3** That the person was seen holds for one chat, and for no other that goes on from it in another process. Does the app go by which
-they were seen, and no key was pressed in the chat itself, it no longer holds.
+**WRD-3** That the person was seen holds for one chat in one process of Claude Code, and ends with that. Were they seen only by an app that
+was attached, it ends when no app is attached any more.
 *Why:* one visit does not make all that comes afterwards theirs.
 
 **WRD-4** What foreman and the ledger do because the person uses a chat goes by this judge too: which chat counts as used last and gets
