@@ -80,7 +80,8 @@ not ten.
 | **Alone** | nothing of foreman runs, if the order said that it is to be alone; and no job runs that said so |
 | **Share of its project** | what the running jobs of its project take, and its count, are within the smaller share that the project set for itself, if it did |
 
-A job whose count is larger than the share, or than that of its project, is counted with the whole of it. One that is counted with no cores needs no room in cores.
+A job whose count is larger than the share, or than that of its project, is counted with the whole of it. One that is counted with no cores
+needs no room in cores.
 *Why:* each of these can be lacking while the others are there.
 
 **LIN-4** A job for which there is no room waits. Until it has waited for the time *going before*, a short job that comes after it may begin
@@ -115,11 +116,18 @@ that has nearly finished, is ended at once, again and again.
 assumption has to be so small that on a small computer two such jobs still run beside each other. And what was ended because it held 40 GB
 is not begun again as if it needed 8.
 
-**LIN-7** Memory that was assumed is given up after the time *settling in*: from then on the count is the most that the job used so far and
-a quarter more. What was said or learned stays to the end, and so does all that a job in a container is counted with. Did a job use less
-than half of what was said for it, whoever ordered it is told so with its result, with both numbers.
-*Why:* half of all jobs are counted with 8 GB and never hold 2. But what was said may be for the last minute of a build, and room that was
-given away is gone by then.
+**LIN-7** After the time *settling in* the count follows what was measured:
+
+| | Said or learned | Assumed |
+| --- | --- | --- |
+| **Cores** | what the job used on average over the last five minutes and a quarter more, and never more than was said or learned | none, as before |
+| **Memory** | stays to the end | the most that the job used so far and a quarter more |
+
+All that a job in a container is counted with stays to its end. Did a job use less than half of what was said for it, of the one or the
+other, whoever ordered it is told so with its result, with both numbers.
+*Why:* nearly all needless waiting comes from cores that are kept and not used: long jobs use half of theirs. If a job takes more again, it
+is counted with more at once, and the worst that follows is that some are slower for a while. Memory is another thing: what was said may be
+for the last minute of a build, and room that was given away is gone by then.
 
 **LIN-8** What a running job uses is measured and written down while it runs, by whoever runs it, for all to go by. Of a job in a container
 foreman can measure nothing: it is taken to use just its count, to its end, and what was learned of the command around it is not its count.
@@ -240,7 +248,11 @@ they can be added: as one more kind of room, and as another order in the one pla
   there.
 - Whether a quarter more than the most that was used is enough after *settling in*. 13 of 100 jobs that were assumed at 8 GB used more than
   that.
-- Whether 30 minutes of *going before* suit. Of the jobs so far, one in ten waited for more than 9 minutes, and none for more than 50.
+- How much is won. The 1415 jobs recorded until now, replayed by these rules, wait 18 hours in all; with cores that stay as they were said,
+  32. The replay leaves out what other programs use, and that jobs which run beside each other slow each other down, so less will be won
+  than that.
+- Whether 30 minutes of *going before* suit. In the replay it makes next to no difference whether it is 10 or 60. Of the jobs so far, one in
+  ten waited for more than 9 minutes, and none for more than 50.
 - Whether what ended programs used and what running ones use can be added up for a job that starts many short ones beside one that nobody
   waits for. Today the larger of the two is taken, which is too low.
 - Whether the code can wait on another computer beside its folder, without being put into it, for all projects that send theirs today.
