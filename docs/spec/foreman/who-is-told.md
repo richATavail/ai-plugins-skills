@@ -107,7 +107,7 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 23 | a chat has to load foreman again | person: a line in that chat |
 | 24 | foreman has to be updated, there is a mistake in the settings, or the ledger or the reviews cannot be read | person: a line |
 | 25 | foreman cannot look any more (TLD-12) | person: a line. Session: wakes |
-| 27 | a job waits since the computer is short of memory (LIN-6) | person: a line, and again only in another shortage. Session: nothing, it reads the reason where its job waits |
+| 27 | a job waited for the time *patience*, and what lacks is memory that others use (LIN-5) | person: a line, and again only once it was there in between. Session: wakes, since it can ask for less or take the order back |
 
 ## Rules
 

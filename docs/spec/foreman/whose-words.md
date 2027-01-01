@@ -111,11 +111,11 @@ word. A session can read, and can ask. And the person has to be able to see what
 **WRD-9** A session can tie words of the person's to a decision that is open and that they answered in the chat without its ID. It names
 whole lines of a message of theirs. The ledger looks for them in the messages of this chat that are theirs and came after the decision was
 put, or last put anew. Are they there, the whole message is their reply to it, with these lines marked, and good for all that a reply is
-good for; it is shown that the session tied them. Before something that cannot be taken back, as a release, begins by tied words or an
-order, the session has said in the chat what it took them for. Is it not plain to it which decision the lines answer, or what an order is
-about, it asks (WRD-8). The person is told in the chat which words were taken for which decision, and what to type to take that back, as
-`D-7KQ2: no`. Words that they took back are no reply to it any more, and are not tied to it again. Are the lines not found, what the session
-says is told.
+good for; it is shown that the session tied them. Of something that cannot be taken back, as a release, the session says at the beginning
+what it took them for, does first all that can be taken back, as to build and to check, and comes to the last step only then. A word of
+theirs until then stops it. Is it not plain to it which decision the lines answer, or what an order is about, it asks (WRD-8). The person is
+told in the chat which words were taken for which decision, and what to type to take that back, as `D-7KQ2: no`. Words that they took back
+are no reply to it any more, and are not tied to it again. Are the lines not found, what the session says is told.
 *Why:* people answer in their own words, and several questions at once. That they wrote it can be checked. That it was meant for this
 question only they can say, so they have to hear of it, and need no key that their phone does not have.
 
@@ -170,9 +170,9 @@ that was, as far as it is known.
 *Why:* the person looks for their own words by it, to find a chat again.
 
 **WRD-19** What an older program kept without a door counts as it was kept: an answer as theirs, if it was written down as the person's. An
-approval for a kind of work from then goes on counting if the reply was one of the options. Any other the session that coordinates reads
-once and says what it takes it for, as in WRD-8; until then, and where it is unclear, it does not count. An approval of a plan, which nobody
-checked, counts no more. The person is told once which count no more and why, and can give them anew.
+approval for a kind of work from then the session that coordinates reads once, what was asked with its options and what the person replied
+or picked, and says what it takes it for, as in WRD-8; until then, and where it is unclear, it does not count. An approval of a plan, which
+nobody checked, counts no more. The person is told once which count no more and why, and can give them anew.
 *Why:* to have all of it answered anew would cost more than the few wrong ones.
 
 ## What the programs cannot tell
@@ -182,7 +182,8 @@ checked, counts no more. The person is told once which count no more and why, an
   name.
 - A text that somebody else wrote and that the person pasted and sent, or sent by a click on a link in the chat. It counts as theirs.
 - An answer that a hook of a program gives to a dialog before it is shown.
-- What words mean. A session can misread them, which is why what it took them for is shown, and can be taken back.
+- What words mean. A session can misread them, which is why what it took them for is shown at once. Once something was published by it, it
+  is too late.
 - Who wrote into their settings files. What stands there counts as theirs.
 
 These are said in the READMEs.
