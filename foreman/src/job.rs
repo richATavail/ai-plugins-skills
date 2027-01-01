@@ -329,8 +329,8 @@ impl Job {
 	}
 
 	/// How it ended, in words: at a limit of memory, or for want of it, with
-	/// what held the most of it, where the log tells. One that breaks something is meant to have a
-	/// check fail, so an exit code says the opposite there.
+	/// what held the most of it, where the log tells. One that breaks something
+	/// is meant to have a check fail, so an exit code says the opposite there.
 	#[must_use]
 	pub fn how(&self) -> String {
 		if let Some(by) = self.ended_by {
