@@ -1732,7 +1732,7 @@ fn jobs_take_turns_and_a_place_is_kept_for_who_comes_back() {
 	assert!(jobs[1].has_passed() && jobs[2].has_passed(), "{jobs:#?}");
 }
 
-/// Two jobs are the same work only in the same folder, whatever they are for:
+/// Two jobs are the same work only in the same worktree, whatever they are for:
 /// another has other code, as a reviewer's copy has, so its job neither takes the
 /// place of this one nor is named as one too many.
 fn two_folders_are_two_works(yard: &Yard, named: &[&str], own: &Path) {
