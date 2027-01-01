@@ -2054,6 +2054,7 @@ impl Asking {
 			crate::now::forget_turn(&write, &self.session)?;
 			write.commit()?;
 		}
+		self.end_silent(&settings)?;
 		let whose = (&*self.project, &*self.session);
 		let mut news: Vec<String> = Vec::new();
 		// These ask git, and no other session is to wait for that.
@@ -3296,6 +3297,26 @@ impl Asking {
 		let write = self.store.write()?;
 		agent::forget_left(&write, &self.session, but)?;
 		write.commit()?;
+		Ok(())
+	}
+
+	/// Ends the agents that only their own background work woke after they had
+	/// handed in, and that say nothing more. A session whose work went to another
+	/// passes on no signs of its agents, so theirs are no silence.
+	fn end_silent(&mut self, settings: &Settings) -> Result<()> {
+		let whose = (&*self.project, &*self.session);
+		if !session::orchestrates(self.store.read(), whose.1)? {
+			return Ok(());
+		}
+		let read = self.store.read();
+		for it in agent::fallen_silent(read, whose, settings, true, self.now)? {
+			let has_left = has_left_work(&self.store, whose.0, &it.id)?;
+			let write = self.store.write()?;
+			agent::over_by_silence(
+				&write, whose.0, &it.id, has_left, self.now,
+			)?;
+			write.commit()?;
+		}
 		Ok(())
 	}
 

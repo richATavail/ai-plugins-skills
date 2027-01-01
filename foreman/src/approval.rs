@@ -36,7 +36,8 @@ pub struct Approval {
 impl Approval {
 	/// Finds out whether all is done that it was given for: the pieces, the
 	/// rows of the plan and their tickets that its question or its answer names,
-	/// and the pieces and rows that waited for it.
+	/// and the pieces and rows that waited for it. A ticket of `bd` that no row
+	/// has counts as the tracker knows it.
 	pub(crate) fn weigh(&mut self, pieces: &[Piece], plan: Option<&Look>) {
 		let text = format!("{} {}", self.question, self.answer);
 		let is_part =
@@ -80,6 +81,16 @@ impl Approval {
 						|| look.unsure.iter().any(|(id, _)| id == ticket);
 					found.push((ticket.clone(), !is_open));
 				}
+			}
+		}
+		let beads = plan.and_then(|it| it.beads.as_ref());
+		for bead in beads.iter().flat_map(|it| it.iter()) {
+			let is_named = words.contains(&&*bead.id);
+			if is_named
+				&& bead.outside.is_none()
+				&& found.iter().all(|(name, _)| *name != bead.id)
+			{
+				found.push((bead.id.clone(), !bead.is_open()));
 			}
 		}
 		// A piece or a ticket that is not known may be open. A tracker's own form,

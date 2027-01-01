@@ -1970,3 +1970,76 @@ fn what_the_person_changes_of_a_release_is_told() {
 	assert!(!news.contains('D'), "{news}");
 	assert!(!it.news().contains("release"), "{}", it.news());
 }
+
+/// A question may name a ticket that is on no row, and the tracker knows it.
+/// What may still be open keeps the mark away, also an epic that the work seems
+/// to be no part of: that the words do not tell.
+#[cfg(unix)]
+#[test]
+fn an_approval_is_marked_though_it_names_a_closed_ticket_of_no_row() {
+	let it = Planned::new(&json!([
+		{"label": "W0", "title": "Fixtures", "tickets": ["u-1.1"]},
+		{"label": "W1", "title": "Stack", "tickets": ["e-9.1"]},
+	]));
+	let beads = |last: &str| {
+		it.beads(Some(&[
+			("u-1", "", "open"),
+			("u-1.1", "u-1", "closed"),
+			("u-1.2", "u-1", last),
+			("u-1.2.1", "u-1.2", last),
+			("e-9", "", last),
+			("e-9.1", "e-9", last),
+			("x-3", "", last),
+		]));
+	};
+	beads("open");
+	// Its ticket is the epic above the one that is asked for.
+	it.piece("one", &json!({"tickets": ["u-1"], "waits_for": ["D-1"]}));
+	// One that waits has its ticket elsewhere, and one has none.
+	it.piece("two", &json!({"tickets": ["u-1.1"], "waits_for": ["D-2"]}));
+	it.piece("three", &json!({"rows": ["W1"], "waits_for": ["D-2"]}));
+	it.piece("four", &json!({"tickets": ["u-1.1"], "waits_for": ["D-3"]}));
+	let project = it.ground.project();
+	for (id, question) in [
+		("D-1", "Build u-1.2 as designed?"),
+		("D-2", "Build e-9 and mend u-1.1?"),
+		("D-3", "Start u-1.1 (outside e-9)?"),
+		("D-4", "Mend u-1.1 and x-3?"),
+		("D-5", "Mend u-1.1 and x-4?"),
+	] {
+		it.sql(&format!(
+			"INSERT INTO approvals (project, decision, session, question,
+				answer, given_at, marked_at)
+			 VALUES ('{project}', '{id}', 'one', '{question}', 'Yes', 1, 1)"
+		));
+	}
+	let marked = || -> Vec<&str> {
+		let given = json!({"tool": "state", "input": {}});
+		let page = it.built("tool", &given);
+		let page = page["text"].as_str().expect("it is text");
+		let is_marked = |id: &&str| {
+			let line = page.lines().find(|it| it.contains(&format!(": {id} ")));
+			line.expect("it stands")
+				.contains("all that it names is done")
+		};
+		["D-1", "D-2", "D-3", "D-4", "D-5"]
+			.into_iter()
+			.filter(is_marked)
+			.collect()
+	};
+	for piece in ["W-01", "W-02", "W-03", "W-04"] {
+		let input =
+			json!({"action": "drop", "piece": piece, "why": "not needed"});
+		it.built("tool", &json!({"tool": "piece", "input": input}));
+	}
+	for row in ["W0", "W1"] {
+		let input = json!({"action": "drop", "row": row, "why": "not needed"});
+		it.built("tool", &json!({"tool": "plan", "input": input}));
+	}
+	assert_eq!(marked(), [""; 0]);
+	beads("closed");
+	assert_eq!(marked(), ["D-1", "D-2", "D-3", "D-4"]);
+	// Without the tracker nobody knows.
+	it.beads(None);
+	assert_eq!(marked(), [""; 0]);
+}

@@ -203,6 +203,7 @@ pub fn compacted(
 	let window = agent.context.map(|it| it.window);
 	let expected = agent.compacts_at.or(window).unwrap_or(0);
 	let seen = before.filter(|&it| it > 0 && it * 5 < expected * 4);
+	goes_on(write, id)?;
 	write.execute(
 		"UPDATE agents SET compactions = compactions + 1, full_told_at = NULL,
 			tokens = NULL, seen_at = ?2, silence_told_at = NULL,
@@ -534,7 +535,21 @@ pub fn piece_for(
 	Ok(parent.and_then(|(piece, _)| piece).map(PieceId))
 }
 
-/// Records that an agent began.
+/// Whether an agent was woken by nothing but the notice of Claude Code that
+/// something ended which it had started in the background. Several may come at
+/// once; with any other word between them somebody gave it something.
+fn is_own_notice(task: &str) -> bool {
+	const END: &str = "</task-notification>";
+	task.trim().strip_suffix(END).is_some_and(|notices| {
+		notices
+			.split(END)
+			.all(|it| it.trim_start().starts_with("<task-notification>"))
+	})
+}
+
+/// Records that an agent began, or was woken. How it ended last is forgotten
+/// then, but not where only its own background work woke it: it was given
+/// nothing by that, and [`fallen_silent`] goes by it.
 ///
 /// # Errors
 /// That it could not be written.
@@ -554,7 +569,8 @@ pub fn began(
 		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10, ?11)
 		 ON CONFLICT (id) DO UPDATE SET seen_at = ?8, waits_since = NULL,
 			ended_at = NULL, silence_told_at = NULL, is_unfinished = 0,
-			left_since = NULL",
+			left_since = NULL,
+			ended_how = CASE WHEN ?12 THEN ended_how END",
 		params![
 			began.id,
 			project,
@@ -566,7 +582,8 @@ pub fn began(
 			now.0,
 			began.compacts_at.map(signed),
 			began.kind.as_deref().map(line),
-			began.parent
+			began.parent,
+			is_own_notice(&began.task)
 		],
 	)?;
 	let model = began.model.as_deref().unwrap_or("an agent");
@@ -611,14 +628,29 @@ pub fn began_with(read: &Connection, id: &str) -> Result<Option<String>> {
 		.flatten())
 }
 
-/// Records that an agent that had ended works again.
+/// Has an agent that [`over_by_silence`] took for over count as at work again,
+/// since it gives a sign after all. An end that was told stays.
+fn goes_on(write: &Connection, id: &str) -> Result<()> {
+	write.execute(
+		"UPDATE agents SET ended_at = NULL, silence_told_at = NULL,
+			is_unfinished = 0
+		 WHERE id = ?1 AND silence_told_at >= ended_at",
+		[id],
+	)?;
+	Ok(())
+}
+
+/// Records that an agent that had ended works again. By what is not known, so
+/// it may have been given something; one that was still at work was not.
 ///
 /// # Errors
 /// That it could not be written.
 pub fn woke(write: &Connection, id: &str, now: Moment) -> Result<()> {
+	goes_on(write, id)?;
 	write.execute(
 		"UPDATE agents SET seen_at = ?2, waits_since = NULL, ended_at = NULL,
-			silence_told_at = NULL, is_unfinished = 0, left_since = NULL
+			silence_told_at = NULL, is_unfinished = 0, left_since = NULL,
+			ended_how = CASE WHEN ended_at IS NULL THEN ended_how END
 		 WHERE id = ?1",
 		params![id, now.0],
 	)?;
@@ -631,6 +663,7 @@ pub fn woke(write: &Connection, id: &str, now: Moment) -> Result<()> {
 /// That it could not be written.
 pub fn seen(write: &Connection, ids: &[String], now: Moment) -> Result<()> {
 	for id in ids {
+		goes_on(write, id)?;
 		write.execute(
 			"UPDATE agents SET seen_at = ?2, waits_since = NULL,
 				silence_told_at = NULL
@@ -646,6 +679,7 @@ pub fn seen(write: &Connection, ids: &[String], now: Moment) -> Result<()> {
 /// # Errors
 /// That it could not be written.
 pub fn waits(write: &Connection, id: &str, now: Moment) -> Result<()> {
+	goes_on(write, id)?;
 	write.execute(
 		"UPDATE agents SET seen_at = ?2, silence_told_at = NULL,
 			waits_since = COALESCE(waits_since, ?2)
@@ -944,8 +978,63 @@ pub fn unfinished(read: &Connection, project: &str) -> Result<Vec<Agent>> {
 }
 
 /// The agents of a session that have given no sign of life for too long, and
-/// of which it was not told yet. They count as told by this. One with a job
-/// at work or in line on its piece is not silent.
+/// of which it was not told yet: those that handed in and that only their own
+/// background work woke since, or all others. One with a job at work or in line
+/// on its piece is not silent.
+///
+/// # Errors
+/// That they could not be read.
+pub fn fallen_silent(
+	read: &Connection,
+	(project, session): (&str, &str),
+	settings: &Settings,
+	has_handed_in: bool,
+	now: Moment,
+) -> Result<Vec<Agent>> {
+	let mut asked = read.prepare(&format!(
+		"SELECT {AGENT} FROM agents AS it WHERE project = ?1 AND session = ?2
+			AND ended_at IS NULL AND silence_told_at IS NULL
+			AND (ended_how IS 'completed' AND reported_at IS NOT NULL) = ?3
+			AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.project = it.project
+				AND jobs.piece = it.piece AND jobs.ended_at IS NULL)"
+	))?;
+	let whose = params![project, session, has_handed_in];
+	let rows = asked.query_map(whose, agent_of)?;
+	let mut silent = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+	silent.retain(|agent| {
+		let most = if agent.waits_since.is_some() {
+			settings.waiting_minutes
+		} else {
+			settings.silent_minutes
+		};
+		now.seconds_since(agent.seen_at) >= most * 60
+	});
+	Ok(silent)
+}
+
+/// Records that an agent is over again that had handed in: its own background
+/// work woke it, and it says nothing more. Without this it would count as at
+/// work for good, as no end of it may be told. A sign of it takes this back.
+///
+/// # Errors
+/// That it could not be written.
+pub fn over_by_silence(
+	write: &Connection,
+	project: &str,
+	id: &str,
+	has_left_work: bool,
+	now: Moment,
+) -> Result<()> {
+	ended(write, project, id, ("completed", false), has_left_work, now)?;
+	write.execute(
+		"UPDATE agents SET silence_told_at = ended_at WHERE id = ?1",
+		[id],
+	)?;
+	Ok(())
+}
+
+/// The agents that have [`fallen_silent`] and were given something. They count
+/// as told by this.
 ///
 /// # Errors
 /// That they could not be read or written.
@@ -955,25 +1044,8 @@ pub fn silent(
 	settings: &Settings,
 	now: Moment,
 ) -> Result<Vec<Agent>> {
-	let mut asked = write.prepare(&format!(
-		"SELECT {AGENT} FROM agents AS it WHERE project = ?1 AND session = ?2
-			AND ended_at IS NULL AND silence_told_at IS NULL
-			AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.project = it.project
-				AND jobs.piece = it.piece AND jobs.ended_at IS NULL)"
-	))?;
-	let rows = asked.query_map([project, session], agent_of)?;
-	let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-	let silent: Vec<Agent> = all
-		.into_iter()
-		.filter(|agent| {
-			let most = if agent.waits_since.is_some() {
-				settings.waiting_minutes
-			} else {
-				settings.silent_minutes
-			};
-			now.seconds_since(agent.seen_at) >= most * 60
-		})
-		.collect();
+	let whose = (project, session);
+	let silent = fallen_silent(write, whose, settings, false, now)?;
 	for agent in &silent {
 		write.execute(
 			"UPDATE agents SET silence_told_at = ?2 WHERE id = ?1",

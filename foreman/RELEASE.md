@@ -5,6 +5,9 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 **New in 0.14.3**
 
 - **Close views that you opened before foreman 0.5.0 and never closed.** One in which the ledger or a review was opened, and left open, holds more memory by the hour: one had reached 12 GB after five days. Later versions do not do that.
+- **An agent that handed in, and that only the end of its own shell woke, is no longer told of as silent.** It counts as at work while it gives signs of life, and as over again after that. One that was given something is told of as before.
+- **A standing approval is marked as done also where it names a closed `bd` ticket** that is on no row of the plan.
+- **Counts read right:** `2 processes`, and `1 more line`.
 
 **New in 0.14.2**
 

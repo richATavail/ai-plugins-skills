@@ -349,7 +349,9 @@ fn a_job_of_an_agent_that_never_reported_is_told_of() {
 			has_an_agent(&site);
 			// What it reported before it was given this is of something else.
 			agent_ends(&site, "completed", true);
-			site.sql("UPDATE agents SET ended_at = NULL");
+			let given = json!({"told": [{"what": "began", "id": "g1",
+				"title": "Mend it", "task": "Now mend line 7."}]});
+			site.ask("one", "agents", &given).expect("it is given more");
 			let said = lets_go(&site, Some("one"));
 			agent_goes_on(&site, &[gives(&said)]);
 			job_ends(&site, 1);
