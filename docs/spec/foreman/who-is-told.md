@@ -79,7 +79,7 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | | **Work is over or stands still** | |
 | 1 | all steps of a piece passed: it is ready to merge, or something of it is not committed (STP-8) | wakes |
 | 2 | a workflow stopped, with what was found; a result was put right later (STP-1) | wakes |
-| 3 | a step cannot begin or end, and somebody has to be named for that (FLD-6); somebody began in a folder that another holds (FLD-3), or for whose code a job still runs that was handed over by another; a job waits in the line for code that has newer commits by now; a folder may hold a fault that was tried, and nobody is there any more who could say that it is out (CNT-17) | wakes |
+| 3 | a step cannot begin or end, and somebody has to be named for that (FLD-6); somebody began in a folder that another holds (FLD-3), or for whose code a job still runs that was handed over by another; a job waits in the line for code that has newer commits by now; a fault is registered in a folder, and whoever registered it is gone (CNT-16) | wakes |
 | 4 | a workflow waits for a usage limit, a budget, or somebody at work in its folder, and FLD-6 does not name them yet | session: goes along. Person: a line, where it is a limit or a budget, with when it goes on |
 | 5 | jobs are over that were handed over, or that nobody waits for any more (TLD-5) | wakes |
 | 6 | a worker is over that no workflow speaks for, with what was kept for it and did not reach it (END-32) | wakes |

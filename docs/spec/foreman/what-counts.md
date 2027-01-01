@@ -29,7 +29,7 @@ Whether it still *counts* is another question, and is asked anew each time someb
 | **Check** | A command that says of the code whether it is good. |
 | **Maker** | A step that makes the code and does not judge it, as in the part before. Its success stays when the code changes (STP-3), and nothing below speaks of it. |
 | **Held good** | The person or whoever coordinates said of a result, with a reason, that it is good all the same (STP-6). |
-| **Tried fault** | A fault that was put into the code on purpose, to see whether a check finds it. |
+| **Tried fault** | A fault that is put into the code on purpose, to see whether a check finds it. It is registered with foreman before (CNT-14). |
 
 ## What each result speaks of
 
@@ -84,7 +84,8 @@ leaves what was there before as it was, and says nothing of the code.
 ### Which code
 
 **CNT-6** A check speaks of the code that was there when its command began, not when it was asked for. Is the code another when it ends, can
-foreman not tell which it was, or was a fault tried in that folder meanwhile, it speaks of none. Which files were others is said. Were they
+foreman not tell which it was, or was a fault registered in that folder (CNT-14), it speaks of none. Which files were others is said. Were
+they
 all new ones that git does not know, it is also said that the check may have written them, and how they are left out; a workflow stops
 there, and does not do the step again.
 *Why:* a job may wait in the line for an hour while work goes on. What was changed in the middle was checked by nobody. And a check that
@@ -135,26 +136,28 @@ it twice.
 
 ### Tried faults
 
-**CNT-14** Somebody who wants to try a fault in a folder in which a check runs is refused, and told to take the fault out, to wait, or to
-use a copy. That a check ran there when it was asked makes its result void (CNT-6), and the folder may hold the fault from then on (CNT-15).
-*Why:* the fault is mostly in the files already when foreman is asked. To have the job wait would leave it there, unseen.
+**CNT-14** Whoever wants to put a fault into the code of a piece or a wave on purpose registers it with foreman first: in which folder, and
+what for. This goes by a command and by a tool alike. foreman then keeps how all files of the code are at that moment, and names those that
+are not as in the last commit, since a fault that is in already has to be taken out first. It refuses while a check runs or a step that
+judges is at work in the folder, or while somebody else's fault is registered there, and says what to do: wait, or use a copy. A job that is
+to run with a fault is refused where none is registered in its folder, with what has to be typed. In a copy that is no folder of a piece or
+a wave, as a reviewer has one, nothing has to be registered.
+*Why:* what nobody registered is found by luck or not at all. And only who knows how the files were before can tell that they are so again.
 
-**CNT-15** As soon as somebody says that they try a fault in the folder of a piece or a wave, whether that is refused or not, the folder
-*may hold a fault*. That is over in two ways. Either foreman sees, once the job has ended, that no file is other than in the commit that the
-folder stood on when the fault was tried. Or whoever tried it, or whoever coordinates, says that the fault is out. Nothing else ends it: not
-that a check passes, nor that another job begins.
-*Why:* a forgotten fault is the one mistake that looks like work. Real work can be in the same file, and then only who knows the fault can
-tell. And the fault that is forgotten may be just the one that no check finds.
+**CNT-15** A registered fault is over when whoever registered it says so and foreman sees that every file is as it was before. Is one not,
+it is named, and the fault stays registered. Where that file holds real work that was done meanwhile, whoever registered it, or whoever
+coordinates, says so of that file by name. Nothing else ends it: not that a check passes, that another job begins, that the files were
+committed, or that whoever registered it is gone. One registration can have many faults, one after another, as a tool puts them in.
+*Why:* a forgotten fault is the one mistake that looks like work, and the one that is forgotten may be just the one that no check finds. So
+a word is not enough, and foreman looks.
 
-**CNT-16** Who tried the fault is asked for that word at once, where the job tells them how it ended, and with what they have to type. Do
-they want to end without it, they are asked once more. Only if they are gone, whoever coordinates is asked. A tool that puts faults in and
-takes them out by itself begins and ends with the files of the commit, and nobody is asked.
-*Why:* who put it in is the one who knows, and for them it is one word. A note that somebody else has to clear up, each time that work is
-not committed yet, is soon not read any more.
+**CNT-16** Whoever registered a fault is reminded of it where a job with it has ended, and when they want to end without saying that it is
+over. Are they gone, whoever coordinates is woken, as of a step that cannot begin (number 3 in the table of messages), with the files that
+are not as before.
+*Why:* who put it in is the one who knows how to take it out. A note to somebody else, each time, is soon not read any more.
 
-**CNT-17** While a folder may hold a fault, no step that judges the code begins in it by itself, and its piece is not ready. Is nobody there
-any more who can be asked, whoever coordinates is woken, as of a step that cannot begin (number 3 in the table of messages). What is run
-there by hand says it beside its result.
+**CNT-17** While a fault is registered in a folder, no step that judges the code begins there by itself, its piece is not ready, and the
+state page and the view say so. What is run there is no result for anything that is wanted.
 *Why:* a check that fails by a forgotten fault sends somebody to look for a mistake that nobody made.
 
 ### What is said of it
@@ -170,7 +173,9 @@ says what it could not find out.
 ## What foreman does not see
 
 - A change that was made and taken back while a check ran: foreman compares the beginning with the end.
-- A fault that was committed before it was tried, or that is in a file that git ignores, in the stash or in a submodule.
+- A fault that nobody registered, or that was in the code already when it was registered and when nobody took notice of the files that were
+  named then.
+- A fault in a file that git ignores, in the stash or in a submodule.
 - A change inside a submodule that was not committed there.
 
 These are said in the README, and nowhere does foreman claim the contrary.
