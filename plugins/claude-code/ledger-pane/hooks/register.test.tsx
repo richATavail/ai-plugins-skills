@@ -85,6 +85,8 @@ type Machine = {
   stating?: () => Promise<void>
   // What this chat wrote of being open, by path, in the order it did.
   signs?: [path: string, text: string][]
+  // What the plugin wrote to the log.
+  logged?: string[]
   // What the host says it runs on; without this, a Mac.
   machine?: { sysname: string; machine: string }
   // What the ledger's program says of a folder's project, which is asked on Windows.
@@ -127,7 +129,10 @@ function world(
   const files = new Set(Object.keys(machine.files))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.attach', (_$, e) => ({ clientId: e.clientId }))
-  on('ui.log', () => ({ value: undefined }))
+  on('ui.log', (_$, e) => {
+    machine.logged?.push(String(e.text))
+    return { value: undefined }
+  })
   on('session.id', () => ({ value: machine.id?.() ?? 's1' }))
   on('session.cwd', () => ({ value: machine.cwd?.() ?? rootOf() }))
   // The host reads the repository the shell is in, wherever the root is.
@@ -594,6 +599,20 @@ describe('the tool for answering a question', () => {
     const written = calls.sql.find(sql => sql.includes('CREATE TEMP TABLE more')) ?? ''
     expect(written).toContain('"sessionId":"s1"')
     expect(written).toContain('One is old.')
+  })
+
+  test('a chat in the background may write one only once the person has come to it', async ($, on) => {
+    const calls = world(on, answering('[{"is_open":1,"more":"[]"}]'), undefined, undefined, undefined, { files: {}, env: { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' } })
+    await start($)
+    const wrote = () => calls.sql.filter(sql => sql.includes('CREATE TEMP TABLE more') || sql.includes('SET bead'))
+    for (const input of [{ answer: 'One is old.' }, { ask_back: 'Which?' }, { bead: 'ws-9' }]) {
+      const { deny } = await answer($, { id: 'Q-4KD2', ...input })
+      expect(deny).toContain('Leave Q-4KD2 to that one, and name it in your report')
+    }
+    expect(wrote()).toEqual([])
+    await $.session.attach({ surface: 'desktop', clientId: 'desktop-1' })
+    expect(String((await answer($, { id: 'Q-4KD2', answer: 'One is old.' })).result)).toContain('Answered Q-4KD2')
+    expect(wrote()).toHaveLength(1)
   })
 
   test('cannot close one, nor write on one the person closed', async ($, on) => {
@@ -2871,6 +2890,39 @@ describe('answering a decision from the pane', () => {
     await ui.unmount()
   })
 
+  // What such a chat asked reaches nobody else who could act on the answer.
+  test('a chat in the background that nobody has come to is sent the answers to what it asked, and reminded', async ($, on) => {
+    const ledger = waiting('one', 'two')
+    const { clock } = lookingAt(on, ledger, { env: { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' } })
+    const seen = promptBox(on)
+    await start($)
+    await clock.advance(LOOK_MS)
+    expect(said(seen)).toEqual(['one+two'])
+    await begin($)
+    await end($)
+    await clock.advance(LOOK_MS)
+    await begin($)
+    await end($)
+    await clock.advance(LOOK_MS)
+    expect(seen.submitted).toHaveLength(2)
+    expect(seen.submitted[1]?.text).toContain('D-A9Z6')
+  })
+
+  test('who answers in the pane of a chat in the background has come to it', async ($, on) => {
+    const signs: [string, string][] = []
+    const { clock } = lookingAt(on, waiting(), { env: { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' }, signs })
+    promptBox(on)
+    await start($)
+    const ui = await expandedPane($)
+    const attended = () => signs.filter(([path]) => path.includes('/chats/')).map(([, text]) => (JSON.parse(text) as { attended: boolean }).attended)
+    await clock.advance(LOOK_MS)
+    expect(attended()).toEqual([false])
+    await ui.press({ key: OPTION_B })
+    await clock.advance(LOOK_MS)
+    expect(attended()).toEqual([false, true])
+    await ui.unmount()
+  })
+
   // Saved before it is sent, so that nothing that stops it can lose it.
   test('an option Claude Code will not take waits, and the person is told so', async ($, on) => {
     const ledger = waiting()
@@ -5085,6 +5137,13 @@ describe('a notification on the phone', () => {
     expect(pushed.length).toBe(1)
   })
 
+  test('of what a chat in the background asks the person is told as well', async ($, on) => {
+    const { clock, pushed } = await asking($, on, () => AWAY, undefined, undefined, { env: { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' } })
+    expect((await callLedger($, { action: 'open', title: 'a' })).result).toContain('PushNotification')
+    await clock.advance(62_000)
+    expect(pushed).toHaveLength(1)
+  })
+
   // The person's own condition: sending one must never hold Claude up.
   test('Claude goes on while one is never answered', async ($, on) => {
     const { clock, pushed } = await asking($, on, () => new Promise(() => undefined))
@@ -6294,7 +6353,7 @@ describe('the questions for the agent in the pane', () => {
   }
 
   /** Opens the pane at the questions, with this one in the ledger; what is written of it is not carried out. */
-  const listed = async ($: Engine, on: On, held: Record<string, unknown> = waiting, bd: (argv: readonly string[]) => string | Promise<string> = () => 'ws-9\n') => {
+  const listed = async ($: Engine, on: On, held: Record<string, unknown> = waiting, bd: (argv: readonly string[]) => string | Promise<string> = () => 'ws-9\n', env: Record<string, string> = {}) => {
     mock.clock(on)
     const toasts: string[] = []
     on('ui.toast', (_$, e) => {
@@ -6308,6 +6367,9 @@ describe('the questions for the agent in the pane', () => {
         return sql.startsWith('UPDATE questions') ? '[{"id":"Q-4KD2"}]' : unasked(sql)
       },
       bd,
+      undefined,
+      undefined,
+      { files: {}, env },
     )
     await start($)
     const ui = await openPane($)
@@ -6334,6 +6396,18 @@ describe('the questions for the agent in the pane', () => {
     // Back at the items, the same key is there too.
     await ui.press({ key: 'switch-questions' })
     expect(await ui.find({ key: 'ask-agent' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('in the background nobody is told that this chat gets one, until somebody has come to it', async ($, on) => {
+    const { toasts, ui } = await listed($, on, waiting, undefined, { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' })
+    await ui.press({ key: 'ask-agent' })
+    await type($, 'Why?')
+    expect(toasts.at(-1)).toContain('A chat of this project gets it')
+    await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
+    await ui.press({ key: 'ask-agent' })
+    await type($, 'And how?')
+    expect(toasts.at(-1)).toContain('This chat gets it')
     await ui.unmount()
   })
 
@@ -6831,6 +6905,233 @@ describe('the questions for the agent, given to it', () => {
     await turn.ends()
     await wait(140)
     expect(submitted).toHaveLength(2)
+  })
+
+  describe('in the background', () => {
+    const env = { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' }
+    /** The chat's own last sign, among the files written. */
+    const last = (signs: [string, string][]): object => JSON.parse(signs.filter(([path]) => path === signOf('s1')).at(-1)?.[1] ?? '{}')
+    /** What `claude --bg` begins it with, which Claude Code says was typed. */
+    const begin = ($: Engine) => $.prompt.submit({ text: 'Build it.', origin: { kind: 'composer' } } as never)
+    /** The person types a letter in the prompt box. */
+    const type = ($: Engine) => $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'a' } as never)
+
+    test('a chat that nobody has come to is given nothing, and says so', async ($, on) => {
+      const signs: [string, string][] = []
+      const { came, chat, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }, { id: 'Q-0002', isUrgent: 1 }], undefined, env, { signs })
+      await begin($)
+      await turn.begins()
+      await wait(20)
+      await turn.ends()
+      await wait(300)
+      await $.prompt.submit({ text: 'It landed.', origin: { kind: 'task-notification' } } as never)
+      expect([submitted, came]).toEqual([[], []])
+      expect(last(signs)).toMatchObject({ used: null, attended: false })
+      expect((await callQuery($, { id: 'Q-0001' })).result).toContain('a chat that the person uses, not for you')
+      expect(chat.rows.map(one => one.toldTo ?? null)).toEqual([null, null])
+    })
+
+    test('in a list it is not told that one is its own, until the person has come', async ($, on) => {
+      on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+      await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      const lists = async () => [String((await callQuery($, {})).result), String((await callQuery($, { kind: 'question' })).result)]
+      const [all, alone] = await lists()
+      expect(all).not.toMatch(/Q-0001|for you/)
+      expect(alone).toContain('for a chat that the person uses, not for you')
+      expect(alone).toContain('Q-0001')
+      await type($)
+      const [allThen, aloneThen] = await lists()
+      expect(allThen).toContain('to answer with answer_question')
+      expect(aloneThen).toContain('1 of them waiting for you')
+    })
+
+    test('it is given what waits once the person types there', async ($, on) => {
+      on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+      const signs: [string, string][] = []
+      const { submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env, { signs })
+      await begin($)
+      await turn.begins()
+      await turn.ends()
+      await wait(140)
+      expect(submitted).toEqual([])
+      expect(await type($)).toMatchObject({ text: 'a' })
+      await wait(4)
+      expect(submitted).toHaveLength(1)
+      expect(last(signs)).toMatchObject({ used: expect.any(Number), attended: true })
+    })
+
+    test('it is given it with a message from the phone', async ($, on) => {
+      const { came } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      await $.prompt.submit({ text: 'And now?', origin: { kind: 'bridge' } } as never)
+      expect(came).toHaveLength(1)
+    })
+
+    test('it is given it once an app has attached', async ($, on) => {
+      const { came } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      await begin($)
+      expect(came).toEqual([])
+      await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
+      await begin($)
+      expect(came).toHaveLength(1)
+    })
+
+    test('a message from Slack makes it the person’s too', async ($, on) => {
+      const { came } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      await $.prompt.submit({ text: 'And now?', origin: { kind: 'slack-ping' } } as never)
+      expect(came).toHaveLength(1)
+    })
+
+    test('loaded again before the person comes, it still knows of its turns and what it was told', async ($, on) => {
+      on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+      const signs: [string, string][] = []
+      const { chat, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env, { signs })
+      await $.turn.start({ turnId: 'a', agentId: 'a1' } as never)
+      await turn.begins()
+      await turn.ends()
+      await wait(140)
+      const before = last(signs) as Record<string, unknown>
+      expect(before).toMatchObject({ used: null, lastTurn: expect.any(Number), leads: true, attended: false })
+      chat.files[signOf('s1')] = JSON.stringify(before)
+      await start($)
+      await wait(300)
+      expect(submitted).toEqual([])
+      await type($)
+      await wait(140)
+      expect(submitted).toHaveLength(1)
+      expect(last(signs)).toMatchObject({ used: before.lastTurn, leads: true, since: before.since, attended: true })
+    })
+
+    test('loaded again, it goes on as the person’s', async ($, on) => {
+      const { sign, submitted, wait } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      sign('s1', { used: 1, attended: true })
+      await start($)
+      await wait(140)
+      expect(submitted).toHaveLength(1)
+    })
+
+    test('loaded again before its first turn, it is still the person’s', async ($, on) => {
+      const { came, sign } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      sign('s1', { used: null, attended: true })
+      await start($)
+      await begin($)
+      expect(came).toHaveLength(1)
+    })
+
+    test('an app that was there before the plugin was loaded again shows the person', async ($, on) => {
+      const { sign, submitted, wait } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env, { surfaces: ['terminal', 'desktop'] })
+      sign('s1', { used: 1 })
+      await start($)
+      await wait(140)
+      expect(submitted).toHaveLength(1)
+    })
+
+    test('a terminal alone does not show the person', async ($, on) => {
+      const { came } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env, { surfaces: ['terminal'] })
+      await begin($)
+      expect(came).toEqual([])
+    })
+
+    for (const reason of ['clear', 'resume']) {
+      test(`after a ${reason} it is the person's still, and a worker is one still`, async ($, on) => {
+        on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+        const { came, chat } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+        const goesOn = async (id: string) => {
+          await $.session.end({ reason, sessionId: chat.id } as never)
+          chat.id = id
+          chat.wrote += 1
+        }
+        await goesOn('s2')
+        await begin($)
+        expect(came).toEqual([])
+        await type($)
+        await goesOn('s3')
+        await begin($)
+        expect(came).toHaveLength(1)
+      })
+    }
+
+    /** Each way in which the person comes, but for the pane's. */
+    const ways: [string, ($: Engine) => Promise<unknown>][] = [
+      ['types', type],
+      ['writes from the phone', $ => $.prompt.submit({ text: 'And now?', origin: { kind: 'bridge' } } as never)],
+      ['attaches an app', $ => $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })],
+    ]
+    for (const [way, come] of ways) {
+      test(`its sign says so at once when the person ${way}`, async ($, on) => {
+        on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+        const signs: [string, string][] = []
+        const { clock, wait } = await waiting($, on, [], undefined, env, { signs })
+        await wait(4)
+        expect(last(signs)).toMatchObject({ attended: false })
+        const count = signs.length
+        await come($)
+        await clock.settle()
+        expect(last(signs)).toMatchObject({ attended: true })
+        await type($)
+        await clock.settle()
+        expect(signs).toHaveLength(count + 1)
+      })
+    }
+
+    test('a sign that is being written does not undo the one that says so', async ($, on) => {
+      on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+      const signs: [string, string][] = []
+      let go = (): void => undefined
+      let held: Promise<void> | null = new Promise(done => (go = done))
+      // The first to be written takes long.
+      const touching = async (path: string, doing: string): Promise<void> => {
+        if (doing !== 'write' || path !== signOf('s1') || held === null) return
+        const first = held
+        held = null
+        await first
+      }
+      const { clock, wait } = await waiting($, on, [], undefined, env, { signs, touching })
+      await wait(4)
+      await type($)
+      await clock.settle()
+      go()
+      await clock.settle()
+      expect(last(signs)).toMatchObject({ attended: true })
+    })
+
+    test('a sign that cannot be written keeps no key from the prompt box', async ($, on) => {
+      on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+      const signs: [string, string][] = []
+      const logged: string[] = []
+      let isFull = false
+      const touching = (path: string): Promise<void> => (isFull && path === signOf('s1') ? Promise.reject(new Error('disk full')) : Promise.resolve())
+      const { clock, wait } = await waiting($, on, [], undefined, env, { signs, touching, logged })
+      await wait(4)
+      isFull = true
+      expect(await type($)).toMatchObject({ text: 'a' })
+      await clock.settle()
+      expect(last(signs)).toMatchObject({ attended: false })
+      expect(logged.filter(text => text.includes('saying that the person came'))).toHaveLength(1)
+      isFull = false
+      await wait(4)
+      expect(last(signs)).toMatchObject({ attended: true })
+    })
+
+    test('a sign of an older plugin does not make it the person’s', async ($, on) => {
+      const { sign, submitted, wait } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      sign('s1', { used: 1 })
+      await start($)
+      await wait(300)
+      expect(submitted).toEqual([])
+    })
+  })
+
+  test('a chat in the background keeps none from this one', async ($, on) => {
+    const { chat, sign, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }, { id: 'Q-0002', toldTo: 's9', isTold: 1 }])
+    await turn.begins()
+    await turn.ends()
+    for (let at = 0; at < 3; at += 1) {
+      sign('s9', { leads: true, used: null, attended: false })
+      await wait(50)
+    }
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toContain('2 questions')
+    expect(chat.rows.map(one => one.toldTo)).toEqual(['s1', 's1'])
   })
 
   test('loaded again, the plugin goes on from the sign it gave', async ($, on) => {

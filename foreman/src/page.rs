@@ -683,7 +683,9 @@ fn elsewhere_line(state: &State) -> Option<String> {
 	})
 }
 
-/// What the person asked the agent and has no answer to yet.
+/// What the person asked the agent and has no answer to yet. Any session may ask
+/// for the page, a worker too, and it is not known which of them the person
+/// uses: so the line says whose the questions are to answer.
 fn asked_line(state: &State) -> Option<String> {
 	/// How many are named.
 	const NAMED: usize = 5;
@@ -709,8 +711,10 @@ fn asked_line(state: &State) -> Option<String> {
 		"wait"
 	};
 	Some(format!(
-		"{} of the person's {verb} for you in the ledger, by query_ledger with \
-		 the id, to be answered at a pause with answer_question: {}",
+		"{} of the person's {verb} in the ledger for the session that they \
+		 use, which reads each by query_ledger with the id and answers at a \
+		 pause with answer_question; a worker in the background leaves them \
+		 to it: {}",
 		counted(state.asked.len(), "question"),
 		names.join(", ")
 	))

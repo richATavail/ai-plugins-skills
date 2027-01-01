@@ -183,10 +183,11 @@ fn a_chat_takes_what_waits_for_it_once() {
 	let now = now.expect("a clock").as_millis();
 	let sign = format!(r#"{{"project":"{ROOT}","at":{now}}}"#);
 	fs::write(signs.join("one.json"), &sign).expect("it is written");
+	fs::write(signs.join("two.json"), &sign).expect("it is written");
 	assert_eq!(take("two").0, Vec::<String>::new());
 	fs::remove_file(signs.join("one.json")).expect("it is gone");
 	assert_eq!(take("two").0, [ids[1].clone()]);
-	fs::write(signs.join("two.json"), sign).expect("it is written");
+	fs::write(signs.join("one.json"), sign).expect("it is written");
 	// Written on, it is told again: whole, as the chat does not say what it
 	// still has.
 	held.ledger()
@@ -222,6 +223,84 @@ fn a_chat_takes_what_waits_for_it_once() {
 	let mut ledger = held.ledger();
 	let moved = ledger.contents(ROOT).expect("it reads").questions;
 	assert!(moved.iter().any(|one| one.id == ids[0] && !one.is_told));
+}
+
+/// One in the background that nobody has come to takes none, and what it was
+/// told by mistake goes whole to one that the person uses.
+#[test]
+fn a_chat_that_nobody_uses_takes_none_and_keeps_none() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let id = put(&mut ledger, "Why?");
+	let take = |chat: &str| {
+		let taken = telling::take(&held.path, ROOT, chat).expect("it reads");
+		let known = taken.iter().map(|it| it.known).collect::<Vec<_>>();
+		(telling::words(&taken).contains(&id), known)
+	};
+	sign_with(&held, "worker", r#","attended":false"#);
+	sign(&held, "one");
+	assert_eq!(take("worker"), (false, vec![]));
+	assert_eq!(given(&mut ledger, "worker"), std::slice::from_ref(&id));
+	let answer = ledger.answer_question(ROOT, &id, "worker", ("So.", false));
+	answer.expect("it is written");
+	ledger
+		.write_on_question(ROOT, &id, "And now?")
+		.expect("it is written");
+	assert_eq!(take("worker"), (false, vec![]));
+	// Told that too, it is still not the worker's.
+	assert_eq!(given(&mut ledger, "worker"), std::slice::from_ref(&id));
+	assert_eq!(take("one"), (true, vec![0]));
+	// One written to it waits until the person comes there.
+	let to = (None, Some("worker"));
+	ledger
+		.put_question_for(&project(), to, "Which?", false)
+		.expect("it is written");
+	assert_eq!(take("one"), (false, vec![]));
+	assert_eq!(take("worker"), (false, vec![]));
+	sign_with(&held, "worker", r#","attended":true"#);
+	assert_eq!(take("worker").1, [0]);
+}
+
+/// One without a sign may be a worker that has just begun: it is given nothing
+/// until its sign says otherwise, and nothing is noted as told to it.
+#[test]
+fn a_chat_that_gave_no_sign_yet_takes_none() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let id = put(&mut ledger, "Why?");
+	let take = |chat: &str| {
+		let taken = telling::take(&held.path, ROOT, chat).expect("it reads");
+		taken.len()
+	};
+	sign(&held, "one");
+	assert_eq!(take("worker"), 0);
+	// Nor where its last sign is from before the computer slept.
+	let chats = held.path.with_file_name("chats");
+	let old = format!(r#"{{"project":"{ROOT}","at":1,"attended":true}}"#);
+	fs::write(chats.join("worker.json"), old).expect("it is written");
+	assert_eq!(take("worker"), 0);
+	// Nor where every other chat has gone, and taken its sign along.
+	for chat in ["one", "worker"] {
+		let file = chats.join(format!("{chat}.json"));
+		fs::remove_file(file).expect("it is gone");
+	}
+	assert_eq!(take("worker"), 0);
+	let one = all(&mut ledger).remove(0);
+	assert_eq!((one.id, one.told_to), (id, None));
+	// It is still there once the chat says that the person uses it.
+	sign_with(&held, "worker", r#","attended":true"#);
+	assert_eq!(take("worker"), 1);
+}
+
+/// With foreman alone no chat signs, and the person's questions go out still.
+#[test]
+fn where_no_chat_ever_signed_one_is_given_what_waits() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	put(&mut ledger, "Why?");
+	assert!(!held.path.with_file_name("chats").exists());
+	let taken = telling::take(&held.path, ROOT, "one").expect("it reads");
+	assert_eq!(taken.len(), 1);
 }
 
 /// The person picked the chat it is for, which says more than the topic.
@@ -285,13 +364,18 @@ fn one_that_was_given_is_not_given_twice_as_the_work_goes_on() {
 
 /// A chat's sign of being open, as its plugin leaves it beside the ledger.
 fn sign(held: &Held, chat: &str) {
+	sign_with(held, chat, "");
+}
+
+/// Such a sign that says this as well.
+fn sign_with(held: &Held, chat: &str, more: &str) {
 	let chats = held.path.with_file_name("chats");
 	fs::create_dir_all(&chats).expect("it is made");
 	let now = SystemTime::now()
 		.duration_since(SystemTime::UNIX_EPOCH)
 		.expect("a clock")
 		.as_millis();
-	let text = format!(r#"{{"project":"{ROOT}","at":{now}}}"#);
+	let text = format!(r#"{{"project":"{ROOT}","at":{now}{more}}}"#);
 	fs::write(chats.join(format!("{chat}.json")), text).expect("written");
 }
 

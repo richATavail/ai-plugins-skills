@@ -201,6 +201,31 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
   one used last. A chat that nobody has used yet gets none. For this a chat's sign (§5.6) also says
   its topic, when its last turn began, whether agents worked for it, and whether a turn is running,
   by which the terminal view says whose turn it is.
+- A chat in the background gets none until the person has come to it: they edited its prompt box
+  (`prompt.edit`), wrote from the phone or from Slack, attached an app, or answered in its pane. A worker that another
+  chat or a program started is in the same topic, has had agents and is used last, so it would come first,
+  and nobody reads what it says. Known by `CLAUDE_JOB_DIR` (§13), not by who started it, so it holds for
+  any such session, and without foreman. Its sign says `attended: false`, and `used: null` too, by which
+  plugins and programs from before pass it over. It keeps no thread that it was told: that goes, whole, to
+  a chat that the person uses, though the worker is open. One written to it alone waits. Nor is it told that
+  one is its own: `query_ledger` leaves those that wait out of a list of everything, and in a list of questions alone or by ID
+  says for whom they wait; `answer_question` writes nothing, and has it name the question in its report. After a
+  `/reload-plugins` its last sign says whether the person had come; the sign of an older plugin does not,
+  and counts as no. As `used` says nothing there, the sign has the time of the last turn in `lastTurn` too,
+  for this chat alone: without it a chat forgot that it had turns and what it was told, and once the person
+  typed there it was given nothing at a pause. The terminal view says of a chat without a turn that a question
+  comes with its next message.
+  Whoever types `/clear` or resumes another chat there is there, so a process that they came to stays theirs until it
+  ends; started anew, it is unattended until they come again. An app that stays attached is not attached anew when the
+  plugin is loaded again, so the surfaces are asked for then: any but the terminal, which a session in the background has
+  too, shows the person. The sign says that they came at once and not at the next look: a reload before that forgot it.
+  The program that gives questions for foreman (`telling.rs`) knows a chat by its sign alone, and gives one without a
+  current sign nothing: it may be a worker that began a moment ago. The chat gets them from the plugin, at its next message
+  or pause. Only where no chat ever signed, so where there is no folder of signs, does it give them without one: with
+  foreman alone nobody else would. Where the plugin ran once and is gone, the folder stays, and foreman gives none.
+  Answers to decisions,
+  the reminder of those left open and the notifications go by the chat that asked, and so do reach a
+  worker: nobody else could act on them. When it is closed they wait for it, or go to another by `g` (§5.6).
 - One that the person wrote to a certain chat goes to that one alone, whatever topic either is in.
   Only foreman's view puts such a thread down, where the person has it show the work of one chat. While
   that chat is closed it waits, as the chat may be opened again; the person can have it go by its topic
@@ -824,11 +849,11 @@ or not, once when it starts and then whenever the ledger's files have changed
 - **Or to another, by the person's hand.** An answer to a chat that is closed waits, and
   the person would not know. So each chat that would be sent its answers says that it is
   open: every 30 seconds it writes `chats/<its ID>.json` beside the ledger, with its
-  project, the time and the chats it was carried on from, and takes it away as it ends. The
+  project, the time, the chats it was carried on from and whether the person uses it, and takes it away as it ends. The
   program's view counts a chat without a sign of the last 100 seconds as closed, says so at
   its open decisions and to who answers one, and with `g` gives one of them, or all, to an
   open chat of the project. That sets who raised them, and for whom their unsent answers
-  are, in one step, so none reaches both. It is a file and no table, since a write to the
+  are, in one step, so none reaches both. A chat in the background that nobody has come to is not offered. It is a file and no table, since a write to the
   ledger makes every pane read it anew. A chat with a plugin from before 3.5.0 gives no
   sign: the view says "as far as the ledger can tell", and moves nothing by itself.
 
@@ -1829,6 +1854,12 @@ was written.
   as busy until its own next turn had ended: in one chat, all eleven answers given in
   the program's view after a subagent had been woken in an idle chat were held back,
   and ten never came. §5.6 follows from this.
+- **Who is at a session in the background.** Tried on 2026-12-31 with Claude Code 2.1.358 and a probe
+  plugin. `claude --bg` sets `CLAUDE_JOB_DIR`, and so does `/bg`, which goes on under a new session ID and
+  without a first prompt. The session calls itself interactive, with a terminal as its surface. Its first
+  prompt, also with `--resume`, came with the origin `composer`, as typed text does. `claude attach` raised
+  no event, and `CLAUDE_CODE_SESSION_ATTENDED` stayed `0` while somebody was attached. `prompt.edit` fired
+  once they typed, and never for the prompt it was started with. How a question finds its chat follows from this.
 - **After the person stops Claude.** Tried on 2026-12-26 with Claude Code 2.1.358 in
   chats of their own: after Esc, `$.prompt.submit` is dropped, `the session was stopped and
   nobody has sent input since`, for an answer from the view given before or after it, three

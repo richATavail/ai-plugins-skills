@@ -918,7 +918,7 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 				keys.push("w take back");
 			}
 			if state.item().is_some_and(|item| state.is_left(item))
-				&& !state.chats.is_empty()
+				&& state.used_chats().next().is_some()
 			{
 				keys.push("g give to an open chat");
 			}
@@ -1970,8 +1970,22 @@ mod tests {
 			leads: false,
 			works: None,
 			since: None,
+			is_attended: true,
 		}];
 		state
+	}
+
+	/// The key would only say that there is none to give it to.
+	#[test]
+	fn giving_to_a_chat_is_offered_where_the_person_uses_one() {
+		let mut state = view(contents());
+		let offers = |state: &State| {
+			keys(state, false).contains(&"g give to an open chat")
+		};
+		state.chats[0].id = "worker".to_owned();
+		assert!(offers(&state));
+		state.chats[0].is_attended = false;
+		assert!(!offers(&state));
 	}
 
 	/// Selects the first item.
@@ -2993,10 +3007,10 @@ mod tests {
 			for words in ["It could.", "As a bead.", "The agent, ", "Became"] {
 				assert!(all.contains(words), "{wide}: {words} in\n{all}");
 			}
-			assert!(!all.contains("No chat is open"), "{all}");
+			assert!(!all.contains("No chat that"), "{all}");
 			let all = read("Q-0LD5");
 			assert!(all.contains("It has waited for 2 days."), "{all}");
-			assert!(all.contains("No chat is open in topic"), "{all}");
+			assert!(all.contains("No chat that you use"), "{all}");
 		}
 	}
 

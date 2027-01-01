@@ -1467,9 +1467,14 @@ fn a_landing_brings_the_persons_questions_along() {
 	let page = it.ask_as("one", "tool", &json!({"tool": "state", "input": {}}));
 	let page = page.expect("it is shown").to_string();
 	assert!(
-		page.contains("1 question of the person's waits for you"),
+		page.contains(
+			"1 question of the person's waits in the ledger for the session \
+			 that they use"
+		),
 		"{page}"
 	);
+	// A worker reads the same page, and none is its own to answer.
+	assert!(!page.contains("for you in the ledger"), "{page}");
 	assert!(page.contains(&first), "{page}");
 	it.merge(&it.ground.root, "one", "Bring one");
 	let news = it.news();

@@ -478,10 +478,10 @@ describe('the person’s questions', () => {
       asked('Q-0005', 'T-1', { project: '/elsewhere' }),
     ],
   }
-  const shown = (input: Record<string, unknown>): string[] => {
+  const shown = (input: Record<string, unknown>, isUnattended = false): string[] => {
     const query = queryRequest(input)
     if ('refusal' in query || 'id' in query) throw new Error('it is no list')
-    const answer = queryAnswer(ledger, CURRENT, query, null, new Set())
+    const answer = queryAnswer(ledger, CURRENT, query, null, new Set(), isUnattended)
     return ('text' in answer ? answer.text : answer.refusal).split('\n').map(line => /^Q-\d+/.exec(line)?.[0] ?? line)
   }
 
@@ -504,6 +504,18 @@ describe('the person’s questions', () => {
       'Q-0003',
       'Q-0004',
     ])
+  })
+
+  test('to a chat that nobody uses none is its own to answer', () => {
+    expect(shown({}, true)).toEqual(['Topic "Parser": 0 open'])
+    expect(shown({ kind: 'question' }, true)).toEqual([
+      'Topic "Parser" (questions only): 2 open, 1 of them waiting',
+      'Those that wait are for a chat that the person uses, not for you: leave them to that one, unless the person asks you here to answer them.',
+      'Q-0001',
+      'Q-0003',
+    ])
+    // Where none waits there is nothing to leave to another.
+    expect(shown({ kind: 'question', status: 'closed' }, true)).toEqual(['Topic "Parser" (questions only): 1 closed', 'Q-0004'])
   })
 
   test('one is read whole by its ID, in this project alone', () => {

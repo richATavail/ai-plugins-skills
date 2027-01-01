@@ -1343,15 +1343,18 @@ fn a_held_answer_that_goes_is_told_and_no_other() {
 	shown.see("is resolved, so your answer to it is held no more.");
 }
 
-/// A chat's sign of being open, as its plugin leaves it beside the ledger.
-fn sign(held: &Held, chat: &str) {
+/// A chat's sign of being open, as its plugin leaves it beside the ledger, and
+/// whether the person uses it.
+fn sign(held: &Held, chat: &str, is_attended: bool) {
 	let chats = held.path.with_file_name("chats");
 	fs::create_dir_all(&chats).expect("it is made");
 	let now = std::time::SystemTime::now()
 		.duration_since(std::time::UNIX_EPOCH)
 		.expect("a clock")
 		.as_millis();
-	let text = format!(r#"{{"project":"{ROOT}","at":{now}}}"#);
+	let text = format!(
+		r#"{{"project":"{ROOT}","at":{now},"attended":{is_attended}}}"#
+	);
 	fs::write(chats.join(format!("{chat}.json")), text).expect("written");
 }
 
@@ -1378,14 +1381,17 @@ fn a_closed_chats_questions_can_be_given_to_an_open_one() {
 	shown.see("Saved, but the Claude chat that asked is not open");
 	// None is open yet to give it to.
 	shown.press("g");
-	shown.see("No Claude chat is open in this project");
+	shown.see("No Claude chat that you use is open in this project");
 	raw.execute(
 		"INSERT INTO session_links (claude_session, project, ledger_session,
 		   linked_at) VALUES ('alive', ?1, ?2, '2026-12-27')",
 		[ROOT, &session],
 	)
 	.expect("it is written");
-	sign(&held, "alive");
+	// Nor while the one that is works in the background, until they go there.
+	sign(&held, "alive", false);
+	thread::sleep(Duration::from_secs(3));
+	sign(&held, "alive", true);
 	shown.see("g give to an open chat");
 	thread::sleep(Duration::from_secs(1));
 	shown.press("g");
@@ -1666,7 +1672,7 @@ fn a_question_for_the_agent_is_put_down_answered_and_closed() {
 	shown.press("n");
 	shown.see("Ask the agent, in no topic");
 	shown.press("Why two copies?\r");
-	shown.see("is put down. No chat is open in this project");
+	shown.see("is put down. No chat that you use is open in");
 	let all = || held.ledger().contents(ROOT).expect("it reads").questions;
 	assert_eq!(all().len(), 1);
 	let id = all()[0].id.clone();
