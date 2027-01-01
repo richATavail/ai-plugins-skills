@@ -20,7 +20,7 @@ After the update, type `/reload-plugins` in every open chat, and open the view a
 
 **New in 0.14.1**
 
-- It comes with ledger-pane 3.15.1. `/ledger notifications` says step by step what became of the chat's last notifications. **Known:** they may still not reach your phone, though Claude Code says that they were sent. That is being mended. `/ledger decisions` shows on the phone what waits.
+- It comes with ledger-pane 3.15.1. `/ledger notifications` says step by step what became of the chat's last notifications. They may still not reach your phone, though Claude Code says that they were sent; ledger-pane 3.15.2 mends that. `/ledger decisions` shows on the phone what waits.
 - **Jobs that nobody wants any more no longer pile up.** Whichever session ordered a job can now stop it, also a worker, and so can the session that coordinates that worker. Until now only the one that coordinates the piece could. `foreman stop 81 82 83` stops several, and a session that orders the same again is told of those of its own that still wait.
 - **Each job shows its number in the view,** so that you and Claude can name the same one.
 - **The Jobs box shows five at once,** those that run first, and leaves the boards their room. Go down in it for the others.

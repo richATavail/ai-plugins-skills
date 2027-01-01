@@ -4205,6 +4205,76 @@ describe('answering a decision from the pane', () => {
     })
   }
 
+  // `claude -p` and an SDK session are started by whatever runs them: a script,
+  // another agent. Their prompts are the person's only where a person is at the chat.
+  const IN_EDITOR = { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
+  for (const [what, text] of [
+    ['a number', 'D-A9Z6: 1'],
+    ['a drafted reply', 'From the ledger pane: answering D-A9Z6 in repo › Unsorted › S-0001 "Oct 25", still open.\nQuestion: Which way?\nAnswer: sideways'],
+  ] as const) {
+    for (const [where, env, count] of [
+      ['a claude -p run', { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, 0],
+      ['an SDK program’s session', { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts' }, 0],
+      ['a claude -p run from an editor chat’s own shell', { ...IN_EDITOR, CLAUDE_CODE_CHILD_SESSION: '1' }, 0],
+      ['a chat through an editor’s adapter', IN_EDITOR, 1],
+    ] as const) {
+      test(`what ${where} is sent is ${count === 0 ? 'not ' : ''}the person's answer: ${what}`, async ($, on) => {
+        const calls = world(on, sql => (sql.includes(LOGGED) ? '[{"item_id":"D-A9Z6"}]' : holding(decisionRow('open'))(sql)), undefined, undefined, undefined, { files: {}, env })
+        const submitted: string[] = []
+        on('prompt.submit', (_$, e) => {
+          submitted.push((e.context ?? []).join('\n'))
+          return { text: e.text }
+        })
+        await $.session.start({ cwd: ROOT, surface: null, isInteractive: false })
+        await $.prompt.submit({ text, origin: { kind: 'sdk' }, wait: true })
+        expect(submitted).toHaveLength(1)
+        expect(calls.sql.filter(sql => sql.includes(LOGGED))).toHaveLength(count)
+        if (count === 0) expect(submitted.join()).not.toContain('they chose')
+      })
+    }
+  }
+
+  test('what is sent counts as the person’s once a desktop app has attached', async ($, on) => {
+    const calls = world(on, sql => (sql.includes(LOGGED) ? '[{"item_id":"D-A9Z6"}]' : holding(decisionRow('open'))(sql)))
+    on('prompt.submit', (_$, e) => ({ text: e.text }))
+    await $.session.start({ cwd: ROOT, surface: null, isInteractive: false })
+    const answers = () => $.prompt.submit({ text: 'D-A9Z6: 1', origin: { kind: 'sdk' }, wait: true })
+    const logged = () => calls.sql.filter(sql => sql.includes(LOGGED))
+    await answers()
+    expect(logged()).toEqual([])
+    await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
+    await answers()
+    expect(logged()).toHaveLength(1)
+  })
+
+  // The phone draws nothing there, so it does not show as attached.
+  for (const kind of ['bridge', 'slack-ping'] as const) {
+    test(`a message from afar is the person's in a session with nothing attached, and a program's after it is not: ${kind}`, async ($, on) => {
+      const calls = world(on, sql => (sql.includes(LOGGED) ? '[{"item_id":"D-A9Z6"}]' : holding(decisionRow('open'))(sql)))
+      on('prompt.submit', (_$, e) => ({ text: e.text }))
+      await $.session.start({ cwd: ROOT, surface: null, isInteractive: false })
+      const logged = () => calls.sql.filter(sql => sql.includes(LOGGED))
+      await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind }, wait: true })
+      expect(logged()).toHaveLength(1)
+      await $.prompt.submit({ text: 'D-A9Z6: 1', origin: { kind: 'sdk' }, wait: true })
+      expect(logged()).toHaveLength(1)
+    })
+  }
+
+  // Only a person recalls an entry of the history; a prefill may be a program's text.
+  for (const [kind, count] of [['history', 1], ['engine', 0], ['clear', 0]] as const) {
+    test(`a prompt box that ${kind} changed ${count === 1 ? 'shows' : 'does not show'} the person in a chat in the background`, async ($, on) => {
+      on('prompt.change', (_$, e) => ({ text: e.text, cursor: e.cursor }) as never)
+      const env = { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' }
+      const calls = world(on, sql => (sql.includes(LOGGED) ? '[{"item_id":"D-A9Z6"}]' : holding(decisionRow('open'))(sql)), undefined, undefined, undefined, { files: {}, env })
+      on('prompt.submit', (_$, e) => ({ text: e.text }))
+      await start($)
+      await $.prompt.change({ origin: { kind }, text: 'D-A9Z6: 1', cursor: 9 } as never)
+      await $.prompt.submit({ text: 'D-A9Z6: 1', origin: { kind: 'composer' }, wait: true })
+      expect(calls.sql.filter(sql => sql.includes(LOGGED))).toHaveLength(count)
+    })
+  }
+
   // foreman tells a worker more by stopping it and starting it anew under the
   // same ID, where the sign of its earlier process may still lie.
   for (const [what, signed, now, count] of [
@@ -5548,6 +5618,85 @@ describe('a notification on the phone', () => {
     expect(woken).toEqual([])
     expect(came().at(-1)).toBe('Let go: Claude Code can send none here.')
   })
+
+  // Each request costs a call and a part of a turn that can reach nobody.
+  test('Claude is not asked again where none can be sent, until the plugin’s own try gets through', async ($, on) => {
+    let answer: unknown = { result: { pushSent: false, localSent: false, disabledReason: 'config_off' } }
+    const { clock, pushed, woken } = await asking($, on, () => answer)
+    const isAsked = async (title: string) => String((await callLedger($, { action: 'open', title })).result).includes('PushNotification')
+    expect(await isAsked('a')).toBe(true)
+    await clock.advance(62_000)
+    expect(await isAsked('b')).toBe(false)
+    await clock.advance(62_000)
+    expect([pushed.length, woken.length]).toEqual([2, 0])
+    // The person turned it on in /config: the next wakes Claude as ever, and it is asked again.
+    answer = AWAY
+    expect(await isAsked('c')).toBe(false)
+    await clock.advance(62_000)
+    expect([pushed.length, woken.length]).toEqual([3, 1])
+    await clock.advance(11 * 60_000)
+    expect(await isAsked('d')).toBe(true)
+  })
+
+  test('what Claude Code answers Claude says too whether it is asked for the next', async ($, on) => {
+    let answer: unknown = { result: { pushSent: false, localSent: false, disabledReason: 'no_transport' } }
+    const { clock, pushed } = await asking($, on, () => answer)
+    const isAsked = async (title: string) => String((await callLedger($, { action: 'open', title })).result).includes('PushNotification')
+    expect(await isAsked('a')).toBe(true)
+    await claudeSends($, MESSAGE_A)
+    expect(await isAsked('b')).toBe(false)
+    // Calls them off, so that the plugin tries none itself meanwhile.
+    await $.prompt.submit({ text: 'go on', origin: { kind: 'bridge' }, wait: true })
+    answer = AWAY
+    await claudeSends($, MESSAGE_A)
+    await clock.advance(11 * 60_000)
+    expect(pushed).toHaveLength(2)
+    expect(await isAsked('c')).toBe(true)
+  })
+
+  // That the person is at the terminal says nothing of whether one can be sent.
+  test('Claude is asked for the next where the person was only at the terminal', async ($, on) => {
+    const { clock } = await asking($, on, () => PRESENT)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(62_000)
+    expect((await callLedger($, { action: 'open', title: 'b' })).result).toContain('PushNotification')
+  })
+
+  // By its last turn a chat is the one the person used last, which gets their next question.
+  for (const [what, between, drop, isUse] of [
+    ['a turn that only has a notification sent', null, undefined, false],
+    ['a turn that a message of the person’s came into', 'message', undefined, true],
+    ['the turn after a waking that was not taken', null, 'stopped', true],
+    ['the next turn after one that had a notification sent', 'turn', undefined, true],
+    ['the first turn after a /clear, with the waking not begun,', 'clear', undefined, true],
+  ] as const) {
+    test(`${what} ${isUse ? 'is' : 'is not'} a use of the chat`, async ($, on) => {
+      const signs: [string, string][] = []
+      const { clock, woken } = await asking($, on, () => AWAY, undefined, undefined, { signs }, true, 0, drop)
+      const used = () => (JSON.parse(signs.filter(([path]) => path.endsWith('/chats/s1.json')).at(-1)?.[1] ?? '{}') as { used?: number }).used
+      const turn = async () => {
+        await $.turn.start({ turnId: 't', text: '' } as never)
+        await $.turn.complete({ turnId: 't', reason: 'answer', answer: '' } as never)
+      }
+      await turn()
+      await callLedger($, { action: 'open', title: 'a' })
+      await clock.advance(64_000)
+      expect(woken).toHaveLength(1)
+      const before = used()
+      expect(before).toEqual(expect.any(Number))
+      if (between === 'message') await $.prompt.submit({ text: 'go on', origin: { kind: 'composer' }, wait: true })
+      if (between === 'turn') await turn()
+      if (between === 'clear') {
+        await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
+        await start($)
+      }
+      await clock.advance(4_000)
+      await turn()
+      await clock.advance(4_000)
+      if (isUse) expect(used()).toBeGreaterThan(before ?? 0)
+      else expect(used()).toBe(before)
+    })
+  }
 
   test('Claude is woken where the plugin’s own try is never answered', async ($, on) => {
     const { clock, pushed, woken, came } = await asking($, on, () => new Promise(() => undefined))
