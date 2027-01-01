@@ -57,6 +57,27 @@ export const homeFrom = (onWindows: boolean, env: { HOME?: string; USERPROFILE?:
  */
 const GONE = "foreman's program is no longer where this chat looks for it, as after an update. Typing /reload-plugins in this chat brings it back; only the person can do that."
 
+/**
+ * The exit code by which the program says that the record is of a newer
+ * foreman, and of nothing else: every other failure has another one.
+ */
+const TOO_OLD = 3
+
+/**
+ * The program of this chat is too old for the record, as when foreman was
+ * updated and the chat was not loaded again. Its message is for the person, who
+ * alone can mend it; what Claude is told is `FOR_CLAUDE`.
+ */
+export class TooOld extends Error {
+  constructor() {
+    super('foreman was updated, and does not work in this chat until you type /reload-plugins. Nothing in its record is lost.')
+  }
+}
+
+/** What Claude is told then: without the last part it would try again and again, or wait. */
+export const FOR_CLAUDE =
+  'foreman was updated, and the program of this chat is too old for its record. Only the person can mend that, by typing /reload-plugins in this chat: tell them so. Until they have, go on without foreman and do not call its tools. Nothing in its record is lost.'
+
 /** The program as `start` runs it, given its arguments and its input. */
 export const programOf =
   (start: (words: readonly string[], input: string) => Promise<CommandResult>): Program =>
@@ -67,6 +88,7 @@ export const programOf =
     } catch (error) {
       throw new Error(String(error).includes('ENOENT') ? GONE : `foreman's program could not be run: ${String(error)}`)
     }
+    if (ran.exitCode === TOO_OLD) throw new TooOld()
     if (ran.exitCode !== 0) throw new Error(ran.stderr.trim().replace(/^foreman: /, '') || `foreman's program exited ${ran.exitCode}`)
     if (ran.isStdoutTruncated === true) throw new Error("the answer of foreman's program was too long")
     try {

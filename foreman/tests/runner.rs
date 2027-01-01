@@ -2534,3 +2534,32 @@ fn an_agent_keeps_a_note_on_its_piece() {
 	let expected = expected.map(|(by, text)| (by.into(), text.into()));
 	assert_eq!(notes, expected);
 }
+
+/// Whoever had something run has to know that it did not run, also where the
+/// record became too new only once the job was ordered: what its runner says
+/// then reaches them by a file.
+#[test]
+fn a_command_that_a_newer_record_keeps_from_running_is_told_of_as_not_run() {
+	let yard = Yard::new();
+	yard.ground.is_newer(99);
+	let words = ["--piece", "W-01", "--as", "build"];
+	let command = ["--", "git", "init", "-q", "made"];
+	let run = |more: &[&str]| {
+		let all = [&words[..], more, &command].concat();
+		done(&mut yard.runner(&yard.tree, "", &all))
+	};
+	let is_told = |said: &str| {
+		said.contains("the command was not run: foreman was updated")
+			&& said.contains("any open chat")
+	};
+	let (code, said) = run(&[]);
+	assert!(code == 2 && is_told(&said), "{code}: {said}");
+	let logs = yard.home().join(".claude/foreman/logs");
+	fs::create_dir_all(&logs).expect("it is made");
+	let (code, said) = run(&["--job", "7"]);
+	assert!(code == 2 && is_told(&said), "{code}: {said}");
+	let left = fs::read_to_string(logs.join("refused-7.txt"));
+	let left = left.expect("the runner says why");
+	assert!(is_told(&left), "{left}");
+	assert!(!yard.tree.join("made").exists());
+}

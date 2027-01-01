@@ -636,7 +636,7 @@ pub(crate) fn follow(
 			let chats = read_chats(&home, &record, &wanted);
 			let mut found =
 				look(&home, &record, &wanted, titles, memory, &mut known)
-					.map_err(|why| why.to_string());
+					.map_err(|why| why.in_view());
 			if let Ok(found) = &found
 				&& tending.as_ref().is_none_or(thread::JoinHandle::is_finished)
 				&& found
@@ -667,7 +667,7 @@ pub(crate) fn follow(
 					Ok(at) => spending(&home, &record, &wanted, at),
 					Err(why) => wanted.spends.map(|_| Err(why)),
 				}
-				.map(|it| it.map_err(|why| why.to_string()));
+				.map(|it| it.map_err(|why| why.in_view()));
 			}
 			if !wanted.helps {
 				newer = None;

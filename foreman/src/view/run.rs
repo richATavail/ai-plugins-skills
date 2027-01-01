@@ -407,7 +407,7 @@ impl Running {
 							let act = Act::Delete(Box::new(it));
 							self.control.ask(question, act);
 						}
-						Err(why) => self.control.say(why.to_string(), true),
+						Err(why) => self.control.say(why.in_view(), true),
 					}
 				}
 				Came::Deleted(done) => {
@@ -415,7 +415,7 @@ impl Running {
 					self.control.look_at_trees_again();
 					match done {
 						Ok(said) => self.control.say(said, false),
-						Err(why) => self.control.say(why.to_string(), true),
+						Err(why) => self.control.say(why.in_view(), true),
 					}
 				}
 				Came::Weighed(..) => self.control.unsay(WEIGHING),
@@ -966,7 +966,7 @@ impl Running {
 				self.has_lent = true;
 				went(lend(terminal, &mut command, &self.is_away)?).err()
 			}
-			Err(why) => Some(format!("was not opened: {why}")),
+			Err(why) => Some(format!("was not opened: {}", why.in_view())),
 		};
 		if let Some(why) = why {
 			self.control.say(format!("The worker {why}"), true);
@@ -1272,7 +1272,7 @@ impl Running {
 						self.control.ask(question, Act::GoOn(id));
 					}
 					Ok(None) => {}
-					Err(why) => self.control.say(why.to_string(), true),
+					Err(why) => self.control.say(why.in_view(), true),
 				}
 				return Ok(true);
 			}
@@ -1392,7 +1392,7 @@ impl Running {
 		}
 		match done {
 			Ok(said) => self.control.say(said, false),
-			Err(why) => self.control.say(why.to_string(), true),
+			Err(why) => self.control.say(why.in_view(), true),
 		}
 		self.want();
 		Ok(true)

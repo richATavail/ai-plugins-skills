@@ -13,7 +13,9 @@ pub enum Trouble {
 	File(String, io::Error),
 	/// The record could not be read or written.
 	Record(rusqlite::Error),
-	/// The record has this schema, which is newer than this program's.
+	/// The record has this schema, which is newer than this program's. Its
+	/// words are those for a shell; a view has `in_view`, and a chat
+	/// those that the plugin has for it.
 	Newer(i64),
 	/// The file given as the record holds something else.
 	Foreign,
@@ -35,9 +37,10 @@ impl fmt::Display for Trouble {
 			}
 			Self::Newer(version) => write!(
 				f,
-				"foreman's record has schema {version}, which this program is \
-				 too old to use: update the foreman plugin, and run \
-				 /reload-plugins in chats that are open"
+				"foreman was updated, and this program is too old for its \
+				 record, which has schema {version}. Only the person can mend \
+				 that: /reload-plugins, typed in any open chat, renews \
+				 foreman's program in their home folder. Then do this again"
 			),
 			Self::Foreign => f.write_str(
 				"the file given as foreman's record holds something else; \
@@ -48,6 +51,21 @@ impl fmt::Display for Trouble {
 }
 
 impl std::error::Error for Trouble {}
+
+impl Trouble {
+	/// What is wrong, for the person at a view that is open. Their home folder
+	/// may have the new program already, but this view goes on as the old one
+	/// until it is closed.
+	pub(crate) fn in_view(&self) -> String {
+		match self {
+			Self::Newer(_) => "foreman was updated, and this view is too old \
+			                   for its record. Close this view and open it \
+			                   anew"
+				.into(),
+			other => other.to_string(),
+		}
+	}
+}
 
 /// What doing something comes to.
 pub type Result<T> = std::result::Result<T, Trouble>;

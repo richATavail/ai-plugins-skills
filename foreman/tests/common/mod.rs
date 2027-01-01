@@ -130,6 +130,18 @@ impl Ground {
 		foreman::ask::record(&self.folder.join("home"))
 	}
 
+	/// Has the record be of schema 99, as a newer foreman leaves it. `oldest` is
+	/// the oldest schema whose programs may go on with it: with 99 this one is
+	/// refused.
+	pub fn is_newer(&self, oldest: i64) {
+		drop(self.store());
+		let raw = rusqlite::Connection::open(self.record()).expect("it opens");
+		raw.pragma_update(None, "user_version", 99)
+			.expect("it is set");
+		raw.pragma_update(None, "application_id", oldest)
+			.expect("it is set");
+	}
+
 	/// The record, open.
 	pub fn store(&self) -> Store {
 		Store::open(&self.record()).expect("the record opens")

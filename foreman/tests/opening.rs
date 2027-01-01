@@ -2,7 +2,13 @@
 
 mod common;
 
-use std::{collections::BTreeSet, path::Path, thread};
+use std::{
+	collections::BTreeSet,
+	io::Write,
+	path::Path,
+	process::{Command, Stdio},
+	thread,
+};
 
 use common::{Ground, commit, git};
 use foreman::{git as asked, project, store::Store, trouble::Trouble};
@@ -206,17 +212,90 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 #[test]
 fn a_record_of_a_newer_program_is_refused_and_left() {
 	let ground = Ground::new();
-	drop(ground.store());
-	let raw = Connection::open(ground.record()).expect("it opens");
-	raw.pragma_update(None, "user_version", 99)
-		.expect("it is set");
-	// It says of no older schema that this would do.
-	raw.pragma_update(None, "application_id", 99)
-		.expect("it is set");
-	drop(raw);
+	ground.is_newer(99);
 	let refusal = Store::open(&ground.record()).expect_err("it is newer");
 	assert!(matches!(refusal, Trouble::Newer(99)));
-	assert!(refusal.to_string().contains("update the foreman plugin"));
+	let words = refusal.to_string();
+	assert!(words.contains("/reload-plugins"), "{words}");
+	// In a shell that is not the chat to type it in.
+	assert!(words.contains("any open chat"), "{words}");
+}
+
+/// Asks the program what the plugin asks it, in a home folder, and gives its
+/// exit code and what it said.
+fn plugin(ground: &Ground, what: &str, given: &str) -> (Option<i32>, String) {
+	let mut asked = Command::new(env!("CARGO_BIN_EXE_foreman"))
+		.args(["plugin", what])
+		.env("HOME", ground.folder.join("home"))
+		.env("USERPROFILE", ground.folder.join("home"))
+		.env_remove("FOREMAN_JOB")
+		.stdin(Stdio::piped())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()
+		.expect("it starts");
+	let mut input = asked.stdin.take().expect("it is open");
+	input.write_all(given.as_bytes()).expect("it is written");
+	drop(input);
+	let said = asked.wait_with_output().expect("it ends");
+	let words = [said.stdout, said.stderr].concat();
+	(said.status.code(), String::from_utf8_lossy(&words).into())
+}
+
+/// The plugin tells this one refusal from all others by the exit code: a sign
+/// that came with another failure would send the person to type something that
+/// mends nothing.
+#[test]
+fn only_a_record_that_is_too_new_has_its_own_exit_code() {
+	let ground = Ground::new();
+	let given = serde_json::json!({"session": "one", "folder": ground.root,
+		"tokens": 1000, "window": 1_000_000, "tool": "state", "input": {}})
+	.to_string();
+	let ask = |what: &str| plugin(&ground, what, &given);
+	// One that it may use, though it is newer.
+	ground.is_newer(5);
+	for what in ["tick", "cost", "tool"] {
+		let (code, words) = ask(what);
+		assert_eq!(code, Some(0), "{what}: {words}");
+	}
+	assert_eq!(ask("no such thing").0, Some(1));
+	assert_eq!(plugin(&ground, "tick", "no JSON").0, Some(1));
+	ground.is_newer(99);
+	for what in ["tick", "cost", "tool", "agents", "compacted"] {
+		let (code, words) = ask(what);
+		assert_eq!(code, Some(3), "{what}: {words}");
+	}
+	// What never opens the record goes on.
+	assert_eq!(
+		plugin(&ground, "install", r#"{"is_update": true}"#).0,
+		Some(0)
+	);
+	// Broken, and no newer one.
+	std::fs::write(ground.record(), "no record at all, but words".repeat(99))
+		.expect("it is written");
+	assert_eq!(ask("tick").0, Some(1));
+}
+
+/// In a shell the exit codes stay what they were, as scripts may go by them, and
+/// the words say what the person can do from there.
+#[test]
+fn a_shell_is_told_what_renews_its_program() {
+	let ground = Ground::new();
+	ground.is_newer(99);
+	for words in [["plan"].as_slice(), &["note", "x"], &["cost"]] {
+		let said = Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.args(words)
+			.current_dir(&ground.root)
+			.env("HOME", ground.folder.join("home"))
+			.env("USERPROFILE", ground.folder.join("home"))
+			.env_remove("FOREMAN_JOB")
+			.stdin(Stdio::null())
+			.output()
+			.expect("it runs");
+		assert_eq!(said.status.code(), Some(1), "{words:?}");
+		let text = String::from_utf8_lossy(&said.stderr);
+		assert!(text.contains("any open chat"), "{words:?}: {text}");
+	}
 }
 
 #[test]

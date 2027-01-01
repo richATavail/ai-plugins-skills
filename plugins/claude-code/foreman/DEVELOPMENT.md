@@ -44,6 +44,9 @@ After a change to the program, `./check.sh` in `foreman/`.
 
 ## Things to know
 
+- `foreman plugin` exits 3 where the record is of a newer foreman that does not let this one use it, and for nothing else; any other
+  refusal exits 1. `hooks/program.ts` makes a `TooOld` of it, and `ask` in `register.ts` tells the person, once for each load. So that
+  code must not come to mean anything else: programs and plugins of two versions meet here.
 - A message added in `session.compact` needs `toolUses: []`. Without it Claude Code leaves it out, without a word.
 - A plugin's own `session.compact` hook does not hear a compaction that the plugin asked for with `$.session.compact`. That
   call is refused in SDK sessions, as in Zed. `$.command.run` with `compact` works there, and the hook hears that one, with
