@@ -41,6 +41,7 @@ use crate::{
 	piece::{self, PieceId, Subject},
 	project,
 	settings::{GB, Settings},
+	stage::Grounds,
 	store::Store,
 	text::{Moment, counted, lasting},
 	there,
@@ -343,10 +344,10 @@ fn by_review(
 	Ok(wave.map(|it| Subject::Wave(it.name)))
 }
 
-/// The open piece whose worktree a folder is, for a job that names none. That
-/// other folders have the same code says nothing: a piece without a commit has
-/// that of the main branch. Where several have this folder, it is the one whose
-/// branch is checked out.
+/// The open piece whose worktree a folder is, as the state page finds it, for a
+/// job that names none. That other folders have the same code says nothing: a
+/// piece without a commit has that of the main branch. Several can have a folder
+/// only while no branch is checked out there, and then it is that of none.
 fn by_worktree(
 	store: &Store,
 	project: &str,
@@ -357,11 +358,14 @@ fn by_worktree(
 	};
 	let top = project::real(Path::new(&top))?;
 	let mut its = piece::all(store.read(), project, piece::Which::Open)?;
-	its.retain(|it| it.worktree.as_ref() == Some(&top));
-	if its.len() > 1 {
-		let on = git::text(here, &["rev-parse", "--abbrev-ref", "HEAD"]);
-		its.retain(|it| on.as_ref().is_ok_and(|on| *on == it.branch));
+	if its.is_empty() {
+		return Ok(None);
 	}
+	let grounds = Grounds::of(project);
+	its.retain(|it| {
+		grounds.worktree(&it.branch, it.worktree.as_deref())
+			== Some(PathBuf::from(&top))
+	});
 	Ok(match its.as_slice() {
 		[it] => Some(Subject::Piece(it.id)),
 		_ => None,
@@ -790,16 +794,26 @@ fn plan(
 	if known.is_none() && !crate::kind::is_name(kind) {
 		return refused(no_kind(&Settings::default()));
 	}
-	let (project, subject) = subject_of(home, store, here, order)?;
+	let (project, mut subject) = subject_of(home, store, here, order)?;
+	// A reviewer's copy may be of a wave, for which a step of pieces is refused.
+	// Who named none is not refused for it: the job is for none.
+	if known.is_none()
+		&& order.piece.is_none()
+		&& order.wave.is_none()
+		&& order.there.is_none()
+		&& !order.is_try
+	{
+		subject = subject.filter(|it| matches!(it, Subject::Piece(_)));
+	}
 	// Before anything runs: nobody would be given these notes.
 	if subject.is_none() && (order.then.is_some() || order.if_failed.is_some())
 	{
 		return refused(format!(
 			"notes go to who coordinates a piece or a wave, and this job is for \
 			 none: {} is the worktree of no open piece, or of several. Give \
-			 --piece, such as W-12, or --wave, or run it without --then and \
-			 --if-failed",
-			project::real(here)?
+			 {}, or run it without --then and --if-failed",
+			project::real(here)?,
+			how_to_name(known.is_none())
 		));
 	}
 	let settings = Settings::of(home, Path::new(&project));
@@ -963,6 +977,16 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	done
 }
 
+/// How to say what a job is for. A step of the settings is one of pieces, and
+/// refused for a wave.
+const fn how_to_name(is_own_step: bool) -> &'static str {
+	if is_own_step {
+		"--piece, such as W-12"
+	} else {
+		"--piece, such as W-12, or --wave"
+	}
+}
+
 /// Says that a job is for no piece, where nobody named one: it counts for no
 /// step, which whoever meant a piece would else find out late.
 fn say_for_none(here: &Path, plan: &Plan) {
@@ -971,7 +995,8 @@ fn say_for_none(here: &Path, plan: &Plan) {
 		eprintln!(
 			"foreman: this job is for no piece, and counts for no step: none was \
 			 named, and {here} is the worktree of no open piece, or of several. \
-			 If it is for one, give --piece, such as W-12, or --wave."
+			 If it is for one, give {}.",
+			how_to_name(plan.kind == JobKind::Step)
 		);
 	}
 }
@@ -1272,8 +1297,9 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 }
 
 /// Takes a place in line: the one that was kept for the same command of the
-/// same piece, or a new one at the end. This process stands for its runner until
-/// that is started.
+/// same piece, or a new one at the end. Without a piece or a wave, only what is
+/// in the same folder is the same work: another has other code. This process
+/// stands for its runner until that is started.
 fn join(
 	store: &mut Store,
 	plan: &Plan,
@@ -1293,6 +1319,7 @@ fn join(
 		"SELECT id FROM jobs WHERE project = ?1 AND piece IS ?2
 			AND wave IS ?3 AND kind = ?4 AND part IS ?5 AND command = ?6
 			AND host = ?7 AND began_at IS NULL AND ended_at IS NULL
+			AND (piece IS NOT NULL OR wave IS NOT NULL OR folder = ?8)
 		 ORDER BY asked_at, id",
 	)?;
 	let same: Vec<i64> = asked
@@ -1304,7 +1331,8 @@ fn join(
 				plan.kind.name(),
 				plan.part,
 				plan.command,
-				host
+				host,
+				plan.folder
 			],
 			|row| row.get(0),
 		)?

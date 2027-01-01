@@ -2019,8 +2019,7 @@ fn an_approval_is_marked_though_it_names_a_closed_ticket_of_no_row() {
 		let page = page["text"].as_str().expect("it is text");
 		let is_marked = |id: &&str| {
 			let line = page.lines().find(|it| it.contains(&format!(": {id} ")));
-			line.expect("it stands")
-				.contains("all that it names is done")
+			line.expect("it stands").contains("only the person can say")
 		};
 		["D-1", "D-2", "D-3", "D-4", "D-5"]
 			.into_iter()

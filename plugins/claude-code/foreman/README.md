@@ -141,9 +141,9 @@ should have had, or with one that failed, the session is asked once why, and its
   [the ledger](../../../ledger-pane/README.md#ask-the-agent-something-for-later), and goes to the session with
   its next message or once it is idle, not at once; it is answered there. Begin it with `!` if it is urgent.
 - **`x`** ends what is selected, after you say yes: a job with all it started, something that is still to be done, or a standing approval.
-  Where all the pieces, plan rows and tickets that an approval names are done, that stands beneath it, and on the state page too: foreman ends none by itself.
-  An approval that seems to name a range, such as "W-01 to W-04" or "from W-01 on", is never marked so, since foreman does not look up what lies
-  within it.
+  Where all the pieces, plan rows and tickets are done that an approval names, or that waited for it, they stand beneath it as done, and on the
+  state page too. The approval may be for more, as with "W-01 to W-04", which names only the two ends. foreman cannot tell, so it leaves that to
+  you and ends none by itself.
 - **Each agent's line says how full its context is,**
   and from 70% on in another color.
 - **The ledger's box** has a tab each for all that is open, decisions, beads and other tickets, with how many there are. `>` goes to
@@ -542,12 +542,13 @@ The coordinating session gets one message once all that was handed over for a pi
 no code, as when files changed meanwhile, and comes again until the session has it. An agent in the middle of writing should
 rather wait: a fresh one would have to read everything again.
 
-**Without `--piece` and `--wave`** a job is for the open piece whose worktree it is started in. Anywhere else, such as in the main checkout, in a
-clone or in a second folder with the same commit, it is for no piece, and one line says so. It runs and has its result like any other, but it
-counts for no step and cannot be handed over, since nobody coordinates it.
+**Without `--piece` and `--wave`** a job is for the open piece whose worktree it is started in: the folder that has the piece's branch checked
+out, or else the one that was given for the piece, unless that has another branch by now. The state page names the same folder. Anywhere else,
+such as in the main checkout, in a clone or in a second folder with the same commit, it is for no piece, and one line says so. It runs and has
+its result like any other, but it counts for no step and cannot be handed over, since nobody coordinates it.
 
 **Reviewers** build in a copy and don't know the piece. Without `--piece` and `--wave`, a job there is for what the
-review is of, as adversarial-review has it, or else for no piece. Among the piece's jobs it is
+review is of, as adversarial-review has it, or else for no piece. A step of your own is one of pieces, so in the copy of a wave it is for none. Among the piece's jobs it is
 named `review's build`. The reviewer has to be in the copy when it starts foreman; a script that goes there by itself is not enough. So one
 line does for all in the `[[building]]` settings of adversarial-review:
 
@@ -736,10 +737,11 @@ if_failed = "build"
 - **That last line also ends a step whose report asks something,** such as what is to be decided, or says that something is still to
   come: it has passed or failed like any other, and you need not answer the worker. One that waits for a permission, whose last words are a
   question without that line, or that waits with something of it still running, waits for you.
-- **Where something that the worker started still runs after that line,** the step goes on until that has ended: it may be a build that still
-  works. foreman cannot tell that from a command that waits for input for ever, so it ends neither the step nor the command. A minute after the
+- **Where a command of the worker still runs after that line,** the step goes on until that has ended: it may be a build that still
+  works. Only what Claude Code still counts as the worker's own holds the step, and not a job of foreman that the worker handed over or was let go
+  from. foreman cannot tell that from a command that waits for input for ever, so it ends neither the step nor the command. A minute after the
   worker's words the session is told once: whether it ended with `passed` or `failed`, what still runs and for how long, where Claude Code says so,
-  and what it can do. If the worker ends its turn again and something still runs, the session is told again.
+  and what it can do. If the worker ends its turn again and a command of it still runs, the session is told again.
 - **A worker that stopped without that line,** and that Claude Code still calls working, counts as over after five minutes with nothing of it
   running. They count from its last words, or from the end of the last thing it had running, whichever is later.
 - **foreman merges nothing.** After the last step the session is told that the piece is ready. If the piece lands before that, its steps end

@@ -119,8 +119,14 @@ impl Grounds {
 	}
 
 	/// The folder in which a branch is worked on: the one that has it checked
-	/// out, else the one that was said, unless that has another by now.
-	fn worktree(&self, branch: &str, said: Option<&str>) -> Option<PathBuf> {
+	/// out, else the one that was said, unless that has another by now. A job
+	/// that names no piece goes by it too, so that it counts where the page says
+	/// that the piece is.
+	pub(crate) fn worktree(
+		&self,
+		branch: &str,
+		said: Option<&str>,
+	) -> Option<PathBuf> {
 		let has = self
 			.worktrees
 			.iter()

@@ -367,6 +367,9 @@ done     not shown: 14
   when; the orchestrator cannot write or change them. Only one given by the person can be marked.
   It stands until the person ends it in the view with `e`, where the standing ones are listed
   under `s`.
+- **Where everything known of what a standing approval is for is done,** the page and the view say
+  what that is. They never say that this is all: "W-01 to W-04" names two pieces and means more, and
+  no list of words finds every such wording. Whether it is for more, only the person can say.
 - With the link to the ledger off, the page says that it shows no approvals.
 
 ## Context and compaction

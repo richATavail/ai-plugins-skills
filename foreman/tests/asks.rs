@@ -1192,10 +1192,11 @@ fn a_piece_without_its_quick_checks_is_named_early() {
 	assert_eq!(news(), None);
 }
 
-/// What was approved for work that is all done is marked, and still stands. One
-/// that names nothing is not.
+/// What was approved for work that is done is marked, and still stands. One that
+/// names nothing is not. However it is worded, no more is said than what is done:
+/// it may be for more than it names.
 #[test]
-fn an_approval_is_marked_once_all_that_it_names_is_done() {
+fn an_approval_is_marked_with_what_is_done_of_it() {
 	let desk = Desk::new();
 	desk.start("side");
 	desk.start("other");
@@ -1221,11 +1222,14 @@ fn an_approval_is_marked_once_all_that_it_names_is_done() {
 	};
 	keep("D-1", "Build W-01 and W-02?");
 	keep("D-2", "Try things on the other computer?");
-	let marked = |id: &str| {
+	let line = |id: &str| {
 		let page = desk.page();
-		let line = page.lines().find(|it| it.contains(&format!(": {id} ")));
-		line.expect("it stands")
-			.contains("all that it names is done")
+		let mut lines = page.lines();
+		let line = lines.find(|it| it.contains(&format!(": {id} ")));
+		line.expect("it stands").to_owned()
+	};
+	let marked = |id: &str| {
+		line(id).contains("whether it is for more, only the person can say")
 	};
 	assert!(!marked("D-1") && !marked("D-2"));
 	let drop = |piece: &str| {
@@ -1247,13 +1251,20 @@ fn an_approval_is_marked_once_all_that_it_names_is_done() {
 	assert!(!marked("D-4"));
 	// What lies between two names, or after one, may be open: here W-03 is.
 	desk.start("third");
-	keep("D-5", "Build W-01 to W-04?");
-	assert!(!marked("D-5"));
 	desk.start("fourth");
 	drop("W-04");
-	assert!(!marked("D-5"), "W-03 is open");
-	keep("D-6", "Build W-01, W-02 and W-04?");
-	assert!(marked("D-6"));
+	keep("D-5", "Build W-01 to W-04?");
+	keep("D-6", "Build W-01 to the last one?");
+	for (id, done) in [
+		("D-1", "W-01, W-02 are done;"),
+		("D-5", "W-01, W-04 are done;"),
+		("D-6", "W-01 is done;"),
+	] {
+		let line = line(id);
+		let words = format!("of what it names or was given for, {done}");
+		assert!(marked(id) && line.contains(&words), "{line}");
+		assert!(!line.contains("all"), "{line}");
+	}
 }
 
 /// Whoever goes on with a piece starts with what the last one left, and one that

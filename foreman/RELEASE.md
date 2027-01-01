@@ -4,9 +4,9 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.14.4**
 
-- **A job that names no piece is for a piece only in that piece's worktree.** Anywhere else, such as in the main checkout, it runs for no piece and says so. Until now foreman took a piece whose code looked the same, so that a job could be refused for a piece that nobody named, or be counted for it. If you run jobs for a piece in a clone or another folder, give `--piece`. `foreman note` goes by the same rule.
-- **Your session hears soon when a step stands still for a forgotten command.** Where a worker in the background ended with `passed` or `failed` and something that it started still runs, the session is told after a minute, with the command and for how long it has run. Until now the first word came after 20 minutes of silence, and did not say why. The step still waits until the command has ended, since it may be a build that works, and foreman ends neither.
-- **An approval of a range is no longer marked as done** while a piece within it is open. "Build W-01 to W-04" was marked once those two were done. Now one that seems to name a range is never marked; one that lists its pieces is, as before.
+- **A job that names no piece is for a piece only in that piece's worktree,** the folder that the state page names for it. Anywhere else, such as in the main checkout, it runs for no piece and says so. Until now foreman took a piece whose code looked the same, so that a job could be refused for a piece that nobody named, or be counted for it. If you run jobs for a piece in a clone or another folder, give `--piece`. `foreman note` goes by the same rule.
+- **Your session hears soon when a step stands still for a forgotten command.** Where a worker in the background ended with `passed` or `failed` and a command that Claude Code still counts as its own runs on, the session is told after a minute, with the command and for how long it has run. Until now the first word came after 20 minutes of silence, and did not say why. The step still waits until the command has ended, since it may be a build that works, and foreman ends neither.
+- **foreman no longer says that all is done that an approval names.** It said so of "Build W-01 to W-04" once those two were done, though W-02 was open. Now the view and the state page say which of what it names is done, and that only you can say whether it is for more.
 
 **New in 0.14.3**
 
