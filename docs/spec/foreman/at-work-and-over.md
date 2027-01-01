@@ -15,8 +15,8 @@ whoever is given more begins a new stretch, and the old one stays as it ended.
 Three things are kept apart, and most mistakes come from mixing them:
 
 1. **What happened.** The stretch began. It ended, in this way, and this sign shows it. This is written down.
-2. **What follows from that at this moment.** It is at work, it waits, it is silent, nobody knows. This is worked out whenever somebody asks,
-   and is never written down as if it had happened.
+2. **What follows from that at this moment.** It is at work, it waits, it is silent, nobody knows. This is worked out whenever somebody
+   asks, and is never written down as if it had happened.
 3. **Who was told.** This belongs to another part, and changes nothing in the first two.
 
 ## Words
@@ -33,15 +33,25 @@ Three things are kept apart, and most mistakes come from mixing them:
 | **Stretch** | The time from being asked to do something to the end of that work. The time in which a worker is only beginning, or a job stands in the line, is part of it. |
 | **At work** | Its stretch has begun and has not ended, whatever else is said of it: that it begins, waits, is silent, or is not known. |
 | **Waits** | At work, but it can go on only after something else: the person's answer, something it started, its place in the line, or a limit. |
-| **Silent** | At work, not waiting for the person, and without a sign for longer than the set time. A doubt, not an end. Only agents and workers are called silent: a job has a time limit instead. |
+| **Silent** | At work, not waiting for the person, and without a sign for the time *silence*. A doubt, not an end. Only agents and workers are called silent: a job has a time limit instead. |
 | **Not known** | foreman cannot tell. It is said in these words and is not turned into another answer. |
 | **Unheard** | A session that passes on no signs while its process is there. |
 | **Over** | Its stretch has ended. |
 | **Sign** | Anything that shows that this stretch goes on: words, a tool used, output, more tokens used, processor time of its command. |
-| **Last word** | What it says to hand its work in. For a worker that does a step, a last line that says `passed` or `failed`; for any other worker and for an agent, the report that the host hands over as its result. Its turn has ended by itself with it. |
+| **Last word** | What it says to hand its work in. For a worker that does a step, a last line that says `passed` or `failed`; for any other worker and for an agent, the report that the host hands over as its result; for a watched worker, the file that was agreed on. Its turn has ended by itself with it, and it was given nothing after it. |
 | **Kept for it** | What somebody told it while it was at work, and which it gets once its turn is over. |
-| **Left running** | What a stretch started and did not end, and which still runs after it. |
-| **Set time** | A time that the person can set, with a default. Only time counts in which the computer was awake. |
+| **Left running** | A command that a stretch started and did not end, and which still runs after it. A job is never meant: it is a thing of its own from the beginning. |
+
+Each **time** that is named here counts only while the computer is awake:
+
+| Time | How long | Whose to set |
+| --- | --- | --- |
+| **Silence:** no sign of an agent or a worker | 20 minutes | the person |
+| **Idle:** next to no processor time and no output of a command that was left running | 5 minutes | the person |
+| **Beginning:** a worker that was asked for does not appear | 2 minutes | foreman |
+| **Unlisted:** the host, asked several times in it, does not list an agent | 3 minutes | foreman |
+| **Unheard:** a session passes on no sign | 10 minutes | foreman |
+| **Waking:** after the end of a command, the one who started it may still be woken by it | 1 minute | foreman |
 
 ## That something is over
 
@@ -49,16 +59,16 @@ A stretch is over when one of these is certain, and by nothing else:
 
 | What | Over when |
 | --- | --- |
-| **Agent** | it gave its last word; or the host says that it ended; or the host, which could be asked, has not listed it for the set time; or the process it lives in is gone |
-| **Worker** | it gave its last word and nothing is kept for it; or the host says that it ended; or its process is gone |
+| **Agent** | it gave its last word; or the host says that it ended; or the host, which could be asked, has not listed it for the time *unlisted*; or the process it lives in is gone |
+| **Worker** | its turn is over, nothing is kept for it, and it gave its last word or nothing that it started will wake it; or the host says that it was stopped or broke; or its process is gone |
 | **Watched worker** | the file that was agreed on is written; or its process is gone |
-| **Job** | its command and all that it started have ended; or, on this computer, its runner is gone; or the person gave it up |
+| **Job** | its command has ended, and what that started was ended with it, or may stay; or, on this computer, its runner is gone; or the person or whoever coordinates gave it up |
 | **Session** | it says that it closes; or its process speaks as another session; or its process is gone |
 | **Left running** | its process is gone |
-| **Asked for, and never there** | the set time has passed, and the host, which could be asked, does not know it, nor is a process of it there |
+| **Asked for, and never there** | the time *beginning* has passed, and the host, which could be asked, does not know it, nor is a process of it there |
 
-Three things are no sign of an end, however long they last: silence; that foreman could not look; and that the host does not list a worker whose
-process is there.
+Three things are no sign of an end, however long they last: silence; that foreman could not look; and that the host does not list a worker
+whose process is there.
 
 ## How it ended
 
@@ -66,8 +76,8 @@ The first line that fits decides, whoever finds it out, and whenever:
 
 | | What is known | It ended as |
 | --- | --- | --- |
-| 1 | its last word, or the exit code of its command, and no wish to end it had done anything to it before | **passed**, **failed**, or **handed in** for a report that says neither |
-| 2 | somebody or something wanted it to end: the person, a session, foreman by a rule, a limit that the person set | **stopped**, and by whom or what |
+| 1 | its last word, or the exit code of its command, or that a session says that it closes, and no wish to end it had done anything to it before | **passed**, **failed**, **handed in** for a report or a file that says neither, or **closed** for a session |
+| 2 | before it ended, somebody or something wanted it to end: the person, a session, foreman by a rule, a limit that the person set | **stopped**, and by whom or what |
 | 3 | the host says that a usage limit ended it | **stopped** by a usage limit |
 | 4 | the host says that it was stopped | **stopped**, outside foreman |
 | 5 | the host says that it broke | **failed** |
@@ -76,7 +86,8 @@ The first line that fits decides, whoever finds it out, and whenever:
 | 8 | its process or its runner is gone | **cut off** |
 | 9 | nothing of this | **not known** |
 
-Only `passed` is a success. `handed in` is neither success nor failure: its session judges it. All others are no success.
+Only `passed` is a success. `handed in` is neither success nor failure: its session judges it. `closed` says only that. All others are no
+success.
 
 ## Ways from one state to another
 
@@ -85,13 +96,14 @@ Waits, silent, unheard and not known are worked out at each look, and are at wor
 | What | From | By | To | Who sees it |
 | --- | --- | --- | --- | --- |
 | **Agent** | – | its session starts it, or it is found at work | at work | the session's plugin |
-| | at work | something it started will wake it, and it gave no report | at work, waits | the plugin |
+| | at work | its turn is over without a report, and something it started will wake it | at work, waits | the plugin |
 | | over | it is given something | new stretch | the plugin |
 | | over | something it left running wakes it | new stretch, given nothing | the plugin |
 | **Worker** | – | somebody asks for it | at work, begins | foreman, when it is asked |
 | | – | the host lists one of foreman's as at work that has no open stretch | new stretch, beginning not known | any look |
 | | at work, begins | the host lists it | at work | any look |
 | | at work | the host says that it needs an answer | at work, waits for the person | any look |
+| | at work | its turn is over without a last word, and something it started will wake it | at work, waits | any look |
 | | at work | it is told something | at work; that is kept for it | foreman, when it is asked |
 | | over | it is told something | new stretch, begins | foreman, when it is asked |
 | | over | something it left running wakes it | new stretch, given nothing | any look |
@@ -101,10 +113,10 @@ Waits, silent, unheard and not known are worked out at each look, and are at wor
 | | at work, on another computer | its runner here is gone | at work; another runner asks after it | any look |
 | | at work, on another computer | that computer cannot be asked | at work, not known | any look |
 | **Session** | – | it opens, or is heard for the first time | there | its plugin |
-| | there | it passes on no sign for the set time | there, unheard | any look |
+| | there | it passes on no sign for the time *unheard* | there, unheard | any look |
 | | over | it is resumed | new stretch, there | its plugin |
 | **Left running** | part of a stretch | that stretch ends, and this still runs | left running | whoever sees the end |
-| | left running | next to no processor time and no output for the set time | left running, idle | any look |
+| | left running | next to no processor time and no output for the time *idle* | left running, idle | any look |
 
 Each of them goes to *over* by the two tables above. A job is never given anything more: run again, it is another job.
 
@@ -113,8 +125,8 @@ Each of them goes to *over* by the two tables above. A job is never given anythi
 ### A stretch and its end
 
 **END-1** Each stretch has one beginning and at most one end, and that it ended is never taken back.
-*Why:* an end that can be undone must be undone in many places, and the one that is forgotten shows something false. Where a sign of life that
-happened after the end shows that it was wrong, a new stretch begins as "found at work", and the mistake stays visible.
+*Why:* an end that can be undone must be undone in many places, and the one that is forgotten shows something false. Where a sign of life
+that happened after the end shows that it was wrong, a new stretch begins as "found at work", and the mistake stays visible.
 
 **END-2** Whoever is given something after its end, or wakes again, begins a new stretch; the earlier one keeps its beginning, its end and
 its result. Whoever is given something while at work does it in the same stretch.
@@ -127,8 +139,8 @@ answer.
 **END-4** Whether somebody was told of an end, and when, never decides whether something is at work or how it ended.
 *Why:* a message can be lost, late, or sent twice; what happened stays the same.
 
-**END-5** How a stretch ended is kept together with the sign that shows it. It is put right where a line further up in "How it ended" turns out to
-fit, and never by one further down.
+**END-5** How a stretch ended is kept together with the sign that shows it. It is put right where a line further up in "How it ended" turns
+out to fit, and never by one further down.
 *Why:* "cut off" may be all that one look can see, and the next one reads the last word. The same signs have to lead to the same answer, in
 whatever order they are found.
 
@@ -144,12 +156,12 @@ whatever order they are found.
 **END-26** That a usage limit ended something is said only where the host itself says so; that a limit is nearly used up is no sign of it.
 *Why:* a worker that only forgot its last line would else do its work twice, and be paid for twice.
 
-**END-31** A sign belongs to the stretch in which it happened, and not to the one in which somebody reads it. It neither ends a later one nor
-begins one.
+**END-31** A sign belongs to the stretch in which it happened, and not to the one in which somebody reads it. It neither ends a later one
+nor begins one.
 *Why:* `passed` from the work before would else end the work that was only just given.
 
-**END-32** What is kept for a worker is given to it once its turn is over, and its stretch goes on with that. Did its stretch end in any other way
-first, it is not given: whoever said it is told so.
+**END-32** What is kept for a worker is given to it once its turn is over, also where it waits for something it started, and its stretch
+goes on with that. Did its stretch end in any other way first, it is not given: whoever said it is told so.
 *Why:* between the last word and what is kept, nobody else may take the folder. And who was stopped must not be woken by an old message.
 
 ### Silence and waiting
@@ -173,17 +185,17 @@ on the same piece, neither hides nor lengthens it.
 ### What it started
 
 **END-14** Its last word ends a stretch, also where something it started still runs, and whatever the host says of it afterwards.
-*Why:* its work is handed in, and only it could say that. A forgotten command, or a host that breaks a minute later, must not keep a finished
-result from counting.
+*Why:* its work is handed in, and only it could say that. A forgotten command, or a host that breaks a minute later, must not keep a
+finished result from counting.
 
 **END-15** What is left running is a thing of its own: it is named, it is known who started it, each one has its own end, and several are
 several. Whether it still runs, its process says; what the host once listed only says that it was there.
-*Why:* only what has a name can be looked at, waited for or ended. And the host goes on listing commands that are long over once the worker's
-process is gone.
+*Why:* only what has a name can be looked at, waited for or ended. And the host goes on listing commands that are long over once the
+worker's process is gone.
 
-**END-17** What a worker that foreman started left running is ended by foreman once it is idle, and the session is told its name. The set time for
-this is five minutes where the person set none. What an agent or a session left running is never ended by foreman. Neither is what the
-person said may stay, nor a job: the line and its own limits hold it.
+**END-17** What a worker that foreman started left running is ended by foreman once it is idle, and the session is told its name. What an
+agent or a session left running is never ended by foreman. Neither is what the person said may stay, nor a job: the line and its own limits
+hold it. And what a worker still waits for is not left running.
 *Why:* a command that waits for input which never comes looks like work, and everything after it stands still. A job that waits an hour for
 its place does nothing either, and is right to.
 
@@ -192,19 +204,19 @@ its place does nothing either, and is right to.
 
 ### Sessions and restarts
 
-**END-20** An agent ends with the process it lives in, and not with its session. Does that process speak as another session, its agents belong to
-that one. Workers and jobs outlive both.
+**END-20** An agent ends with the process it lives in, and not with its session. Does that process speak as another session, its agents
+belong to that one. Workers and jobs outlive both.
 *Why:* after `/clear` an agent goes on, and may still change files. Workers and jobs were made so that they can outlive a chat.
 
 **END-21** While a session is unheard, its agents are not known. They are at work all the same.
 *Why:* after an update a chat may go on working without being able to tell foreman.
 
-**END-22** A process is known by its number, its own beginning and the beginning of the computer, all three. Where the system tells a beginning
-by its clock, a small correction of the clock makes no stranger of it.
+**END-22** A process is known by its number, its own beginning and the beginning of the computer, all three. Where the system tells a
+beginning by its clock, a small correction of the clock makes no stranger of it.
 *Why:* numbers are given again. Without this, a stranger counts as the worker, or is even ended in its place.
 
-**END-23** After a reload, after a chat was compacted, and beside an older version of foreman, the same signs lead to the same answer. What an
-older version that knows no stretches wrote down is a reason to look, and never an end.
+**END-23** After a reload, after a chat was compacted, and beside an older version of foreman, the same signs lead to the same answer. What
+an older version that knows no stretches wrote down is a reason to look, and never an end.
 *Why:* what only one program remembers is lost when it restarts, and the others never knew it.
 
 ### Ending something
@@ -213,9 +225,9 @@ older version that knows no stretches wrote down is a reason to look, and never 
 *Why:* between the two, a process can break or finish by itself. Whoever reads "cut off" looks for a fault, where the person had simply
 stopped it; and a result that came before the wish did anything is not thrown away.
 
-**END-25** The person may end anything that foreman started, with what that left running; a session, only what belongs to its own work or was handed
-over to it, workers and jobs alike; foreman by itself, only what passed a limit that the person set, or what this specification names.
-What foreman only watches, it never ends.
+**END-25** The person may end anything that foreman started, with what that left running; a session, only what belongs to its own work or
+was handed over to it, workers and jobs alike; foreman by itself, only what passed a limit that the person set, or what this specification
+names. What foreman only watches, it never ends.
 *Why:* to end somebody else's work destroys what nobody here can judge.
 
 ## Not proven yet
@@ -224,8 +236,8 @@ Tried with Claude Code 2.1.358 on macOS: an agent or worker that is given someth
 anew under the same name, and Claude Code says which of the two it was; the commands of a worker can be told apart by their processes; the
 time of an end stands in the conversation. These rest on reading, or on what Claude Code's makers write:
 
-- **END-26:** what Claude Code says when a real usage limit ends a worker. Until one was seen, such an end is not known, unless the words of the limit
-  itself stand in the conversation. That too much was asked at once is not a usage limit, though it bears the same name there.
+- **END-26:** what Claude Code says when a real usage limit ends a worker. Until one was seen, such an end is not known, unless the words of
+  the limit itself stand in the conversation. That too much was asked at once is not a usage limit, though it bears the same name there.
 - **END-20:** that agents go on after `/clear`, and under which session they are heard then.
 - **END-15, END-17** on Linux and Windows.
 - **END-2** for an agent that is woken after its chat was closed and resumed, and for one that is told something while it is at work.
