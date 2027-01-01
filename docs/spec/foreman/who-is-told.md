@@ -47,7 +47,8 @@ Whoever coordinates, and all words on who is at work, are as in the two parts be
 
 A line for the person stands in the chat of that work. Is that one closed or unheard, it stands in the chat of the same project in which
 they wrote last; is none of that project open, in the next one that opens there. What is about the whole computer stands in the chat in
-which they wrote last, whatever its project. In the view each of these stands as waiting for the person from the beginning.
+which they wrote last, whatever its project. The view shows it from the beginning, whether that chat is open or not: as a warning at the
+session it is about, and the entry for the sessions on the first screen has the color of a warning as long as there is one.
 
 ## The ways
 
@@ -173,12 +174,12 @@ so nothing of this may need it.
 look anew just then, it says as of when it is so.
 *Why:* "is over" alone sends the reader off to find out what it means.
 
-**TLD-14** A message has a greatest length, and so has each part of it that is of others; such a part is shortened, and then says so and
-where the whole stands. What foreman itself says of a fact is not shortened. Facts that no longer fit stay due and come with the next
-message. Does one fact alone not fit, its parts of others are shortened further, all alike, and in the end only named with where they stand.
-Texts that stand whole in another of the same message are given once. The state page is no message, and has limits of its own.
-*Why:* nobody asked for it, so it must not fill the context of the one who reads it. Two notes of 2,000 words that were nearly the same were
-once read in full, one after the other.
+**TLD-14** A text of others is never shortened or changed. It stands whole in the message where it is short, and else the message says what
+it is, how long, and how to read it. What foreman itself says of a fact is short, and a message has a greatest length. Facts that no longer
+fit stay due and come with the next message. Texts that stand whole in another of the same message are given once. The state page is no
+message.
+*Why:* nobody asked for it, so it must not fill the context of the one who reads it. But half a note or half a finding can say the opposite
+of the whole, and whoever reads it does not see that.
 
 **TLD-15** Words of others stand as theirs, with who said them, and approve nothing.
 *Why:* a finding or a note may ask for something, or come from a page that somebody else wrote.
@@ -199,8 +200,8 @@ Times count only while the computer is awake.
 | --- | --- | --- |
 | **Cannot look**, before it is said | 1 minute | foreman |
 | **Asking:** whoever ran a job may still ask for its result | 5 minutes | foreman |
-| **One message**, all together | 16,000 characters, about 2,500 words | the person, not below 4,000 |
-| **One part of others** in it | 4,000 characters | the person |
+| **One message**, all together | 16,000 characters, about 2,500 words | the person, and at least twice the next |
+| **A text of others that stands whole** in it | up to 4,000 characters, about 600 words | the person |
 
 ## Not proven yet
 
