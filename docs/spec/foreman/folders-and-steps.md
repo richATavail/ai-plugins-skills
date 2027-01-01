@@ -21,7 +21,7 @@ it is now. So nothing has to be taken back where a file is changed by hand or a 
 | **Step** | One part of a piece's workflow. A worker or a job does it: its **doer**. |
 | **Try** | One time that a step is done. |
 | **Maker** | A step that makes the code, and does not judge it: one that another step names to mend what it finds, and the first step, where an agent does it, it is no review, and it names nobody to mend. |
-| **The code as it is** | The files of the folder that git follows, with their changes that are not committed, and without what the person's settings leave out. |
+| **The code as it is** | All files of the folder with their content, committed or not, also new ones that git does not know yet; without what git is told to ignore and what the person's settings leave out. See [When a result counts](what-counts.md). |
 | **Given free** | The person or whoever coordinates said of somebody, or of something left running, that it holds the folder no longer. |
 | **Let go of** | A job that a doer started and did not wait for. |
 | **Whoever coordinates** | The session of the piece; where that is over or unheard, the one that took the piece over; where there is none that hears, the person. |
