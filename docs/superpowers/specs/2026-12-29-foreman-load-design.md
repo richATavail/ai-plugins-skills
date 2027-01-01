@@ -1,8 +1,10 @@
 # Foreman: what this computer is busy with
 
 Proposed and approved on 2026-12-29 (D-9E1Z). D-B8GN of the ledger settled that the
-page is for the person only, that sessions hear no more than that the computer
-is busy, and that a job also waits while the computer really is full.
+page is for the person only, and that a job also waits while the computer really
+is full. A session hears that its job waits for memory or cores that other
+programs use, and what its job needs: never how much the others hold, who they
+are, nor a second figure from which that follows.
 
 ## Why
 
@@ -54,12 +56,15 @@ Nothing of the page. No tool, state page, task of an agent or command of
 foreman's prints it, and it is not written to the record. A session whose job
 waits reads:
 
-> waits for memory that other programs hold: needs 6 GB, beside 12 GB kept for
-> foreman's jobs at work
+> waits for memory that other programs hold: needs 6 GB
 
 The need is the figure that the rule below really waits for, so of a guess, or
 of a job that takes all cores, it may be less than what the job takes.
-No project, session, program or command is named, and not how much others use.
+Where foreman only guesses at the need, the line says so, and what it guesses.
+
+It never says how much the others hold or who they are, nor a second figure from
+which that follows. So what is kept for foreman's own jobs at work is left out:
+with the need it would tell a session how much the others hold at least.
 
 This keeps projects from being mixed up. It is not a lock: an agent that may run
 commands can ask the system for its processes, today as well.

@@ -459,8 +459,8 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   really free, with a twelfth of all to spare, and the cores that others leave are enough. While macOS warns that memory is short, or calls
   it critical, a sixth is to spare. Where nothing tells what a job needs, foreman guesses 8 GB, and waits only
   until a sixth of what all jobs together may hold is free, if that is less. No job waits for more than three quarters of the cores.
-  The session hears whether it waits for memory or cores, how much of them has to be free for its job, how much is kept for foreman's
-  own jobs, and where the need may be only that guess. What other programs hold it is never told.
+  The session hears whether it waits for memory or cores, how much of them has to be free for its job, and where that may be only
+  foreman's guess. How much other programs hold, and which they are, it is never told.
   After 10 minutes the job begins anyway, so that a program that always runs cannot hold it up for good; `wait_minutes` under `[machine]`
   sets another time, and 0 has it not wait.
   On a Mac no job begins while memory is [so short that it would be stopped for it](#what-it-cannot-do), whatever `wait_minutes` says. It
