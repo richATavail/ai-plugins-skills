@@ -709,7 +709,8 @@ pub fn launch(
 		}
 	};
 	let begun = begun.filter(|it| !it.is_empty());
-	settle(store, home, settings, (id, &job, begun.as_deref()), None)?;
+	let whose = (id, &*job, begun.as_deref());
+	settle(store, home, settings, whose, (None, None))?;
 	Ok(true)
 }
 
@@ -727,7 +728,8 @@ fn give_up(store: &mut Store, id: i64, now: Moment) -> Result<()> {
 
 /// Notes that one that was started, or told something, is at work now; or ends
 /// it, where somebody stopped it meanwhile. `notice` is what whoever coordinates
-/// has still to hear of it.
+/// has still to hear of it, and `tasked` is when it was told something that it
+/// has by now.
 ///
 /// # Errors
 /// That it was stopped.
@@ -736,7 +738,7 @@ fn settle(
 	home: &Path,
 	settings: &Settings,
 	(id, job, claude_session): (i64, &str, Option<&str>),
-	notice: Option<&str>,
+	(notice, tasked): (Option<&str>, Option<Moment>),
 ) -> Result<()> {
 	let now = Moment::now();
 	let write = store.write()?;
@@ -753,8 +755,15 @@ fn settle(
 		[id],
 		|row| row.get::<_, bool>(0),
 	)?;
+	let is_there = is_at_work || is_found;
+	if let Some(at) = tasked.filter(|_| is_there) {
+		write.execute(
+			"UPDATE workers SET tasked_at = ?2 WHERE id = ?1",
+			params![id, at.0],
+		)?;
+	}
 	write.commit()?;
-	if is_at_work || is_found {
+	if is_there {
 		return Ok(());
 	}
 	claude(home, settings, home, &["stop", job])?;
@@ -925,12 +934,17 @@ pub fn tell(
 	}
 	let notice = notice(&write, id)?;
 	let notice = notice.as_deref();
+	let told_at: Option<i64> = write.query_row(
+		"SELECT told_at FROM workers WHERE id = ?1",
+		[id],
+		|row| row.get(0),
+	)?;
 	// From here on it is at work for all that look, and nobody else starts one
 	// or tells it something beside this.
 	write.execute(
 		"UPDATE workers SET ended_at = NULL, told_at = NULL, is_done = 0,
 			state = 'begins', needs = NULL, waits_told_at = NULL, seen_at = ?2,
-			silence_told_at = NULL, said = ?3, said_at = ?2, tasked_at = ?2,
+			silence_told_at = NULL, said = ?3, said_at = ?2,
 			is_there = 1, to_say = NULL, turn = turn + 1 WHERE id = ?1",
 		params![id, now.0, cut_off(text, notice)],
 	)?;
@@ -939,16 +953,24 @@ pub fn tell(
 	let what = (text, notice);
 	let told = go_on(store, whose, &settings, (&worker, what), now);
 	if let Err(why) = told {
-		// Whoever wanted it told hears it now. What came meanwhile is handed over
-		// next: it is not over before that.
+		// Whoever wanted it told hears it now, and it stands as it did: an end
+		// that nobody heard of is still to be told. What came meanwhile is handed
+		// over next: it is not over before that.
 		let write = store.write()?;
 		write.execute(
 			"UPDATE workers SET state = ?3, said = ?5, is_done = ?4,
 				ended_at = CASE WHEN to_say IS NULL THEN ?2 END,
-				told_at = CASE WHEN to_say IS NULL AND ?5 IS NULL THEN ?2 END,
+				told_at = CASE WHEN to_say IS NULL THEN ?6 END,
 				turn = turn + 1
 			 WHERE id = ?1 AND state = 'begins'",
-			params![id, now.0, own.does.word(), worker.is_done, notice],
+			params![
+				id,
+				worker.ended_at.map(|it| it.0),
+				own.does.word(),
+				worker.is_done,
+				notice,
+				told_at
+			],
 		)?;
 		write.commit()?;
 		return Err(why);
@@ -1027,7 +1049,8 @@ fn go_on(
 			return if is_open { Ok(()) } else { said.map(|_| ()) };
 		}
 	}
-	settle(store, home, settings, (worker.id, &own.job, None), notice)?;
+	let whose = (worker.id, &*own.job, None);
+	settle(store, home, settings, whose, (notice, Some(now)))?;
 	let write = store.write()?;
 	let on = (worker.piece, None);
 	happened::note(&write, project, on, now, "worker told", text)?;
@@ -1278,8 +1301,9 @@ pub(super) fn report(home: &Path, worker: &Worker) -> Option<String> {
 	super::last_text(&super::tail(&file)?)
 }
 
-/// Keeps the report of one that is done on its piece, as an agent's is, also
-/// where it says the same as the one before: it was given something in between.
+/// Keeps the report of one that is done on its piece, as an agent's is. Where it
+/// says the same as the one before, it is a new one only if the worker was given
+/// something in between.
 pub(super) fn keep_report(
 	write: &Connection,
 	project: &str,
@@ -1295,14 +1319,41 @@ pub(super) fn keep_report(
 		name: Some(worker.name.clone()),
 	};
 	let whose = (&Subject::Piece(piece), &by);
-	agent_notes::keep_anew(
-		write,
-		project,
-		whose,
-		(NoteKind::Report, report),
-		now,
+	let what = (NoteKind::Report, report);
+	let tasked_at: i64 = write.query_row(
+		"SELECT COALESCE(tasked_at, began_at) FROM workers WHERE id = ?1",
+		[worker.id],
+		|row| row.get(0),
 	)?;
-	Ok(())
+	// What it was given may have been handed over as its last report was kept.
+	let since = Moment(tasked_at + 1);
+	if reported_on(write, project, worker, since)?.is_some() {
+		return agent_notes::keep(write, project, whose, what, now);
+	}
+	agent_notes::keep_anew(write, project, whose, what, now)
+}
+
+/// The piece on which an earlier report of one that is over is kept than its
+/// last, where one is.
+///
+/// # Errors
+/// That it could not be read.
+pub(super) fn reported_before(
+	read: &Connection,
+	project: &str,
+	worker: &Worker,
+) -> Result<Option<PieceId>> {
+	let Some(piece) = worker.piece else {
+		return Ok(None);
+	};
+	let count: i64 = read.query_row(
+		"SELECT COUNT(*) FROM agent_notes WHERE project = ?1 AND agent = ?2
+			AND kind = ?3 AND piece = ?4",
+		params![project, worker.claude, NoteKind::Report.name(), piece.0],
+		|row| row.get(0),
+	)?;
+	// Of one that is done the last is its own.
+	Ok((count > i64::from(worker.is_done)).then_some(piece))
 }
 
 /// The piece on which a report of a worker is kept that is not older than a
@@ -1389,15 +1440,20 @@ pub fn tend(
 		};
 		// One before it may have taken a while.
 		let now = Moment::now();
+		// What it says now is gone from sight with its next words.
+		let said = report(home, worker).filter(|_| own.does == Does::Done);
 		let write = store.write()?;
 		let notice = notice(&write, worker.id)?;
 		let notice = notice.as_deref();
 		let is_mine = write.execute(
 			"UPDATE workers SET to_say = NULL, state = 'begins', seen_at = ?3,
-				said = ?4, said_at = ?3, tasked_at = ?3, turn = turn + 1
+				said = ?4, said_at = ?3, turn = turn + 1
 			 WHERE id = ?1 AND turn = ?5 AND to_say = ?2 AND ended_at IS NULL",
 			params![worker.id, text, now.0, cut_off(text, notice), own.turn],
 		)? > 0;
+		if let Some(said) = said.filter(|_| is_mine) {
+			keep_report(&write, project, worker, &said, now)?;
+		}
 		write.commit()?;
 		if !is_mine {
 			continue;

@@ -391,6 +391,13 @@ fn untold(
 		};
 		whose.is_ok_and(|whose| whose == session)
 	});
+	// That an agent of this session was on the piece says nothing of a job that
+	// another ordered, or nobody knows who.
+	for it in &mut all {
+		if it.session.as_deref() != Some(session) {
+			it.agent = None;
+		}
+	}
 	Ok(all)
 }
 
@@ -749,14 +756,18 @@ fn left_by(
 ) -> Result<String> {
 	const LEFT: &str = "left it running and did not say what comes next";
 	let Some(worker) = it.worker(read, project)? else {
-		// The name may be that of a worker which was only on the piece.
+		// The name is that of who was on the piece, which may be another than
+		// who ordered it, or a worker.
 		let there = worker::there_at(read, project, it.created_at)?;
-		if there.iter().any(|worker| it.is_named(worker)) {
-			let by = match it.session.as_deref() {
-				Some(by) if by == session => "this session, or an agent of it,",
-				Some(_) => "another session",
-				None => "whoever ran it",
-			};
+		let by = match it.session.as_deref() {
+			Some(by) if by == session => there
+				.iter()
+				.any(|worker| it.is_named(worker))
+				.then_some("this session, or an agent of it,"),
+			Some(_) => Some("another session"),
+			None => Some("whoever ran it"),
+		};
+		if let Some(by) = by {
 			return Ok(format!(
 				"{by} {LEFT}. See what it was for before anything follows."
 			));

@@ -593,8 +593,22 @@ PRAGMA user_version = 17;
 ",
 	// When a worker was last given something to do. Whoever does not know this
 	// leaves it empty, and then `said_at` is the nearest to it.
+	//
+	// And that the session heard how the worker of a step ended, which was not
+	// noted before, since the step told it. It was not where the run still stands
+	// open, and may not have been where the steps will still say something.
 	"
 ALTER TABLE workers ADD COLUMN tasked_at INTEGER;
+UPDATE workers SET told_at = ended_at
+WHERE ended_at IS NOT NULL AND told_at IS NULL
+  AND EXISTS (SELECT 1 FROM flow_runs WHERE worker = workers.id
+    AND flow_runs.ended_at >= workers.ended_at)
+  AND NOT EXISTS (SELECT 1 FROM flow_runs
+    JOIN flows USING (project, piece)
+    JOIN pieces ON pieces.project = flows.project AND number = flows.piece
+    WHERE worker = workers.id AND counts AND result IS NOT 'passed'
+      AND landed_at IS NULL AND dropped_at IS NULL
+      AND (flows.state = 'goes' OR flows.told_at IS NULL));
 PRAGMA user_version = 18;
 ",
 ];

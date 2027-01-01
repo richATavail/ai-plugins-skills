@@ -718,7 +718,11 @@ pub fn look(
 						END, claude = COALESCE(claude, ?7),
 					job = COALESCE(?8, job), said = CASE WHEN ?9 IS ?10
 						THEN said ELSE ?9 END,
-					told_at = CASE WHEN ?9 IS ?10 THEN told_at END
+					told_at = CASE WHEN ?9 IS ?10 THEN told_at END,
+					-- Whoever told it something is gone, and it has that.
+					tasked_at = CASE WHEN state = 'begins'
+						AND ?5 IN ('works', 'waits')
+						THEN COALESCE(said_at, tasked_at) ELSE tasked_at END
 				 WHERE id = ?1 AND ended_at IS NULL AND turn = ?11
 					AND (?2 IS NULL OR to_say IS NULL)",
 				params![
@@ -801,30 +805,27 @@ pub fn news(
 	now: Moment,
 ) -> Result<Vec<String>> {
 	let mut asked = write.prepare(&format!(
-		"SELECT {WORKER} FROM workers AS it WHERE project = ?1 AND session = ?2
-			AND ((ended_at IS NOT NULL AND told_at IS NULL
-					AND NOT EXISTS (SELECT 1 FROM flow_runs
-						WHERE worker = it.id AND (flow_runs.ended_at IS NULL
-							OR (flow_runs.ended_at >= it.ended_at
-								AND found IS NOT ?3))))
+		"SELECT {WORKER} FROM workers WHERE project = ?1 AND session = ?2
+			AND ((ended_at IS NOT NULL AND told_at IS NULL AND NOT {})
 				OR (ended_at IS NULL AND needs IS NOT NULL
 					AND waits_told_at IS NULL)
 				OR (needs IS NULL AND ended_at IS NULL AND silence_told_at IS NULL
 					AND NOT EXISTS (SELECT 1 FROM jobs
-						WHERE jobs.project = it.project
-						AND jobs.piece = it.piece
+						WHERE jobs.project = workers.project
+						AND jobs.piece = workers.piece
 						AND jobs.ended_at IS NULL)))
-		 ORDER BY id"
+		 ORDER BY id",
+		flow::will_tell()
 	))?;
-	let rows =
-		asked.query_map(params![project, session, flow::LANDED], worker_of)?;
+	let rows = asked.query_map([project, session], worker_of)?;
 	let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
 	let mut news = Vec::new();
 	for it in all {
 		let on = it.piece.map(|id| format!(" on {id}")).unwrap_or_default();
 		let who = format!("The worker {} \"{}\"{on}", it.id, it.name);
 		if let Some(own) = &it.own
-			&& let Some(words) = own_news(&it, own, (&who, home), now)
+			&& let Some(words) =
+				own_news(write, (home, project), (&it, own), &who, now)?
 		{
 			news.push(words);
 			write.execute(
@@ -891,18 +892,21 @@ pub fn news(
 /// What a session is told of one that foreman started: that it waits for the
 /// person, or how it ended. `None` while it works.
 fn own_news(
-	it: &Worker,
-	own: &Own,
-	(who, home): (&str, &Path),
+	read: &Connection,
+	(home, project): (&Path, &str),
+	(it, own): (&Worker, &Own),
+	who: &str,
 	now: Moment,
-) -> Option<String> {
+) -> Result<Option<String>> {
 	let Some(at) = it.ended_at else {
-		let needs = own.needs.as_ref()?;
-		return Some(format!(
+		let Some(needs) = &own.needs else {
+			return Ok(None);
+		};
+		return Ok(Some(format!(
 			"{who} waits for the person: {needs}. They see it \
 			 on foreman's board, and answer it there with Enter on the worker. \
 			 It is theirs to answer, and not yours: go on with other work."
-		));
+		)));
 	};
 	let ran = lasting(at.seconds_since(it.began_at));
 	let since = lasting(now.seconds_since(at));
@@ -923,10 +927,16 @@ fn own_news(
 			)
 		},
 	);
-	Some(format!(
+	let before = own::reported_before(read, project, it)?;
+	let before = before.map_or_else(String::new, |piece| {
+		format!(
+			" What it reported before is kept: foreman notes {piece} --agents."
+		)
+	});
+	Ok(Some(format!(
 		"{who} {how}.{said} It takes more with foreman's tool worker, action \
-		 tell, and goes on where it was.{report}"
-	))
+		 tell, and goes on where it was.{before}{report}"
+	)))
 }
 
 /// Which worker ran a job, where that is certain: the one in whose session it was

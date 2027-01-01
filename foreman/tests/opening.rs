@@ -298,3 +298,70 @@ fn a_newer_record_is_used_where_it_allows_that() {
 	set("PRAGMA application_id = 5");
 	assert!(Store::open(&path).is_ok());
 }
+
+/// foreman 0.14.1 left it open whether the session had heard how the worker of a
+/// step ended, since the step said so. The upgrade notes it, so that no old one
+/// is told of; but not where nothing said it, or the steps still will.
+#[test]
+fn old_workers_of_steps_count_as_told() {
+	let ground = Ground::new();
+	drop(ground.store());
+	let raw = Connection::open(ground.record()).expect("it opens");
+	// Each piece has the worker of the same number, which ended at 10.
+	let pieces = [
+		// Landed, and its steps had come to their end.
+		(1, Some(20), "done", Some(15), Some(10), 1),
+		// The same, still to be merged.
+		(2, None, "done", Some(15), Some(10), 1),
+		// Landed while the step ran.
+		(3, Some(5), "goes", None, None, 1),
+		// Its steps go on, and have read this one.
+		(4, None, "goes", None, Some(10), 1),
+		// They stopped, and nobody was told yet.
+		(5, None, "stopped", None, Some(12), 1),
+		// They go on, and it is of a time before that.
+		(6, None, "goes", None, Some(10), 0),
+		// It was told more by hand after its step, and ended after that.
+		(7, None, "done", Some(8), Some(7), 1),
+	];
+	let mut script = "ALTER TABLE workers DROP COLUMN tasked_at;".to_owned();
+	for (id, landed, state, told, ended, counts) in pieces {
+		let sql = |it: Option<i32>| {
+			it.map_or_else(|| "NULL".to_owned(), |it| it.to_string())
+		};
+		let (landed, told, ended) = (sql(landed), sql(told), sql(ended));
+		script += &format!(
+			"INSERT INTO pieces (project, number, session, name, branch, base,
+				kind, rank, created_at, landed_at)
+				VALUES ('p', {id}, 's', 'x', 'x', 'x', 'code', 1, 1,
+					{landed});
+			 INSERT INTO flows (project, piece, steps, task, prompt, state,
+				began_at, told_at)
+				VALUES ('p', {id}, 'build', 'x', '', '{state}', 1, {told});
+			 INSERT INTO workers (id, project, session, piece, name, process,
+				began_at, seen_at, ended_at, job, state)
+				VALUES ({id}, 'p', 's', {id}, 'x', '', 1, 1, 10, 'j', 'done');
+			 INSERT INTO flow_runs (project, piece, step, worker, began_at,
+				ended_at, counts)
+				VALUES ('p', {id}, 'build', {id}, 1, {ended}, {counts});"
+		);
+	}
+	// One of no step that the session was not told of yet.
+	script += "INSERT INTO workers (id, project, session, name, process,
+			began_at, seen_at, ended_at, job, state)
+			VALUES (8, 'p', 's', 'x', '', 1, 1, 10, 'j', 'done');
+		PRAGMA user_version = 17;";
+	raw.execute_batch(&script).expect("it is as 0.14.1 had it");
+	drop(raw);
+	let store = ground.store();
+	let mut asked = store
+		.read()
+		.prepare("SELECT id FROM workers WHERE told_at IS NULL ORDER BY id")
+		.expect("it is understood");
+	let open = asked
+		.query_map([], |row| row.get::<_, i64>(0))
+		.expect("it is asked")
+		.collect::<Result<Vec<_>, _>>()
+		.expect("it reads");
+	assert_eq!(open, [3, 4, 5, 7, 8]);
+}

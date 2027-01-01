@@ -682,3 +682,310 @@ fn a_worker_may_wait_for_the_job_of_an_agent() {
 		"{told}"
 	);
 }
+
+/// Two steps by agents, where the first mends what the second finds.
+const MENDED: &str = "on = true
+[workflows.code]
+steps = [\"build\", \"look\"]
+[steps.build]
+run = \"worker-120k\"
+[steps.look]
+run = \"my-reviewer\"
+if_failed = \"build\"
+";
+
+/// What the worker of a step found.
+const HOLE: &str = "I found a hole in it.\nfailed";
+
+/// How often all that the session was told has that.
+fn holes(told: &str) -> usize {
+	told.matches("I found a hole in it.").count()
+}
+
+/// W-01 at its second step, whose worker found a hole. Nobody looked yet.
+fn finds_a_hole() -> Site {
+	let site = Site::new();
+	site.set(MENDED);
+	go(&site);
+	ends(&site, "a0", "passed");
+	told(&site);
+	assert!(site.file("args.a1").contains("the step look of it"));
+	ends(&site, "a1", HOLE);
+	site
+}
+
+/// Has the week's limit be as good as reached, so that no worker is started.
+fn is_near_a_limit(site: &Site) {
+	let limits = json!([{"kind": "seven_day", "percentUsed": 95,
+		"resetsAt": "2099-01-01T00:00:00Z"}]);
+	site.ask("one", "tick", &json!({"limits": limits}))
+		.expect("it is heard");
+}
+
+/// Has the session do that with W-01.
+fn does(site: &Site, action: &str) {
+	let input = json!({"action": action, "piece": "W-01", "why": "enough",
+		"commit": "HEAD"});
+	site.tool("one", "piece", &input).expect("it is done");
+}
+
+/// What foreman's view does at each look: it reads how a step went, and the
+/// session hears nothing by that. `then` is what the person does in it.
+fn views(
+	site: &Site,
+	then: impl Fn(&mut foreman::store::Store, (&std::path::Path, &str)),
+) {
+	let mut store = site.ground.store();
+	let (home, root) = (site.home(), site.ground.root.display().to_string());
+	let at = (&*home, &*root);
+	let now = foreman::text::Moment::now();
+	foreman::worker::look(&mut store, at, now).expect("it looks");
+	foreman::flow::tend(&mut store, at, now).expect("it tends");
+	then(&mut store, at);
+}
+
+/// The view read how the step went and stopped there, and the piece is finished
+/// before the session looks: no step tells it any more.
+#[test]
+fn an_end_that_the_view_read_is_told_after_the_landing() {
+	for action in ["landed", "drop"] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site);
+		ends(&site, "a0", HOLE);
+		views(&site, |_, _| ());
+		does(&site, action);
+		let all = told(&site) + &told(&site);
+		assert_eq!(holes(&all), 1, "{action}: {all}");
+	}
+}
+
+/// What a step found is not mended yet, as at a limit or while that is at work,
+/// and the piece goes no further by itself: then the session hears of it.
+#[test]
+fn what_was_not_mended_is_told_where_the_steps_end() {
+	for is_held in [true, false] {
+		for action in ["landed", "drop", "stop"] {
+			let site = finds_a_hole();
+			if is_held {
+				is_near_a_limit(&site);
+			}
+			let before = told(&site) + &told(&site);
+			assert_eq!(holes(&before), 0, "{is_held} {action}: {before}");
+			let mends = site.file("args.a2");
+			assert_eq!(mends.contains("I found a hole"), !is_held, "{mends}");
+			does(&site, action);
+			if !is_held && action != "stop" {
+				ends(&site, "a2", "passed");
+			}
+			let all = told(&site) + &told(&site);
+			assert_eq!(holes(&all), 1, "{is_held} {action}: {all}");
+			// One that passed has nothing to say.
+			assert!(!all.contains("The worker 1 "), "{action}: {all}");
+		}
+	}
+}
+
+/// The steps are stopped before they read how the last one went, which a look
+/// may have seen or not. Going on at once takes nothing back.
+#[test]
+fn a_stop_before_the_end_was_read_loses_no_report() {
+	for (is_seen, goes_on) in [(true, false), (false, false), (true, true)] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site);
+		ends(&site, "a0", HOLE);
+		if is_seen {
+			site.tool("one", "state", &json!({})).expect("a page");
+		}
+		does(&site, "stop");
+		if goes_on {
+			does(&site, "go_on");
+		}
+		let all = told(&site) + &told(&site);
+		assert_eq!(holes(&all), 1, "{is_seen} {goes_on}: {all}");
+	}
+}
+
+/// Of a stop by the person the session has one message, which has it all.
+#[test]
+fn a_stop_by_the_person_gives_the_report_too() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site);
+	let now = foreman::text::Moment::now();
+	views(&site, |store, at| {
+		// It ends just after the steps were looked at.
+		ends(&site, "a0", HOLE);
+		let piece = foreman::piece::PieceId(1);
+		let write = store.write().expect("it is its turn");
+		foreman::flow::stop(&write, at.1, piece, "enough", true, now)
+			.expect("they go");
+		write.commit().expect("it is kept");
+		foreman::flow::stop_running(store, at, piece, now).expect("it ends");
+	});
+	let first = told(&site);
+	assert!(first.contains("does not go on by itself"), "{first}");
+	let all = first + &told(&site);
+	assert_eq!(holes(&all), 1, "{all}");
+}
+
+/// foreman 0.14.1 left the last run of a piece that landed open for good.
+#[test]
+fn a_piece_that_an_older_foreman_landed_keeps_no_report_back() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site);
+	site.sql(
+		"UPDATE pieces SET landed_at = 1, landed_commit = 'abcdef1234',
+			is_told = 1;
+		 UPDATE workers SET tasked_at = NULL;",
+	);
+	ends(&site, "a0", HOLE);
+	let all = told(&site) + &told(&site);
+	assert_eq!(holes(&all), 1, "{all}");
+}
+
+/// A text that foreman could not hand over gave the worker nothing to do: it is
+/// still at the step that it was given, and has ended as it says.
+#[test]
+fn a_text_that_did_not_arrive_takes_no_worker_from_its_step() {
+	for state in ["blocked", "working"] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site);
+		lands(&site);
+		site.tell("See to the log.").expect("it is kept");
+		is_near_a_limit(&site);
+		site.says("a0", "Shall I go on?\npassed");
+		site.is_idle("a0");
+		site.does("a0", state);
+		let all = told(&site) + &told(&site) + &told(&site);
+		assert_eq!(all.matches("is done after").count(), 1, "{state}: {all}");
+		assert!(all.contains("See to the log."), "{state}: {all}");
+		assert!(!all.contains("waits for the person"), "{state}: {all}");
+	}
+}
+
+/// The reports that are kept on W-01.
+fn kept(site: &Site) -> String {
+	let (code, page) = foreman(site, None, &["notes", "W-01", "--agents"]);
+	assert_eq!(code, 0, "{page}");
+	page
+}
+
+/// Whoever told it more was cut off. Where that never reached it, its old words
+/// are no second report; where it was at work with it, the same words are one.
+#[test]
+fn a_report_is_kept_again_only_after_more_work() {
+	for (slow, count) in [("slow.stop", 1), ("slow.--resume", 2)] {
+		let site = Site::new();
+		site.start().expect("it is started");
+		ends(&site, "a0", "UNIQUE report.");
+		told(&site);
+		fs::write(site.claude().join(slow), "2").expect("it is written");
+		let input = json!({"action": "tell", "worker": 1, "task": "More."});
+		site.cut_off("tool", &json!({"tool": "worker", "input": input}));
+		if count == 2 {
+			site.waits_for("told.a0");
+		}
+		site.waits_long_enough();
+		told(&site);
+		ends(&site, "a0", "UNIQUE report.");
+		told(&site);
+		let page = kept(&site);
+		let is = page.matches("UNIQUE report.").count();
+		assert_eq!(is, count, "{slow}: {page}");
+	}
+}
+
+/// What a worker reported before it got a text that was kept for it stays on
+/// the piece, and the message on its end says so, also of a step's.
+#[test]
+fn a_report_before_a_kept_text_is_not_lost() {
+	for is_step in [false, true] {
+		let site = Site::new();
+		if is_step {
+			site.set(STEPS);
+			go(&site);
+			lands(&site);
+		} else {
+			site.start().expect("it is started");
+		}
+		site.tell("Then do more.").expect("it is kept");
+		ends(&site, "a0", "UNIQUE report.");
+		let first = told(&site);
+		assert!(!first.contains("is done after"), "{is_step}: {first}");
+		assert_eq!(site.file("told.a0"), "Then do more.");
+		assert!(kept(&site).contains("UNIQUE report."));
+		ends(&site, "a0", "Second.");
+		let all = told(&site);
+		assert!(all.contains("Second."), "{is_step}: {all}");
+		assert!(
+			all.contains("before is kept: foreman notes W-01 --agents"),
+			"{is_step}: {all}"
+		);
+	}
+	// One that has reported once has nothing before that, and a text that does
+	// not reach it makes no second report.
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.tell("Then do more.").expect("it is kept");
+	is_near_a_limit(&site);
+	ends(&site, "a0", "UNIQUE report.");
+	let all = told(&site) + &told(&site);
+	assert!(all.contains("is done after"), "{all}");
+	assert!(!all.contains("before is kept"), "{all}");
+	assert_eq!(kept(&site).matches("UNIQUE report.").count(), 1);
+}
+
+/// Telling it more before the session heard how it ended, which fails, is no
+/// word of that end.
+#[test]
+fn a_telling_that_failed_keeps_no_end_back() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	ends(&site, "a0", "UNIQUE report.");
+	site.tool("one", "state", &json!({})).expect("a page");
+	// It has a process again, so Claude Code would start a copy.
+	fs::write(site.claude().join("slow.--resume"), "2").expect("it is written");
+	thread::scope(|scope| {
+		let first = scope.spawn(|| site.tell("More."));
+		site.waits_for("under-way");
+		fs::write(site.claude().join("there.a0"), "").expect("it is there");
+		first.join().expect("it ran").expect_err("it did not go on");
+	});
+	let all = told(&site) + &told(&site);
+	assert_eq!(all.matches("UNIQUE report.").count(), 1, "{all}");
+}
+
+/// Another chat ordered the job, as the record has it. Then no agent of this one
+/// left it, nor this session itself, though they alone were on the piece.
+#[test]
+fn a_job_of_another_chat_is_put_on_no_agent() {
+	for (orders, by) in [
+		(Some("two"), "another session left it"),
+		(None, "whoever ran it left it"),
+	] {
+		for has_agent in [true, false] {
+			let site = Site::new();
+			site.set(LET_GO);
+			if has_agent {
+				site.sql(
+					"INSERT INTO agents (id, project, session, piece, title,
+						task, began_at, seen_at)
+					 SELECT 'g1', project, 'one', 1, 'Mend it', 'x', 1, 1
+						FROM pieces",
+				);
+			}
+			site.tool("two", "state", &json!({})).expect("a page");
+			leaves_a_job(&site, orders);
+			// Its agent is still at work, which has nothing to do with this.
+			long_after(&site);
+			let told = over(&site);
+			assert!(told.contains(by), "{orders:?} {has_agent}: {told}");
+			assert!(!told.contains("Mend it left"), "{orders:?}: {told}");
+			assert!(!told.contains("the session left"), "{orders:?}: {told}");
+		}
+	}
+}

@@ -1032,3 +1032,69 @@ fn a_step_that_waits_for_the_person_is_not_over() {
 		assert!(page.contains("▶ build"), "{what}: {page}");
 	}
 }
+
+/// Two steps by agents, where the first mends what the second finds.
+const LOOKED: &str = "on = true
+[workflows.code]
+steps = [\"build\", \"look\"]
+[steps.build]
+run = \"worker-120k\"
+[steps.look]
+run = \"my-reviewer\"
+if_failed = \"build\"
+";
+
+/// How many messages the session has in so many looks.
+fn messages(site: &Site, looks: usize) -> Vec<String> {
+	(0..looks)
+		.flat_map(|_| {
+			let told = ask(site, "tick", &json!({})).expect("it looks");
+			told["news"].as_array().expect("there is a list").clone()
+		})
+		.map(|it| it.as_str().unwrap_or_default().to_owned())
+		.collect()
+}
+
+/// Of a whole run of steps the session has one message, at its end: none on a
+/// worker whose finding was mended, and none on one that a limit cut off. Where
+/// the steps stop it is one too, and going on brings none of them back.
+#[test]
+fn a_run_of_steps_gives_one_message() {
+	for is_mended in [true, false] {
+		let site = Site::new();
+		site.set(LOOKED);
+		go(&site).expect("it goes");
+		let limits = json!([{"kind": "seven_day", "percentUsed": 95,
+			"resetsAt": "2099-01-01T00:00:00Z"}]);
+		ask(&site, "tick", &json!({"limits": limits})).expect("it is heard");
+		ends(&site, "a0", "You have hit your limit.");
+		let mut all = messages(&site, 3);
+		site.set(&LOOKED.replace("on = true", "on = true\nuntil_percent = 99"));
+		all.extend(messages(&site, 3));
+		ends(&site, "a1", "passed");
+		all.extend(messages(&site, 3));
+		ends(&site, "a2", "I found a hole in it.\nfailed");
+		all.extend(messages(&site, 3));
+		assert!(site.file("args.a3").contains("I found a hole in it."));
+		ends(&site, "a3", "Mended.\npassed");
+		all.extend(messages(&site, 3));
+		assert_eq!(all, Vec::<String>::new());
+		let last = if is_mended { "passed" } else { "failed" };
+		ends(&site, "a4", last);
+		let all = messages(&site, 3);
+		assert_eq!(all.len(), 1, "{all:?}");
+		if is_mended {
+			assert!(all[0].contains("ready to merge"), "{all:?}");
+			continue;
+		}
+		assert!(all[0].contains("look failed twice"), "{all:?}");
+		assert!(all[0].contains("I found a hole in it."), "{all:?}");
+		let input = json!({"action": "go_on", "piece": "W-01"});
+		piece(&site, &input).expect("it goes on");
+		assert_eq!(messages(&site, 3), Vec::<String>::new());
+		ends(&site, "a5", "passed");
+		let all = messages(&site, 3);
+		assert_eq!(all.len(), 1, "{all:?}");
+		assert!(all[0].contains("ready to merge"), "{all:?}");
+	}
+}

@@ -52,9 +52,18 @@ const LONGEST: usize = 12_000;
 /// How much is handed on of what a step found.
 const FOUND: usize = 6000;
 
-/// What stands on a run that ended only since its piece landed. It says nothing
-/// of how its worker did, so that worker's own end is told.
-pub(crate) const LANDED: &str = "the piece landed";
+/// What stands on a run that ended only since its piece landed.
+const LANDED: &str = "the piece landed";
+
+/// What stands on one that is done anew, since its worker came to a limit.
+const AT_LIMIT: &str = "a limit cut it off";
+
+/// That a run read how its worker ended, as a condition on both: what its piece
+/// says at the end then stands for that worker too. It does not where the worker
+/// was told more since, or where the piece began anew before anybody heard.
+const HAS_READ: &str = "(flow_runs.worker = workers.id
+	AND (flow_runs.counts OR flow_runs.found = 'a limit cut it off')
+	AND flow_runs.ended_at >= workers.ended_at)";
 
 /// How the steps of a piece stand as a whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -710,6 +719,30 @@ pub fn stop(
 	Ok(flow)
 }
 
+/// Ends a run that did not come to its own end. Where its worker had ended all
+/// the same, what that one said last stands there too: nothing reads it any
+/// more, and what is told of the piece is to have it.
+fn break_off(
+	write: &Connection,
+	at: (&Path, &str),
+	run: &Run,
+	why: &str,
+	now: Moment,
+) -> Result<()> {
+	let ended = run.worker.map(|id| own::ended(write, at, id));
+	// That it cannot be read keeps nothing from ending.
+	let said = match ended.and_then(Result::ok).flatten() {
+		Some(Ended::Done(said) | Ended::Failed(said)) => said,
+		_ => String::new(),
+	};
+	let found = if said.trim().is_empty() {
+		why.to_owned()
+	} else {
+		format!("{why}, and its worker had ended before that:\n{said}")
+	};
+	close(write, run.id, Outcome::Unknown, &found, now)
+}
+
 /// Ends the worker or the job of a flow that was stopped. Gives whether its step
 /// was just beginning, so that there is none yet: whoever began it ends it.
 ///
@@ -721,6 +754,8 @@ pub fn stop_running(
 	id: PieceId,
 	now: Moment,
 ) -> Result<bool> {
+	// One that is done is not stopped: that would lose what it reported.
+	worker::look(store, at, now)?;
 	let settings = Settings::of(at.0, Path::new(at.1));
 	let write = store.write()?;
 	let Some(flow) = of(&write, at.1, id)? else {
@@ -741,7 +776,7 @@ pub fn stop_running(
 		};
 		run.job = looked.job_since(&write, &run)?;
 	}
-	close(&write, run.id, Outcome::Unknown, "it was stopped", now)?;
+	break_off(&write, at, &run, "it was stopped", now)?;
 	write.commit()?;
 	end(store, at, id, (run.worker, run.job), now)?;
 	// One that is still there is just beginning.
@@ -1584,7 +1619,7 @@ pub fn tend_one(
 			if of.as_ref().is_some_and(|it| it.state == State::Goes) {
 				// What runs all the same is no step any more: its end is told.
 				if let Some(run) = of.as_ref().and_then(Flow::running) {
-					close(&write, run.id, Outcome::Unknown, &why, now)?;
+					break_off(&write, (home, project), run, &why, now)?;
 				}
 				let state = (State::Stopped, Some(&*why));
 				set(&write, project, id, state, false, now)?;
@@ -1640,13 +1675,7 @@ fn advance(
 				)?;
 			}
 			Seen::CutOff => {
-				close(
-					&write,
-					run.id,
-					Outcome::Unknown,
-					"a limit cut it off",
-					now,
-				)?;
+				close(&write, run.id, Outcome::Unknown, AT_LIMIT, now)?;
 				write.execute(
 					"UPDATE flow_runs SET counts = 0 WHERE id = ?1",
 					[run.id],
@@ -1663,6 +1692,11 @@ fn advance(
 				close(&write, run.id, outcome, &found, now)?;
 				if outcome == Outcome::Passed {
 					it.keep_step(&write, &run)?;
+					// There is nothing to hear of it.
+					write.execute(
+						"UPDATE workers SET told_at = ?2 WHERE id = ?1",
+						params![run.worker, now.0],
+					)?;
 				}
 				let ran = lasting(now.seconds_since(run.began_at));
 				let what = format!("{}: {}, {ran}", run.step, outcome.word());
@@ -1794,6 +1828,20 @@ fn could_not<T>(step: &str, why: &Trouble) -> Result<T> {
 	refused(format!("{step} could not begin: {why}"))
 }
 
+/// Whether the steps of its piece will still say how a worker ended, as a
+/// condition on `workers`. Those of a finished piece say nothing any more.
+pub(crate) fn will_tell() -> String {
+	format!(
+		"EXISTS (SELECT 1 FROM flow_runs JOIN flows USING (project, piece)
+			JOIN pieces ON pieces.project = flows.project
+				AND pieces.number = flows.piece
+			WHERE ((flow_runs.worker = workers.id
+					AND flow_runs.ended_at IS NULL) OR {HAS_READ})
+				AND pieces.landed_at IS NULL AND pieces.dropped_at IS NULL
+				AND (flows.state = 'goes' OR flows.told_at IS NULL))"
+	)
+}
+
 /// What a session is told of its pieces that went by themselves: those that are
 /// ready to merge, and those that need it. It counts as told by this.
 ///
@@ -1819,6 +1867,16 @@ pub fn news(
 		if !is_due {
 			continue;
 		}
+		// That is the word on the workers of its steps too.
+		write.execute(
+			&format!(
+				"UPDATE workers SET told_at = ?3
+				 WHERE project = ?1 AND told_at IS NULL AND EXISTS (
+					SELECT 1 FROM flow_runs WHERE flow_runs.project = ?1
+						AND flow_runs.piece = ?2 AND {HAS_READ})"
+			),
+			params![project, id.0, now.0],
+		)?;
 		let piece = piece::find(write, project, id)?;
 		let name = line(&piece.name);
 		news.push(if flow.state == State::Done {
