@@ -1148,20 +1148,13 @@ fn place(
 	)
 }
 
-/// Notes in the record which process does a job, and whether its name is that of
-/// no other computer, so that it runs here: nothing else tells that while it
-/// waits. Says whether it still may.
-fn take(
-	store: &mut Store,
-	id: i64,
-	runner: &str,
-	is_named_here: bool,
-) -> Result<bool> {
+/// Notes in the record which process does a job. Says whether it still may.
+fn take(store: &mut Store, id: i64, runner: &str) -> Result<bool> {
 	let write = store.write()?;
 	let count = write.execute(
-		"UPDATE jobs SET runner = ?2, waits_seen_at = ?3, process = ?4
+		"UPDATE jobs SET runner = ?2, waits_seen_at = ?3
 		 WHERE id = ?1 AND began_at IS NULL AND ended_at IS NULL",
-		params![id, runner, Moment::now().0, is_named_here.then_some("")],
+		params![id, runner, Moment::now().0],
 	)?;
 	write.commit()?;
 	Ok(count > 0)
@@ -1175,11 +1168,9 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 	let Some(runner) = processes::own() else {
 		return refused("this system does not tell of its processes");
 	};
-	let name = order.host.as_deref();
-	let is_named_here = name.is_some_and(|it| plan.computer(it).is_none());
 	let begun = Instant::now();
 	let is_taken = loop {
-		match take(&mut store, id, &runner, is_named_here) {
+		match take(&mut store, id, &runner) {
 			// Whoever ordered it waits a little longer than this.
 			Err(Trouble::Record(_)) if begun.elapsed() < TAKEN_WITHIN => {
 				thread::sleep(LOOK);
@@ -1261,9 +1252,13 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		.map_err(|error| {
 			Trouble::File(format!("{} cannot be written", log.display()), error)
 		})
+		// One that counts here runs here, though the settings may have got a
+		// computer of its name since it joined the line.
 		.and_then(|file| match plan.computer(&job.host) {
-			Some(it) => running.go_afar(&it, (&plan, order), here, file, &log),
-			None => running.go(&plan, here, file, &log),
+			Some(it) if !job.is_here() => {
+				running.go_afar(&it, (&plan, order), here, file, &log)
+			}
+			_ => running.go(&plan, here, file, &log),
 		});
 	if let Err(why) = &done {
 		// It must not stay in the record as one that runs.
@@ -1289,7 +1284,9 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 
 /// Takes a place in line: the one that was kept for the same command of the
 /// same piece, or a new one at the end. This process stands for its runner until
-/// that is started.
+/// that is started. From now on the job counts where it will run, which for one
+/// under a name that is no other computer's is here: nothing else tells that
+/// while it waits.
 fn join(
 	store: &mut Store,
 	plan: &Plan,
@@ -1389,6 +1386,7 @@ fn join(
 		)?;
 		write.last_insert_rowid()
 	};
+	let is_named_here = !host.is_empty() && plan.computer(host).is_none();
 	// One that is handed over has nobody to end with.
 	let is_watched = order.then.is_none()
 		&& order.if_failed.is_none()
@@ -1397,14 +1395,15 @@ fn join(
 		.then(|| serde_json::to_string(&order.bring).unwrap_or_default());
 	write.execute(
 		"UPDATE jobs SET is_in_copy = ?2, watcher = ?3, token = ?4,
-			bring = ?5
+			bring = ?5, process = ?6
 		 WHERE id = ?1",
 		params![
 			id,
 			order.is_in_copy,
 			is_watched.then_some(&runner),
 			order.token,
-			bring
+			bring,
+			is_named_here.then_some("")
 		],
 	)?;
 	write.commit()?;
@@ -2454,7 +2453,8 @@ impl Running {
 		}
 	}
 
-	/// Writes what [`Self::close`] keeps.
+	/// Writes what [`Self::close`] keeps. That a job was cut off says only that
+	/// nobody knows why it ended, so a reason that is known goes before it.
 	fn keep(
 		&mut self,
 		ended: Ended,
@@ -2469,18 +2469,25 @@ impl Running {
 			RanOn::None => (None, None),
 		};
 		let now = Moment::now();
+		let reason = if ended.by == Some(EndedBy::CutOff) {
+			job::KEPT_REASON
+		} else {
+			"?3"
+		};
 		let write = self.store.write()?;
 		write.execute(
-			"UPDATE jobs SET ended_at = ?2, exit = ?3, ended_by = ?4, tree = ?5,
-				commit_id = ?6, untracked = ?7, code = ?8, failed = ?9,
-				log = ?10, held = 0, peak = ?11, ran_ms = ?12,
-				cpu_ms = ?13, said = ?14
-			 WHERE id = ?1 AND ended_at IS NULL",
+			&format!(
+				"UPDATE jobs SET ended_at = ?2, ended_by = {reason}, exit = ?4,
+					tree = ?5, commit_id = ?6, untracked = ?7, code = ?8,
+					failed = ?9, log = ?10, held = 0, peak = ?11, ran_ms = ?12,
+					cpu_ms = ?13, said = ?14
+				 WHERE id = ?1 AND ended_at IS NULL"
+			),
 			params![
 				self.id,
 				now.0,
-				ended.exit,
 				ended.by.map(EndedBy::name),
+				ended.exit,
 				code.map(|it| &it.tree),
 				code.and_then(|it| it.commit.as_ref()),
 				code.map(|it| {
@@ -2499,7 +2506,7 @@ impl Running {
 		let parts = job.subject.as_ref().map(Subject::parts);
 		let parts = parts.unwrap_or((None, None));
 		// These are what the person looks back on.
-		if let Some(by) = ended.by {
+		if let Some(by) = ended.by.and(job.ended_by) {
 			let what = format!("{}: {}", job.title(), by.words());
 			happened::note(
 				&write,
@@ -2648,13 +2655,16 @@ const WORTH: u64 = GB / 4;
 
 /// Whether a job was ended just now since the computer had almost no memory
 /// left, or has claimed to be the one: whether that is enough shows only after
-/// a while. One that ended on another computer freed nothing here.
+/// a while. One that ended on another computer freed nothing here. One without
+/// an exit code was ended by no runner, and only found to be over: when it
+/// really was nobody knows, so for that one the time of its claim counts.
 fn has_just_given_way(read: &rusqlite::Connection, now: Moment) -> bool {
 	let since =
 		now.0 - i64::try_from(processes::WARNED.as_millis()).unwrap_or(0);
 	let asked = format!(
 		"SELECT EXISTS (SELECT 1 FROM jobs WHERE ended_by = ?1 AND {}
-		AND COALESCE(ended_at, stop_asked_at) BETWEEN ?2 AND ?3)",
+		AND COALESCE(CASE WHEN exit IS NOT NULL THEN ended_at END,
+			stop_asked_at) BETWEEN ?2 AND ?3)",
 		job::IS_HERE
 	);
 	let low = EndedBy::Low.name();
@@ -2674,8 +2684,8 @@ mod tests {
 		let write = store.write().expect("it is written");
 		let insert =
 			"INSERT INTO jobs (project, kind, command, folder, expects,
-			is_alone, most_seconds, asked_at, ended_at, ended_by)
-			VALUES ('p', 'build', 'x', '/', 1, 0, 1, 1, ?1, ?2)";
+			is_alone, most_seconds, asked_at, ended_at, ended_by, exit)
+			VALUES ('p', 'build', 'x', '/', 1, 0, 1, 1, ?1, ?2, 143)";
 		for (at, by) in [(50_000, "low"), (90_000, "time")] {
 			write.execute(insert, params![at, by]).expect("it is there");
 		}
@@ -2687,7 +2697,8 @@ mod tests {
 		// One that is only asked for counts from then on.
 		sql(
 			&mut store,
-			"UPDATE jobs SET ended_at = NULL, stop_asked_at = 70000",
+			"UPDATE jobs SET ended_at = NULL, exit = NULL,
+				stop_asked_at = 70000",
 		);
 		let has = |now| has_just_given_way(store.read(), Moment(now));
 		assert!(!has(69_900) && has(70_100) && !has(80_100));
@@ -3035,7 +3046,10 @@ mod tests {
 		assert!(looks(&mut runner(&path, 3), 2000));
 		assert!(!looks(&mut running, 600));
 		set_back(&mut running, processes::WARNED);
-		sql(&mut store, "UPDATE jobs SET ended_at = 1 WHERE id = 3");
+		sql(
+			&mut store,
+			"UPDATE jobs SET ended_at = 1, exit = 143 WHERE id = 3",
+		);
 		assert!(!looks(&mut running, 600));
 		assert!(looks(&mut runner(&path, 1), 900));
 	}
@@ -3146,8 +3160,8 @@ mod tests {
 		let mut store = at_work(&path, &jobs);
 		let now = Moment::now().0;
 		let set = format!(
-			"UPDATE jobs SET host = 'there', ended_by = 'low', ended_at = {now}
-			 WHERE id = 1"
+			"UPDATE jobs SET host = 'there', ended_by = 'low', ended_at = {now},
+				exit = 143 WHERE id = 1"
 		);
 		sql(&mut store, &set);
 		assert!(looks(&mut runner(&path, 2), 600));
@@ -3285,5 +3299,151 @@ mod tests {
 		let expected = [(1, false, true, 0), (2, false, true, 0)];
 		assert_eq!(looked[..2], expected);
 		assert_eq!(looked[2], (3, false, false, 0));
+	}
+
+	/// Its runner may be gone right after the claim, and that is found out up to
+	/// half a minute later. The job ended long before, as far as anybody knows.
+	#[test]
+	fn a_claim_whose_runner_is_gone_holds_nobody_up_once_more() {
+		for (age, is_over) in [(60_000, true), (5_000, false)] {
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			let jobs = [(1, "break", 900, 1), (2, "build", 600, 500)];
+			let mut store = at_work(&path, &jobs);
+			let at = Moment::now().0 - age;
+			let set = format!(
+				"UPDATE jobs SET ended_by = 'low', stop_asked_at = {at},
+					runner = '999999999:1 x' WHERE id = 1"
+			);
+			sql(&mut store, &set);
+			line::tidy(&mut store, Moment::now()).expect("it is tidied");
+			let job = job::find(store.read(), 1).expect("it is there");
+			assert!(job.ended_at.is_some(), "it is tidied");
+			assert_eq!(job.ended_by, Some(EndedBy::Low));
+			assert_eq!(job.exit, None, "no runner ended it");
+			let is_ended = looks(&mut runner(&path, 2), 600);
+			assert_eq!(is_ended, is_over, "claimed {age} ms ago");
+		}
+	}
+
+	/// "Cut off" says only that nobody knows why, so it takes the place of no
+	/// reason. Any other the runner knows, and it says how the job really ended.
+	#[test]
+	fn a_runner_that_knows_no_reason_leaves_the_one_that_stands_there() {
+		use EndedBy::{CutOff, Low, Person, Session, Time};
+		for (set, by, kept) in [
+			("held = 1", Some(CutOff), Some(CutOff)),
+			("stop_asked_at = 7", Some(CutOff), Some(Person)),
+			("ended_by = 'session'", Some(CutOff), Some(Session)),
+			(
+				"stop_asked_at = 7, ended_by = 'low'",
+				Some(CutOff),
+				Some(Low),
+			),
+			(
+				"stop_asked_at = 7, ended_by = 'low'",
+				Some(Time),
+				Some(Time),
+			),
+			("stop_asked_at = 7", None, None),
+		] {
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			let mut store = at_work(&path, &[(1, "build", 1, 1)]);
+			sql(&mut store, &format!("UPDATE jobs SET {set}"));
+			let ended = Ended { exit: 1, by };
+			let log = held.path().join("1.log");
+			runner(&path, 1)
+				.close(ended, &RanOn::None, (&[], "said"), &log)
+				.expect("it is kept");
+			let job = job::find(store.read(), 1).expect("it is there");
+			assert_eq!((job.ended_by, job.exit), (kept, Some(1)), "{set}");
+			let told =
+				happened::last(store.read(), "p", None, 9).expect("it is told");
+			let told: Vec<_> = told.into_iter().map(|it| it.detail).collect();
+			let kept = kept.map(|by| format!("build: {}", by.words()));
+			assert_eq!(told, Vec::from_iter(kept), "{set}");
+		}
+	}
+
+	/// Until its runner has started, which may take a minute, nothing but this
+	/// says where a job will run.
+	#[test]
+	fn a_job_under_another_name_counts_here_from_when_it_joins() {
+		let own = processes::own().expect("it has a name");
+		let room = line::Room {
+			memory: 100,
+			cores: 8,
+		};
+		// A place that was kept says what held when it was taken.
+		let places = [None, Some("NULL"), Some("''")];
+		for (name, is_here) in [("ci", true), ("pc", false)] {
+			for place in places {
+				let held = tempfile::tempdir().expect("a folder is made");
+				let path = held.path().join("x.db");
+				let mut store = Store::open(&path).expect("opens");
+				if let Some(process) = place {
+					let insert = format!(
+						"INSERT INTO jobs (project, piece, kind, command,
+							folder, host, expects, is_alone, most_seconds,
+							asked_at, runner, process)
+						 VALUES ('p', 1, 'build', 'x', '/', '{name}', 60, 0,
+							6000, 1, '999999999:1 x', {process})"
+					);
+					sql(&mut store, &insert);
+				}
+				let plan = Plan {
+					project: "p".into(),
+					subject: Subject::Piece(PieceId(1)),
+					kind: JobKind::Build,
+					part: None,
+					steps: Vec::new(),
+					command: "x".into(),
+					folder: "/".into(),
+					settings: Settings {
+						computers: vec![Computer {
+							name: "pc".into(),
+							..Computer::default()
+						}],
+						..Settings::default()
+					},
+					seconds: 6000,
+				};
+				let ordered = [60, -1, 6000, 0];
+				let order = Order::default();
+				let id = join(&mut store, &plan, &order, (name, None), ordered)
+					.expect("it joins");
+				assert_eq!(id, 1, "a place that was kept is its own");
+				let job = job::find(store.read(), id).expect("it is there");
+				assert_eq!(job.is_here(), is_here, "{name}, {place:?}");
+				sql(
+					&mut store,
+					"INSERT INTO jobs (project, kind, command, folder, expects,
+						is_alone, most_seconds, asked_at, began_at, runner)
+					 VALUES ('p', 'build', 'x', '/', 50, 0, 6000, 1, 1, 'r')",
+				);
+				let insert = "INSERT INTO jobs (project, kind, command, folder,
+						expects, is_alone, most_seconds, asked_at, runner)
+					VALUES ('p', 'build', 'y', '/', 50, 0, 6000, ?1, ?2)";
+				let write = store.write().expect("it is written");
+				let later = Moment::now().0 + 1000;
+				write.execute(insert, params![later, own]).expect("put");
+				write.commit().expect("it is kept");
+				let turn = line::take_turn(
+					&mut store,
+					(3, &own),
+					room,
+					None,
+					Moment(1),
+				);
+				let expected = if is_here {
+					line::Turn::Waits
+				} else {
+					line::Turn::Its
+				};
+				let turn = turn.expect("it is told");
+				assert_eq!(turn, expected, "{name}, {place:?}");
+			}
+		}
 	}
 }

@@ -22,6 +22,7 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::{
 	cleanup::TABLES,
+	job::{self, EndedBy},
 	project,
 	store::{SCHEMA_VERSION, Store},
 	text::Moment,
@@ -532,14 +533,20 @@ fn settle(write: &Connection, project: &str, at: Moment) -> Result<()> {
 		 WHERE project = ?1 AND told_at IS NULL AND job IS NOT NULL",
 		"UPDATE flow_runs SET ended_at = COALESCE(ended_at, ?2),
 			result = COALESCE(result, 'unknown') WHERE project = ?1",
-		"UPDATE jobs SET ended_by = 'cut off', ended_at = ?2, runner = NULL,
-			process = NULL, held = 0
-		 WHERE project = ?1 AND ended_at IS NULL",
 		"UPDATE handoffs SET told_at = COALESCE(told_at, ?2)
 		 WHERE project = ?1",
 	] {
 		write.execute(script, params![project, at.0])?;
 	}
+	write.execute(
+		&format!(
+			"UPDATE jobs SET ended_at = ?2, ended_by = {}, runner = NULL,
+				process = NULL, held = 0
+			 WHERE project = ?1 AND ended_at IS NULL",
+			job::KEPT_REASON
+		),
+		params![project, at.0, EndedBy::CutOff.name()],
+	)?;
 	write
 		.execute("UPDATE jobs SET log = NULL WHERE project = ?1", [project])?;
 	Ok(())

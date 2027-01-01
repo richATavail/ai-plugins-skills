@@ -2550,7 +2550,7 @@ fn a_job_under_another_name_takes_turns_with_all_that_run_here() {
 	begins("stay ci");
 	all.push(start("stay again", &["--on", "ci"]));
 	// By this the record says while it waits that it will run here.
-	yard.until("has its runner", |jobs| {
+	yard.until("is in line", |jobs| {
 		jobs.get(1)
 			.is_some_and(|it| it.process.as_deref() == Some(""))
 	});
@@ -2606,4 +2606,44 @@ fn a_job_under_another_name_waits_while_the_computer_is_really_full() {
 	assert_eq!(jobs[0].began_at, None);
 	yard.sql("UPDATE jobs SET stop_asked_at = 1");
 	run.wait().expect("it ends");
+}
+
+/// Where it runs was settled as it joined the line, and it counts by that. A
+/// computer that got its name since then does not take it away.
+#[test]
+fn a_job_that_counts_here_runs_here_whatever_the_settings_say_since() {
+	let yard = Yard::new();
+	yard.sql(&format!(
+		"INSERT INTO jobs (project, piece, kind, command, folder, host,
+			expects, is_alone, most_seconds, asked_at, process)
+		 VALUES ('{}', 1, 'quick', 'x', '/', 'ci', 1, 0, 60, 1, '')",
+		yard.ground.project()
+	));
+	let own = yard.home().join(".claude/foreman.toml");
+	let set = fs::read_to_string(&own).unwrap_or_default();
+	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
+	let more = "[computers.ci]\nssh = \"ci\"\nprogram = \"x\"\n";
+	fs::write(&own, format!("{set}{more}")).expect("it is written");
+	let words = [
+		"--job",
+		"1",
+		"--piece",
+		"W-01",
+		"--as",
+		"quick",
+		"--on",
+		"ci",
+		"--",
+		"git",
+		"--version",
+	];
+	let mut runs = yard.runner(&yard.tree, "", &words);
+	// Nothing outside is to be asked, should it want to go there.
+	let none = yard.home().join("none");
+	runs.env("FOREMAN_TEST_SSH", &none)
+		.env("FOREMAN_TEST_SFTP", &none);
+	let (code, said) = done(&mut runs);
+	assert_eq!(code, 0, "{said}");
+	let job = &yard.jobs()[0];
+	assert!(job.process.as_ref().is_some_and(|it| !it.is_empty()));
 }
