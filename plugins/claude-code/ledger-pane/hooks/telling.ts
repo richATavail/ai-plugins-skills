@@ -31,6 +31,10 @@ export type ChatSign = {
   leads: boolean
   // Since when it still has all it was told, as a time in the ledger is written; null where its plugin does not say.
   since: string | null
+  // Whether the person uses it: not so for one in the background that they have not come to. Null where its plugin does not say, which counts as used.
+  attended: boolean | null
+  // When its last turn began, also where `used` hides that as nobody uses the chat: only for that chat itself, once its plugin is loaded again.
+  lastTurn: number | null
 }
 
 /** Where a question goes: its project and topic, null for none, or the chat it was written to, null where the topic says it. */
@@ -39,7 +43,7 @@ export type Place = Pick<Question, 'project' | 'topic' | 'chat'>
 /** Reads a chat's sign; null for one that is torn, or too old for the chat to be open. */
 export const readSign = (id: string, text: string, now: number): ChatSign | null => {
   try {
-    const { project, at, carries, topic, used, leads, since } = JSON.parse(text) as Record<string, unknown>
+    const { project, at, carries, topic, used, leads, since, attended, lastTurn } = JSON.parse(text) as Record<string, unknown>
     if (typeof project !== 'string' || typeof at !== 'number' || Math.abs(now - at) >= OPEN_MS) return null
 
     return {
@@ -51,11 +55,19 @@ export const readSign = (id: string, text: string, now: number): ChatSign | null
       used: typeof used === 'number' ? used : null,
       leads: leads === true,
       since: typeof since === 'string' ? since : null,
+      attended: typeof attended === 'boolean' ? attended : null,
+      lastTurn: typeof lastTurn === 'number' ? lastTurn : null,
     }
   } catch {
     return null
   }
 }
+
+/**
+ * Whether the person uses a chat. One that works in the background, and that
+ * they have not come to, is given no question, and keeps none from the others.
+ */
+const isAttended = (chat: ChatSign): boolean => chat.attended !== false
 
 /** Whether what was told to the chat `told` is known to this one. */
 const has = (chat: ChatSign, told: string): boolean => chat.id === told || chat.carries.includes(told)
@@ -80,15 +92,18 @@ const goesBefore = (one: ChatSign, other: ChatSign, question: Place): boolean =>
 
 /** Whether another of these open chats, and not `me`, gets what waits in this topic. */
 export const isAnothers = (me: ChatSign, others: readonly ChatSign[], question: Place): boolean =>
-  others.some(other => other.used !== null && isFor(other, question) && goesBefore(other, me, question))
+  others.some(other => isAttended(other) && other.used !== null && isFor(other, question) && goesBefore(other, me, question))
 
 /**
  * Those of the questions that `me` is to be given now, the oldest first: what
  * no open chat was told, and is for no other. `again` are IDs of those that
- * it was told and has lost since, as by a compaction.
+ * it was told and has lost since, as by a compaction. One that was told to a
+ * chat which the person does not use is due anew, though that chat is open.
  */
-export const dueFor = (questions: readonly Question[], me: ChatSign, others: readonly ChatSign[], again: ReadonlySet<string>): Question[] =>
-  questions
+export const dueFor = (questions: readonly Question[], me: ChatSign, others: readonly ChatSign[], again: ReadonlySet<string>): Question[] => {
+  if (!isAttended(me)) return []
+
+  return questions
     .filter(question => {
       const { toldTo } = question
       // One that was passed on after a chat had it is still that one's to answer.
@@ -96,11 +111,23 @@ export const dueFor = (questions: readonly Question[], me: ChatSign, others: rea
         toldTo !== null && has(chat, toldTo) && (isFor(chat, question) || (question.chat !== null && question.isTold))
       if (!question.waits || !(isFor(me, question) || isWith(me))) return false
       if (isWith(me)) return !question.isTold || again.has(question.id)
-      if (others.some(isWith)) return false
+      if (others.some(other => isAttended(other) && isWith(other))) return false
 
       return !isAnothers(me, others, question)
     })
     .sort((one, other) => one.createdAt.localeCompare(other.createdAt) || one.id.localeCompare(other.id))
+}
+
+/** For whom a question waits where the chat that asks is one that nobody uses. */
+const THEIRS = 'a chat that the person uses'
+
+/** What a chat that nobody uses is told of the questions that wait, in a list of them. */
+export const LEAVE_THEM = `Those that wait are for ${THEIRS}, not for you: leave them to that one, unless the person asks you here to answer them.`
+
+/** Why a chat that nobody uses may not answer a question, and what it does instead. */
+export const refusedAnswer = (id: string): string =>
+  `A question of the person’s is for ${THEIRS} to answer, and they have not come to this one: nothing was written. ` +
+  `Leave ${id} to that one, and name it in your report. Once the person has typed something here, you can answer it.`
 
 /**
  * For whom a question waits that `me` looks up, in words for it; null where it
@@ -112,9 +139,11 @@ export const waitsFor = (question: Question, me: ChatSign, others: readonly Chat
   const whom =
     chat !== null && !has(me, chat)
       ? 'the chat that the person wrote it to'
-      : isFor(me, question)
-        ? 'another open chat of this project'
-        : `a chat in topic ${named(topic, names)}`
+      : !isAttended(me)
+        ? THEIRS
+        : isFor(me, question)
+          ? 'another open chat of this project'
+          : `a chat in topic ${named(topic, names)}`
 
   return `It waits for ${whom}, not for you: leave it to that one, unless the person asks you here to answer it.`
 }

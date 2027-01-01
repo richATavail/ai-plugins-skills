@@ -1062,7 +1062,9 @@ fn a_job_has_a_low_priority_there() {
 	};
 	let before = nice();
 	fs::write(&own, format!("{set}low_priority = true\n")).expect("written");
-	assert_eq!(nice(), (before + 10).min(19));
+	// It goes no lower than 19. The program nice goes to 20 on macOS, so where
+	// these tests run with that already, it stays as it is.
+	assert_eq!(nice(), (before + 10).min(19).max(before));
 }
 
 /// Another computer can be tried without a piece, for nothing that counts.

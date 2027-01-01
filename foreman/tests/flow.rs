@@ -48,6 +48,7 @@ fn ask(site: &Site, what: &str, more: &Value) -> Result<Value, String> {
 	let mut asked = Command::new(env!("CARGO_BIN_EXE_foreman"))
 		.args(["plugin", what])
 		.env("HOME", site.home())
+		// These tests may run in a job of foreman's themselves.
 		.env_remove("FOREMAN_JOB")
 		.env_remove("CLAUDECODE")
 		// As where Claude Code gives it to what its plugins start.

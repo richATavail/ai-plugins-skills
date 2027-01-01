@@ -201,6 +201,31 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
   one used last. A chat that nobody has used yet gets none. For this a chat's sign (§5.6) also says
   its topic, when its last turn began, whether agents worked for it, and whether a turn is running,
   by which the terminal view says whose turn it is.
+- A chat in the background gets none until the person has come to it: they edited its prompt box
+  (`prompt.edit`), wrote from the phone or from Slack, attached an app, or answered in its pane. A worker that another
+  chat or a program started is in the same topic, has had agents and is used last, so it would come first,
+  and nobody reads what it says. Known by `CLAUDE_JOB_DIR` (§13), not by who started it, so it holds for
+  any such session, and without foreman. Its sign says `attended: false`, and `used: null` too, by which
+  plugins and programs from before pass it over. It keeps no thread that it was told: that goes, whole, to
+  a chat that the person uses, though the worker is open. One written to it alone waits. Nor is it told that
+  one is its own: `query_ledger` leaves those that wait out of a list of everything, and in a list of questions alone or by ID
+  says for whom they wait; `answer_question` writes nothing, and has it name the question in its report. After a
+  `/reload-plugins` its last sign says whether the person had come; the sign of an older plugin does not,
+  and counts as no. As `used` says nothing there, the sign has the time of the last turn in `lastTurn` too,
+  for this chat alone: without it a chat forgot that it had turns and what it was told, and once the person
+  typed there it was given nothing at a pause. The terminal view says of a chat without a turn that a question
+  comes with its next message.
+  Whoever types `/clear` or resumes another chat there is there, so a process that they came to stays theirs until it
+  ends; started anew, it is unattended until they come again. An app that stays attached is not attached anew when the
+  plugin is loaded again, so the surfaces are asked for then: any but the terminal, which a session in the background has
+  too, shows the person. The sign says that they came at once and not at the next look: a reload before that forgot it.
+  The program that gives questions for foreman (`telling.rs`) knows a chat by its sign alone, and gives one without a
+  current sign nothing: it may be a worker that began a moment ago. The chat gets them from the plugin, at its next message
+  or pause. Only where no chat ever signed, so where there is no folder of signs, does it give them without one: with
+  foreman alone nobody else would. Where the plugin ran once and is gone, the folder stays, and foreman gives none.
+  Answers to decisions,
+  the reminder of those left open and the notifications go by the chat that asked, and so do reach a
+  worker: nobody else could act on them. When it is closed they wait for it, or go to another by `g` (§5.6).
 - One that the person wrote to a certain chat goes to that one alone, whatever topic either is in.
   Only foreman's view puts such a thread down, where the person has it show the work of one chat. While
   that chat is closed it waits, as the chat may be opened again; the person can have it go by its topic
@@ -271,7 +296,7 @@ Claude records decisions with the `record_decision` tool:
 
 | Action | Input | Effect |
 |---|---|---|
-| `open` | `title`, optional `options` | Adds an `open` decision to this session's ledger session; returns its ID |
+| `open` | `title`, optional `options` | Adds an `open` decision to this session's ledger session; returns its ID and, mostly, a request to notify the person (below) |
 | `edit` | `id`, `title` and/or `options`, optional `project` | Changes an `open` decision's wording in place, keeping its ID; `options` replaces the list whole |
 | `resolve` | `id`, `resolution`, optional `project` | Marks it `resolved` |
 | `drop` | `id`, optional `reason`, optional `project` | Marks it `dropped` |
@@ -331,6 +356,43 @@ question is asked for through the prompt instead (§6.2), since it is
 wanted once, not in every system prompt. The section also names
 `query_ledger` as the way to see what the ledger holds, and
 `record_ticket` (§4.5) for tickets of trackers other than `bd`.
+
+**Telling the person.** Whoever is away is told on their phone that a decision
+waits, by Claude Code's own notification, the tool `PushNotification`. Claude
+sends it, in up to three steps:
+
+1. **Asked as it records.** What `open` returns goes on with a request to call
+   that tool once, with the message to send. Claude is not asked where
+   notifications are off, in a session that nobody can be at, as `claude -p` runs one,
+   for a decision that an agent recorded, while it is sending one, while a prompt of
+   step 3 has yet to enter, or within ten minutes of the last. A session in the
+   background (`claude --bg`) is asked, and woken, like any other: its decisions wait
+   for the person too.
+   Whether they are off is asked for a limited time, so recording is never held up.
+2. **The plugin looks a minute later.** A `tool.call` hook sees what Claude sent,
+   and changes nothing of it. Where Claude sent none and the decision still waits,
+   the plugin calls the tool itself, since the answer shows whether the person is at the
+   terminal. While they are, it tries again each minute. Where nothing can send one,
+   it is let go.
+3. **Woken, once.** Else the plugin submits a prompt that asks for it, which enters a
+   running turn. It cannot be taken back, and Claude may have followed the first
+   request before it reads this one, so it names the decisions and says that nothing
+   is to be done if they were told of. What Claude does not send then is let go,
+   also where the person had come back in between. The prompt may have to wait for a
+   long tool call. Until it enters no other is submitted, since Claude would read both
+   together, and the ten minutes begin as it enters. One that is dropped, or not in
+   20 seconds after the turn ended, holds the next back no longer.
+
+A message of the person's calls off what is not sent yet, and so does `/clear` or a resume
+of another conversation, which knows nothing of the decision; the steps of the old one say
+so. A reload of the plugin is not that. Where no notification goes out because it was called
+off, or Claude could not be woken, no ten minutes begin, unless the prompt enters all the
+same. Where Claude sent one while the plugin tried, the decisions left over wait ten minutes
+from then.
+`/ledger notifications` shows the steps of the last ones.
+
+The plugin's own call does not do in place of Claude's: Claude Code answers that
+it was sent, and it does not reach the phone. The cause is not known.
 
 ### 4.4 Reading the ledger back, for Claude
 
@@ -787,11 +849,11 @@ or not, once when it starts and then whenever the ledger's files have changed
 - **Or to another, by the person's hand.** An answer to a chat that is closed waits, and
   the person would not know. So each chat that would be sent its answers says that it is
   open: every 30 seconds it writes `chats/<its ID>.json` beside the ledger, with its
-  project, the time and the chats it was carried on from, and takes it away as it ends. The
+  project, the time, the chats it was carried on from and whether the person uses it, and takes it away as it ends. The
   program's view counts a chat without a sign of the last 100 seconds as closed, says so at
   its open decisions and to who answers one, and with `g` gives one of them, or all, to an
   open chat of the project. That sets who raised them, and for whom their unsent answers
-  are, in one step, so none reaches both. It is a file and no table, since a write to the
+  are, in one step, so none reaches both. A chat in the background that nobody has come to is not offered. It is a file and no table, since a write to the
   ledger makes every pane read it anew. A chat with a plugin from before 3.5.0 gives no
   sign: the view says "as far as the ledger can tell", and moves nothing by itself.
 
@@ -1075,7 +1137,7 @@ tool for it.
 | `/ledger` | Open or close the pane | none | `Ledger opened.` / `Ledger closed.` | Any time |
 | `/ledger-background` | Switch the pane between opaque and transparent for this session | none | `Ledger background: transparent for this session.` / `… opaque …` | Any time |
 | `/ledger-terminal` | Put the `ledger-pane` program where the person can start its terminal view (§8) | none | The line that starts it, and how to give it a short name; or why it could not be put there | Any time, also when the ledger cannot be opened |
-| `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, or a confirmation | Before and after asking the person to choose in prose |
+| `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, with a request to notify the person where one is due, or a confirmation | Before and after asking the person to choose in prose |
 | `record_ticket` | Claude records or updates a ticket of any tracker | §4.5 | `Tracking jira PROJ-41. It is in this session, in the topic "Parser".` / `Updated jira PROJ-41.` | After creating, changing or closing a ticket in a tracker other than `bd` |
 | `query_ledger` | Claude lists tickets and decisions | §4.4 | A heading with counts, then one item to a line; or one item in full | To see what a topic, session or project holds, such as after compaction |
 
@@ -1084,6 +1146,12 @@ Example: Claude asks in prose whether to keep the flat layout.
 ```
 record_decision {"action": "open", "title": "Keep the flat layout?", "options": ["Flat", "Nested"]}
 → Opened D-M41C. Resolve it with this id once the person answers.
+
+  Now tell the person that it waits: call the tool PushNotification once, with the status "proactive" and exactly the message below. If you know only the name of that tool, load it first.
+
+  A decision waits for you: Keep the flat layout? · Type /ledger decisions
+
+  If you record several decisions together, send only one, after the last, with the message given for that one. Then go on with your work.
 record_decision {"action": "resolve", "id": "D-M41C", "resolution": "Flat"}
 → Resolved D-M41C.
 ```
@@ -1786,6 +1854,12 @@ was written.
   as busy until its own next turn had ended: in one chat, all eleven answers given in
   the program's view after a subagent had been woken in an idle chat were held back,
   and ten never came. §5.6 follows from this.
+- **Who is at a session in the background.** Tried on 2026-12-31 with Claude Code 2.1.358 and a probe
+  plugin. `claude --bg` sets `CLAUDE_JOB_DIR`, and so does `/bg`, which goes on under a new session ID and
+  without a first prompt. The session calls itself interactive, with a terminal as its surface. Its first
+  prompt, also with `--resume`, came with the origin `composer`, as typed text does. `claude attach` raised
+  no event, and `CLAUDE_CODE_SESSION_ATTENDED` stayed `0` while somebody was attached. `prompt.edit` fired
+  once they typed, and never for the prompt it was started with. How a question finds its chat follows from this.
 - **After the person stops Claude.** Tried on 2026-12-26 with Claude Code 2.1.358 in
   chats of their own: after Esc, `$.prompt.submit` is dropped, `the session was stopped and
   nobody has sent input since`, for an answer from the view given before or after it, three

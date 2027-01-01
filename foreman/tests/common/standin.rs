@@ -317,6 +317,7 @@ impl Site {
 		let mut asked = Command::new(env!("CARGO_BIN_EXE_foreman"))
 			.args(["plugin", what])
 			.env("HOME", self.home())
+			// These tests may run in a job of foreman's themselves.
 			.env_remove("FOREMAN_JOB")
 			.env_remove("CLAUDECODE")
 			.env_remove("CLAUDE_CODE_SESSION_ID")

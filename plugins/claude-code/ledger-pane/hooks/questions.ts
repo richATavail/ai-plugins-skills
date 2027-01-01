@@ -106,7 +106,7 @@ export const questionDetail = (question: Question, beadStatus: string, gets: str
 export const whoGets = (isHere: boolean, topic: string | null, isUrgent: boolean, isForOne = false): string => {
   const when = isUrgent ? 'at once' : 'with its next message or once it is idle for 2 minutes'
   if (isHere) return `This chat gets it, ${when}.`
-  if (isForOne) return `The chat you wrote it to gets it, ${when}, or once that is open again.`
+  if (isForOne) return `The chat you wrote it to gets it, ${when}, or once that is open again. One that works in the background gets it once you have typed there.`
 
   return topic === null
     ? `A chat of this project gets it, ${when}, or the next one if none is open.`

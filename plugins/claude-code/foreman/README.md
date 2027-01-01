@@ -453,7 +453,8 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 - **Cores are shared too.** A job says with `--cores` how many it takes, and waits until they are free. Without that, foreman takes what
   the same command used on average the last time; the first time it holds nothing back for cores. It does not stop a job from using more
   than it said, so give your build tool the same number, such as `cargo build -j 4`.
-- **All jobs together may hold three quarters of your memory.** Beyond that, the one furthest over what it expected is stopped.
+- **All jobs together may hold three quarters of your memory.** Beyond that, the one furthest over what it expected is stopped. The message
+  names what held the most of that job's own memory.
 - **A job also waits while something else fills the computer,** such as a build that was started without foreman: until the memory it needs is
   really free, with a twelfth of all to spare, and the cores that others leave are enough. The session hears only that the computer is
   busy. After 10 minutes the job begins anyway, so that a program that always runs cannot hold it up for good; `wait_minutes` under
@@ -461,6 +462,9 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
   you see while they run. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
+  The 6 GB hold for all that the command starts, so also for a build before the test. When a job is stopped at this limit, the message
+  names the programs that held the most. Where those were mostly compilers and linkers, it says that it was the build and no test, as it
+  seems, and what may help: fewer build jobs, such as `cargo test -j 2`, or an ordinary build before it, run with `--as build`.
   A script that finds out itself whether the fault was caught prints `foreman-break: caught`, or `missed`, in a line of its own, and
   the result says that, whatever the exit code.
 - Any other job has 3 hours, or `--minutes`, which counts what the command builds first, and not the time in line.
@@ -817,7 +821,7 @@ waiting_minutes = 45
 watch_seconds = 240             # how long an agent watches a job before it is let go; 0 for to the end
 workers = [120, 250]            # thousands of tokens at which the workers compact, each 67 or more; [] for none
 without_notes = ["newcomer"]    # types of agent that get none of what earlier ones left on their piece, and are not asked to leave anything; without it, none
-full_percent = 70               # how full an agent's context may get before the session is told
+full_percent = 70               # how full an agent's context is when it is reminded to keep a note, and shown in another color
 
 [background]
 on = false                      # whether sessions may start workers that go on in the background
@@ -996,7 +1000,7 @@ whether this project has kinds of work or steps of its own (see "Kinds and steps
 in the background (see "Workers in the background") and whether pieces go through their steps by themselves (see "Pieces that go by themselves"; both use
 up my limits without asking me, so recommend them only with that said, and propose a workflow from the commands and types of agent that you found), the document that says how
 a release is made (offer to write it with me where there is none), the
-files on the state page, the marks at which the session is told its context's size and that of an agent, the
+files on the state page, the marks at which the session is told its context's size and an agent is reminded to keep a note, the
 sizes at which worker agents compact, how long an agent watches a job before it is let go, the mark for my subscription's limit and whether a session that it cut off goes on by itself afterwards, or a budget, the editors to open files with, and
 the follow-ups after a landing. For another computer also: how much of its disk has to stay free, whether each worktree
 gets its own folder there, whether jobs there give way to other work or run in a container. Adding the computer is
@@ -1147,7 +1151,7 @@ Nothing is written into your project or sent by itself.
 An agent forgets all it knew when it ends, and may be stopped at any time. foreman keeps with each piece what its agents left:
 
 - **handover:** the notes with which one handed a job over;
-- **status:** what one wrote on the way, before a long step or after a long search, with `foreman note`;
+- **status:** what one wrote on the way, before a long step, after a long search or as its context filled up, with `foreman note`;
 - **report:** the report with which it ended;
 - **last words:** for one that ended without a report, the last things it did and said, taken from its transcript. It did not
   write them for anybody.
@@ -1160,6 +1164,15 @@ At most 8 KB are added, so that its context stays free for the work. Older ones 
 reports are only named. The added part says that it is from foreman. An agent whose task names no piece, nor its
 folder, gets nothing, and none of its notes are kept. The agents of a workflow get
 nothing either: Claude Code does not let their tasks be changed.
+
+**An agent is reminded once as its context fills up.** It does not see how full it is, and its summary may leave out what it found.
+So at 70% (`full_percent`) foreman puts a line into the agent's own conversation, with how full it is and when that was, and
+again each time that it fills up after a compaction. Your session is not woken by it. Whether a note comes of it is up to the agent.
+There is no reminder for an agent that works on no piece, for a reviewer, for the types in `without_notes`, or as long as
+`/foreman-terminal` was never typed, which puts the command for notes there. Nor is there one for an agent whose task foreman
+added nothing to, and which would take the line for foreign: the agents of a workflow, and those that were at work already when the
+session began to coordinate. Workers in the background get none either: foreman does not know how full they are.
+If your Claude Code cannot do it, there is just no reminder.
 
 **A reviewer gets none of it.** The agents of an adversarial-review, and those that they start, are given no notes and are not told that
 there are any, even where their task or folder names the piece: a review is worth something because it does not know what the writer
@@ -1198,7 +1211,10 @@ stays silent too long, the session is told.
 
 **Agents that run out of room.** Each agent's line on the state page says how full its context is and at which size it
 compacts, where that is less than its model's window, and how often it did: `context 88k, compacts at 117k (75%), compacted 2×`. The
-session gets one message when an agent passes 70% of that, and no other until it was compacted and fills up again. What each
+sizes are those of the moment at which the session asks for the page, or gets it after a compaction. No session is woken because an
+agent's context fills up: the agent [is reminded to keep a note](#what-agents-leave-behind), and goes on. Only when one was
+compacted for the third time does the session that started it get a message, once, with what has changed in the worktree since the agent began, so that it can give the
+rest to a fresh one. That does not count for workers in the background, of which foreman knows no compaction. What each
 had at its end stays in what happened (`e`).
 
 - **Workers that compact at a size of your choice.** A session that coordinates work can start agents of the types

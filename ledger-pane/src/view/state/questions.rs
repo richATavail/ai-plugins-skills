@@ -200,17 +200,16 @@ impl State {
 
 	/// The topic a new question goes in: the one the person is at. A project's
 	/// list has all of them, and which row is selected there may be nobody's
-	/// choice: its topic counts where a chat is open in it, or where the open
-	/// chats are not all in one other. `None` for none.
+	/// choice: its topic counts where a chat that the person uses is open in it,
+	/// or where those are not all in one other. `None` for none.
 	fn topic_to_ask_in(&self) -> Option<String> {
 		let here = self.topic_here();
-		if !matches!(self.place, Place::Project(_)) || self.chats.is_empty() {
+		if !matches!(self.place, Place::Project(_)) {
 			return here;
 		}
 		let sessions = self.contents().map_or(&[][..], |it| &it.sessions);
 		let mut open: Vec<Option<&str>> = self
-			.chats
-			.iter()
+			.used_chats()
 			.filter_map(|chat| {
 				let id = chat.session.as_ref()?;
 				let session = sessions.iter().find(|it| it.id == *id)?;
@@ -306,7 +305,7 @@ impl State {
 			let id = chat.session.as_ref()?;
 			sessions.iter().find(|it| it.id == *id)?.topic.as_deref()
 		};
-		let used = || self.chats.iter().filter(|it| it.is_used);
+		let used = || self.used_chats().filter(|it| it.is_used);
 		let own: Vec<&Chat> = used().filter(|it| of(it) == topic).collect();
 		if own.is_empty() && topic.is_none() {
 			return used().collect();
@@ -324,7 +323,7 @@ impl State {
 	) -> String {
 		let takers = match chat {
 			Some(id) => {
-				let own = self.chats.iter().filter(|it| it.gets_for(id));
+				let own = self.used_chats().filter(|it| it.gets_for(id));
 				own.collect()
 			}
 			None => self.takers(topic),
@@ -350,6 +349,12 @@ impl State {
 				 is for another chat. Type /reload-plugins there first."
 			);
 		}
+		let is_its = |it: &Chat| chat.is_some_and(|id| it.gets_for(id));
+		if first.is_none() && self.chats.iter().any(is_its) {
+			return "The chat it is for works in the background: it gets it \
+			        once you have typed there. g has it go by its topic instead."
+				.into();
+		}
 		if first.is_none() && chat.is_some() {
 			return "The chat it is for is not open: it gets it once it is. g \
 			        has it go by its topic instead."
@@ -361,10 +366,16 @@ impl State {
 				|_| format!("in {}", self.topic_words(topic)),
 			);
 			return format!(
-				"No chat is open {of}: the next one there gets it."
+				"No chat that you use is open {of}: the next one there gets it."
 			);
 		};
 		let name = self.chat_name(chat.session.as_deref());
+		// Its plugin gives it nothing by itself before that.
+		if !chat.is_used {
+			return format!(
+				"Goes to {name}, with its next message: it has had no turn yet."
+			);
+		}
 		if is_urgent {
 			return format!("Goes to {name}, at once.");
 		}
@@ -383,7 +394,7 @@ impl State {
 	/// the person.
 	pub(crate) fn whose_turn(&self, question: &Question) -> String {
 		let told = question.told_to.as_deref();
-		let has = |told| self.chats.iter().find(|it| it.gets_for(told));
+		let has = |told| self.used_chats().find(|it| it.gets_for(told));
 		if let Some(chat) = told.filter(|_| question.is_told).and_then(has) {
 			let name = self.chat_name(chat.session.as_deref());
 			return format!("{name} has it, and has yet to answer.");
@@ -893,6 +904,7 @@ mod tests {
 			leads: false,
 			works: Some(false),
 			since: None,
+			is_attended: true,
 		}
 	}
 
@@ -1200,7 +1212,8 @@ mod tests {
 		let gets = |state: &State, topic| state.who_gets((topic, None), false);
 		assert_eq!(
 			gets(&state, Some("T-1")),
-			"No chat is open in topic export: the next one there gets it."
+			"No chat that you use is open in topic export: the next one there \
+			 gets it."
 		);
 		state.chats = vec![chat("S-2")];
 		assert!(gets(&state, Some("T-1")).starts_with("No chat"));
@@ -1217,6 +1230,68 @@ mod tests {
 		assert!(words.contains("S-4") && words.contains("works now"));
 		state.chats[1].leads = true;
 		assert!(gets(&state, None).contains("S-3"));
+	}
+
+	/// A chat in the background is given none, so none is said to go there.
+	#[test]
+	fn one_in_the_background_is_not_named() {
+		let worker = || Chat {
+			is_attended: false,
+			leads: true,
+			used_at: 9,
+			..chat("S-1")
+		};
+		let mut state = view(vec![question("Q-1", Some("T-1"))]);
+		state.chats = vec![worker()];
+		let mut one = question("Q-1", Some("T-1"));
+		assert_eq!(
+			state.whose_turn(&one),
+			"No chat that you use is open in topic export: the next one there \
+			 gets it."
+		);
+		let of_none = state.who_gets((None, None), false);
+		assert!(of_none.starts_with("No chat that you use"), "{of_none}");
+		// It was told by mistake: it goes to one that the person uses.
+		one.told_to = Some("chat of S-1".to_owned());
+		one.is_told = true;
+		assert!(state.whose_turn(&one).starts_with("No chat"));
+		state.chats.push(chat("S-2"));
+		// Where the person asks, its topic does not count as one to ask in.
+		enter(&mut state, "nHow?");
+		let Some(Act::Ask(_, goes, _, gets)) =
+			press(&mut state, KeyCode::Enter)
+		else {
+			panic!("it is put down");
+		};
+		assert_eq!(goes.topic.as_deref(), Some("T-2"));
+		assert!(gets.contains("S-2"), "{gets}");
+		// Written to it alone, it waits until the person comes there.
+		one.chat = one.told_to.take();
+		one.is_told = false;
+		let words = state.whose_turn(&one);
+		assert!(words.contains("once you have typed there"), "{words}");
+	}
+
+	/// The person came to it and sent nothing yet: nothing is given to it then,
+	/// however long it is idle, nor at once.
+	#[test]
+	fn one_that_had_no_turn_gets_it_with_a_message() {
+		let mut state = view(Vec::new());
+		state.chats = vec![Chat {
+			is_used: false,
+			used_at: 0,
+			..chat("S-1")
+		}];
+		let to = (Some("T-1"), Some("chat of S-1"));
+		for is_urgent in [false, true] {
+			let words = state.who_gets(to, is_urgent);
+			assert!(words.contains("with its next message"), "{words}");
+			assert!(!words.contains("idle for"), "{words}");
+			assert!(!words.contains("at once"), "{words}");
+		}
+		state.chats[0].is_used = true;
+		assert!(state.who_gets(to, false).contains("idle for 2 minutes"));
+		assert!(state.who_gets(to, true).contains("at once"));
 	}
 
 	#[test]

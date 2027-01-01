@@ -368,16 +368,24 @@ is a message like any other. While Claude works, the command waits for the end o
 
 #### Being told on your phone
 
-When Claude records a decision and you are away, your phone tells you that it waits. It needs [Remote Control](https://code.claude.com/docs/en/remote-control)
+When Claude records a decision, it sends a notification to your phone that it waits, if you are away. It needs [Remote Control](https://code.claude.com/docs/en/remote-control)
 and, in Claude Code's `/config`, "Push when Claude decides". Without Remote Control the terminal shows it, where it can.
 
-**Known:** some do not reach the phone, though Claude Code says that they were sent. That is being mended.
-`/ledger decisions` shows on the phone what waits.
-
-- It comes a minute after the decision was recorded, if that still waits and you wrote nothing in the chat since. Several become one, and
-  each chat sends at most one in ten minutes. While you are at the terminal none is sent; it follows if you leave without an answer.
-  Claude Code goes by whether the chat's window has the focus, so click on another window before you go.
-- Claude is not held up by it, sees nothing of it and spends no usage on it.
+- Claude is asked to send it as it records the decision. If it did not, and a minute later the decision still waits and you wrote nothing
+  in the chat since, Claude is woken for it, once, also in the middle of its work. If it does not send it then either, it is let go.
+  A session in the background (`claude --bg`) does the same, but `claude -p` tells you of nothing.
+- While you are at the terminal none is sent, and Claude is not woken. If you leave without an answer, it is woken for it then. Claude
+  Code goes by whether the chat's window has the focus, so click on another window before you go. If you come back after Claude was
+  woken and before it sends the notification, none is sent, and you are not told of that decision again once you leave.
+- A message of yours in the chat calls off the waking, and so does `/clear`, or going on with another conversation. One that Claude was
+  already asked for may still come, also after you answered the decision in the pane or the terminal view.
+- Several become one, and the plugin asks for at most one in ten minutes from each chat; one that you called off, or that Claude could
+  not be woken for, does not count, unless the request for it reaches Claude only afterwards. After `/reload-plugins`,
+  nobody sees any more to what still waited; `/ledger notifications` names it.
+- It costs a little usage, as Claude makes the call, and a turn where it has to be woken. The plugin never keeps Claude
+  waiting for it.
+- Before it wakes Claude, the plugin tries to send one itself, which shows whether you are at the terminal. Those do not reach the phone,
+  but your terminal may show the same notification twice.
 - Your phone shows the question itself, also on its lock screen if you let it.
 - `/ledger notifications off` turns them off for all your projects at once, `/ledger notifications on` turns them on again, and
   `/ledger notifications` says how it stands, and what became of the chat's last ones. All three work from the phone. With foreman,
@@ -398,6 +406,13 @@ has the links in their sentences, and shows under the mouse where each leads.
 `l` shows your threads with Claude: the questions you put down for it, with all that was said on each. `n` there begins one. Claude is told nothing at that moment. It gets what waits
 along with the next message in the chat, or once the chat has been idle for two minutes, answers in the ledger, and you find it there
 after a compaction and in another session too. A question that begins with `!` goes to it at once, also while it works.
+
+A session in the background (`claude --bg`, or one you sent there with `/bg`) gets no question until you have come to it: typed
+something in its prompt, written to it from your phone or from Slack, opened it in an app or answered in its pane. Until then
+it cannot answer one either. So what you write reaches a chat that you use, and not a worker that another chat or program
+started; where none is open, it waits. A session you have typed in counts as yours until it ends, also after a `/clear`, and may then
+get a question before another chat does. Decisions are not affected: you are told of those that a background session asks, and
+your answer goes to the session that asked.
 
 On a question, `r` replies to the answer, as in a thread, `e` edits your last message as long as no agent has it (it is held back meanwhile), `c` closes it, `!` makes it urgent or takes that back, and `p` makes a bead of it after a
 `y`. Only you can close one. In a project's view `n` makes a topic, so press `l` first there.
