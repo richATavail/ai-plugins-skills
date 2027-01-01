@@ -788,15 +788,15 @@ fn add_decisions(page: &mut Page, state: &State, knows_answers: bool) {
 		let done = if it.is_done.is_empty() {
 			String::new()
 		} else {
+			let names: Vec<_> = it.is_done.iter().map(|it| said(it)).collect();
+			// Not that this is all: how it is worded is not understood here.
 			format!(
-				" · all that it names is done ({}): before you go by it \
-				 again, ask the person whether it still stands; they end it \
-				 in the view",
-				it.is_done
-					.iter()
-					.map(|it| said(it))
-					.collect::<Vec<_>>()
-					.join(", ")
+				" · of what it names or was given for, {} {} done; whether it \
+				 is for more, only the person can say: before you go by it \
+				 again, ask them whether it still stands; they end it in the \
+				 view",
+				names.join(", "),
+				if names.len() == 1 { "is" } else { "are" }
 			)
 		};
 		format!(

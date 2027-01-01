@@ -379,7 +379,11 @@ impl Running {
 			project,
 			commit: sent,
 			folder,
-			subject: plan.subject.to_string(),
+			// An older foreman there needs some words.
+			subject: plan
+				.subject
+				.as_ref()
+				.map_or_else(|| "no piece".to_owned(), ToString::to_string),
 			// An own step is known only here, and to an older foreman there not
 			// even that there are any.
 			kind: match plan.kind {
@@ -825,13 +829,10 @@ pub fn take_up(home: &Path, id: i64) -> Result<i32> {
 	let mut computers = settings.computers.iter();
 	let computer = computers.find(|it| it.name == job.host).cloned();
 	let log = home.join(format!(".claude/foreman/logs/{id}.log"));
-	let Some(subject) = job.subject.clone() else {
-		return refused("the job is for no piece and no wave");
-	};
 	let count = usize::try_from(job.steps.max(1)).unwrap_or(1);
 	let plan = Plan {
 		project: job.project.clone(),
-		subject,
+		subject: job.subject.clone(),
 		kind: job.kind,
 		part: job.part.clone(),
 		// Only how many they are is of use now.

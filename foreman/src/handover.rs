@@ -222,7 +222,8 @@ pub fn keep(
 /// let go. Gives the exit code.
 ///
 /// # Errors
-/// That there are no notes, or no such job of this project, or that it is over.
+/// That there are no notes, or no such job of this project, that it is over, or
+/// that it is for no piece and no wave.
 pub fn hand(
 	store: &mut Store,
 	(home, here): (&Path, &Path),
@@ -244,6 +245,15 @@ pub fn hand(
 		return refused(format!(
 			"job {id} is over already, and nothing was handed over: {how}. \
 			 foreman wait {id} gives its result"
+		));
+	}
+	// See `keep`: the notes would be lost without a word.
+	if job.subject.is_none() {
+		drop(write);
+		return refused(format!(
+			"job {id} is for no piece and no wave, so nobody coordinates it or \
+			 would be given the notes. It goes on as it is: foreman wait {id} \
+			 gives its result"
 		));
 	}
 	keep(&write, &job, Some(&given), Moment::now())?;

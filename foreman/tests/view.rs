@@ -761,6 +761,32 @@ fn what_happened_is_read_whole() {
 	shown.quit();
 }
 
+/// An approval may be for more than it names, which the view cannot know: it
+/// says what is done, and not that this is all.
+#[test]
+fn an_approval_says_what_is_done_of_it_and_not_that_it_is_all() {
+	let project = Project::at_work();
+	let mut store = project.ground.store();
+	let write = store.write().expect("it writes");
+	write
+		.execute(
+			"INSERT INTO approvals (project, decision, session, question,
+				answer, given_at, marked_at)
+			 VALUES (?1, 'D-1', 'one', 'Build W-01 to the last one?', 'Yes',
+				1, 1)",
+			[project.ground.project()],
+		)
+		.expect("it is written");
+	write.commit().expect("it is kept");
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("Refund window");
+	shown.press("e");
+	shown.see("Build W-01 to the last one?");
+	shown.see("done so far, and only you can say if it is for more: W-01");
+	assert!(!shown.text().contains("all it names"), "{}", shown.text());
+	shown.quit();
+}
+
 /// Everywhere a row had no room for its text, that was not to be read.
 #[test]
 fn whatever_is_cut_opens_whole() {

@@ -274,7 +274,7 @@ also prints the log's last 40 lines.
   result reads "code not confirmed",** unless the command prints `foreman-code: <commit or tree>`
   there, since the code on the other computer may be other than the code here.
 - **A place in line outlives its agent.** If a waiting job's process ends, its place is kept for
-  15 minutes for the same command of the same piece.
+  15 minutes for the same command of the same piece in the same worktree: another has other code.
 - Claude runs a job in the background, and Claude Code wakes the agent when it ends. Nothing
   polls.
 - **Reviewers build too.** Their plugin needs to know nothing of this: the person's own
@@ -368,6 +368,9 @@ done     not shown: 14
   when; the orchestrator cannot write or change them. Only one given by the person can be marked.
   It stands until the person ends it in the view with `e`, where the standing ones are listed
   under `s`.
+- **Where everything known of what a standing approval is for is done,** the page and the view say
+  what that is. They never say that this is all: "W-01 to W-04" names two pieces and means more, and
+  no list of words finds every such wording. Whether it is for more, only the person can say.
 - With the link to the ledger off, the page says that it shows no approvals.
 
 ## Context and compaction

@@ -59,6 +59,9 @@ After a change to the program, `./check.sh` in `foreman/`.
 - An agent compacts about 33,000 tokens before its `autoCompactWindow`: with 100,000 at about 67k, with 120,000 at about 87k, tried
   with real agents. For the session, `$.session.usage({ breakdown: 'summary' })` gives the threshold itself, and `reserveOf` takes the
   difference from there.
+- What Claude Code keeps of a session in the background is in `~/.claude/jobs/<id>/state.json`, which it documents nowhere. `inFlight.tasks`
+  counts what the session started and what still runs. `fan` names such things, and may also have some that are over, mostly with a `doneAt`. So
+  `own::left` names what runs only where as many without a `doneAt` are left as `inFlight` counts.
 - A type of agent that is registered during a turn can be started only from the next one on. So the workers are registered at the
   start, and `agent.offer` hides them until the session coordinates work.
 - `$.session.append` with an `agentId` puts a line into a running agent's conversation, behind its next tool result, and the session

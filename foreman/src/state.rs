@@ -215,7 +215,7 @@ impl State {
 	pub fn waits_for(&self, job: &Job) -> String {
 		if self.left_line.contains(&job.id) {
 			return "but its command has ended: its place is kept for up to 15 \
-			        minutes, for the same command"
+			        minutes, for the same command in the same worktree"
 				.into();
 		}
 		crate::line::waits_for(job, &self.jobs, &self.settings)

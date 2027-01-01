@@ -294,6 +294,12 @@ fn transcript_of(home: &Path, session: &str) -> Option<PathBuf> {
 }
 
 impl Worker {
+	/// It as a message names it: `The worker 3 "build" on W-12`.
+	fn called(&self) -> String {
+		let on = self.piece.map(|id| format!(" on {id}")).unwrap_or_default();
+		format!("The worker {} \"{}\"{on}", self.id, self.name)
+	}
+
 	/// The number of its process.
 	#[must_use]
 	pub fn pid(&self) -> Option<u32> {
@@ -881,6 +887,9 @@ pub fn news(
 	settings: &Settings,
 	now: Moment,
 ) -> Result<Vec<String>> {
+	// First, since who is told so need not hear the same as a silence.
+	let mut news =
+		left_running(write, (project, session), home, settings, now)?;
 	let mut asked = write.prepare(&format!(
 		"SELECT {WORKER} FROM workers WHERE project = ?1 AND session = ?2
 			AND ((ended_at IS NOT NULL AND told_at IS NULL AND NOT {})
@@ -896,10 +905,8 @@ pub fn news(
 	))?;
 	let rows = asked.query_map([project, session], worker_of)?;
 	let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-	let mut news = Vec::new();
 	for it in all {
-		let on = it.piece.map(|id| format!(" on {id}")).unwrap_or_default();
-		let who = format!("The worker {} \"{}\"{on}", it.id, it.name);
+		let who = it.called();
 		if let Some(own) = &it.own
 			&& let Some(words) =
 				own_news(write, (home, project), (&it, own), &who, now)?
@@ -956,14 +963,57 @@ pub fn news(
 				let pid = pid.map_or_else(String::new, |it| format!(" {it}"));
 				format!(", though its process{pid} is there")
 			};
-			news.push(format!(
-				"{who} has given no sign for {quiet}{process}. See whether it \
-				 still works.{known}"
-			));
+			news.push(if let Some(left) = own::left(home, &it) {
+				let advice = own::left_advice(flow::is_at_step(write, it.id)?);
+				let left = left.words(now);
+				format!(
+					"{who} has given no sign for {quiet}. It {left}. {advice}"
+				)
+			} else {
+				format!(
+					"{who} has given no sign for {quiet}{process}. See whether \
+					 it still works.{known}"
+				)
+			});
 			write.execute(
 				"UPDATE workers SET silence_told_at = ?2 WHERE id = ?1",
 				params![it.id, now.0],
 			)?;
+		}
+	}
+	Ok(news)
+}
+
+/// What a session is told, once for each time, of its workers that said how their
+/// work went and left something running: a step that waits for what was forgotten
+/// would else stand still without a word.
+fn left_running(
+	write: &Connection,
+	(project, session): (&str, &str),
+	home: &Path,
+	settings: &Settings,
+	now: Moment,
+) -> Result<Vec<String>> {
+	let mut news = Vec::new();
+	let mut all = open(write, project)?;
+	all.retain(|it| it.session == session);
+	for it in all {
+		let left = own::left(home, &it).filter(|left| left.is_due(now));
+		let Some(left) = left else { continue };
+		let is_first = write.execute(
+			"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
+			[session, &left.mark(&it)],
+		)? > 0;
+		if is_first {
+			let advice = own::left_advice(flow::is_at_step(write, it.id)?);
+			let (who, left) = (it.called(), left.words(now));
+			news.push(format!("{who} {left}. {advice}"));
+			if now.seconds_since(it.seen_at) / 60 >= settings.silent_minutes {
+				write.execute(
+					"UPDATE workers SET silence_told_at = ?2 WHERE id = ?1",
+					params![it.id, now.0],
+				)?;
+			}
 		}
 	}
 	Ok(news)

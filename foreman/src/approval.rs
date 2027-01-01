@@ -27,17 +27,18 @@ pub struct Approval {
 	pub answer: String,
 	/// When they gave it.
 	pub given_at: Moment,
-	/// What it names or was given for, where all of that is done: it may stand
-	/// for nothing any more, which only the person can say. Empty where
-	/// something is open, or it names nothing that is known.
+	/// What it names or was given for, where all that is known of that is done:
+	/// it may stand for nothing any more. Or it is for more than it names, such
+	/// as what lies between two pieces, which only the person can say. Empty
+	/// where something is open, or it names nothing that is known.
 	pub is_done: Vec<String>,
 }
 
 impl Approval {
-	/// Finds out whether all is done that it was given for: the pieces, the
-	/// rows of the plan and their tickets that its question or its answer names,
-	/// and the pieces and rows that waited for it. A ticket of `bd` that no row
-	/// has counts as the tracker knows it.
+	/// Finds out whether all is done that is known of what it is for: the
+	/// pieces, the rows of the plan and their tickets that its question or its
+	/// answer names, and the pieces and rows that waited for it. A ticket of `bd`
+	/// that no row has counts as the tracker knows it.
 	pub(crate) fn weigh(&mut self, pieces: &[Piece], plan: Option<&Look>) {
 		let text = format!("{} {}", self.question, self.answer);
 		let is_part =

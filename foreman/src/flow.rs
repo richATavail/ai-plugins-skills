@@ -1777,13 +1777,19 @@ fn verdict(report: &str) -> Outcome {
 /// [`verdict`], for here such a word may stand in the question itself: as one
 /// of its choices, `- failed`, quoted, or asked for, `failed?`.
 pub(crate) fn has_said_how(report: &str) -> bool {
+	said_how(report).is_some()
+}
+
+/// The word itself that [`has_said_how`] looks for.
+pub(crate) fn said_how(report: &str) -> Option<&'static str> {
 	let last = report.trim_end().lines().next_back().unwrap_or_default();
 	let marks = ['*', '_', '`'];
 	let word = last
 		.trim()
 		.trim_start_matches(marks)
 		.trim_end_matches(|it| marks.contains(&it) || matches!(it, '.' | '!'));
-	["passed", "failed"].contains(&&*word.to_lowercase())
+	let word = word.to_lowercase();
+	["passed", "failed"].into_iter().find(|it| *it == word)
 }
 
 /// Whether a worker does a step of a workflow, by what it was told last, and not

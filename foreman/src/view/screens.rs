@@ -2848,7 +2848,11 @@ fn happened(control: &Control, found: &Found, room: Room) -> Vec<Band> {
 			let time = it.given_at.label(state.now);
 			let done = (!it.is_done.is_empty()).then(|| {
 				let names = it.is_done.join(", ");
-				let words = format!("        all it names is done: {names}");
+				// The names last: a narrow window cuts the end.
+				let words = format!(
+					"        done so far, and only you can say if it is for \
+					 more: {names}"
+				);
 				Row::of(&key, vec![part(words, &[Tag::Waiting])], Vec::new())
 			});
 			let mut rows = vec![

@@ -28,7 +28,7 @@ use crate::{
 	piece::{Piece, PieceId, Subject},
 	settings::Settings,
 	store::Store,
-	text::{Moment, clip, line},
+	text::{Moment, clip, lasting, line},
 	trouble::{Result, refused},
 };
 
@@ -65,6 +65,10 @@ const IDLE_MS: i64 = 10 * 60 * 1000;
 /// never said how that went: Claude Code calls it working, and it might still be
 /// about to begin with something.
 const SILENT_END_MS: i64 = 5 * 60 * 1000;
+
+/// How long after its last words one is told of that left something running: most
+/// of that ends by itself before.
+const LEFT_MS: i64 = 60 * 1000;
 
 /// For how long after its beginning one is put into the topic of the ledger that
 /// whoever started it is in: it is there only from its first prompt on.
@@ -1150,6 +1154,120 @@ fn may_be_over(state: &str, known: &Value) -> bool {
 		}
 		_ => false,
 	}
+}
+
+/// What one left running that said how its work went and has ended its turn. It
+/// may work, as a build does, or wait for input that never comes: nothing tells
+/// the two apart for certain, so nothing here ends by it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Left {
+	/// The word that it ended with.
+	how: &'static str,
+	/// When it said that, where its conversation has it.
+	said_at: Option<Moment>,
+	/// How many things of it run.
+	count: usize,
+	/// What they are and since when, where that is known of each.
+	what: Vec<(String, Option<Moment>)>,
+}
+
+impl Left {
+	/// Under which name it is noted that a session was told of it: another for
+	/// each time that the worker ended its turn.
+	pub(super) fn mark(&self, worker: &Worker) -> String {
+		let turn = || worker.own.as_ref().map_or(0, |own| own.turn);
+		let end = self.said_at.map_or_else(turn, |it| it.0);
+		format!("left {} {end}", worker.id)
+	}
+
+	/// Whether it is long enough ago to speak of it.
+	pub(super) fn is_due(&self, now: Moment) -> bool {
+		self.said_at.is_none_or(|at| now.0 - at.0 >= LEFT_MS)
+	}
+
+	/// The facts, to go on after who it is: `ended with passed, and something that
+	/// it started still runs: "cat > notes.txt", for 16 min`.
+	pub(super) fn words(&self, now: Moment) -> String {
+		let runs = if self.count == 1 {
+			"something that it started still runs".to_owned()
+		} else {
+			format!("{} things that it started still run", self.count)
+		};
+		let what: Vec<String> = self
+			.what
+			.iter()
+			.map(|(label, since)| {
+				let since = since.map(|at| lasting(now.seconds_since(at)));
+				let since =
+					since.map_or_else(String::new, |it| format!(", for {it}"));
+				format!("\"{label}\"{since}")
+			})
+			.collect();
+		let colon = if what.is_empty() { "" } else { ": " };
+		let what = what.join("; ");
+		format!("ended with {}, and {runs}{colon}{what}", self.how)
+	}
+}
+
+/// What can be done about that, for whoever coordinates.
+pub(super) fn left_advice(is_at_step: bool) -> String {
+	let (goes_on, stops) = if is_at_step {
+		(
+			"Its step goes on",
+			"Stopping the worker counts its step as stopped; go_on with the \
+			 next step then goes past it",
+		)
+	} else {
+		(
+			"It counts as at work",
+			"Or stop the worker, whose conversation stays",
+		)
+	};
+	format!(
+		"{goes_on} until that has ended: foreman cannot tell work from waiting, \
+		 and ends neither. If it works, leave it. If it was forgotten, such as \
+		 one that waits for input, end that command alone; the worker is then \
+		 woken and says once more how it ended. {stops}."
+	)
+}
+
+/// What one left running, where it said how its work went and has nothing more to
+/// do but that. `None` for one that waits for the person, who is told of as such.
+pub(super) fn left(home: &Path, worker: &Worker) -> Option<Left> {
+	/// How much of what runs is shown, in columns.
+	const SHOWN: usize = 120;
+	let own = worker.own.as_ref().filter(|it| it.does == Does::Works)?;
+	let known = kept(home, &own.job);
+	let count = known["inFlight"]["tasks"].as_u64().filter(|it| *it > 0)?;
+	let is_to_hear = known["inFlight"]["queued"].as_u64() > Some(0);
+	if is_to_hear || known["tempo"] == "active" {
+		return None;
+	}
+	let (report, said_at) = worker.end_of_turn(home)?;
+	let how = flow::said_how(&report)?;
+	let count = usize::try_from(count).unwrap_or(usize::MAX);
+	// What is over may stand there too, and not always with its end: so they are
+	// named only where they are as many as run.
+	let what: Vec<_> = known["fan"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter(|it| it["doneAt"].is_null())
+		.filter_map(|it| {
+			let label = clip(&line(it["label"].as_str()?), SHOWN);
+			Some((label, it["startedAt"].as_i64().map(Moment)))
+		})
+		.collect();
+	Some(Left {
+		how,
+		said_at,
+		count,
+		what: if what.len() == count {
+			what
+		} else {
+			Vec::new()
+		},
+	})
 }
 
 /// Brings what is known of these up to date by what Claude Code says; without an
