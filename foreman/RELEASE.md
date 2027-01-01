@@ -2,6 +2,10 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.3**
+
+- **Close views that you opened before foreman 0.5.0 and never closed.** One in which the ledger or a review was opened, and left open, holds more memory by the hour: one had reached 12 GB after five days. Later versions do not do that.
+
 **New in 0.14.2**
 
 - **It comes with ledger-pane 3.15.2.** Claude now sends the notification that a decision waits, since those that the plugin sent did not reach the phone. Your questions in the ledger go only to a session that you use, and no longer to a worker in the background. What such a worker is told to do is no longer recorded as your answer to a decision. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#being-told-on-your-phone).
