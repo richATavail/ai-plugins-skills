@@ -879,8 +879,14 @@ pub fn take_up(home: &Path, id: i64) -> Result<i32> {
 }
 
 impl Running {
-	/// One that only follows a job on another computer.
-	fn afar(home: &Path, store: Store, job: &job::Job, mark: String) -> Self {
+	/// One that only follows a job on another computer; the tests have it
+	/// stand for others too.
+	pub(super) fn afar(
+		home: &Path,
+		store: Store,
+		job: &job::Job,
+		mark: String,
+	) -> Self {
 		Self {
 			store,
 			home: home.to_owned(),
@@ -896,6 +902,8 @@ impl Running {
 			most_bytes: job.most_bytes,
 			most: Duration::from_secs(job.most_seconds),
 			share: 0,
+			left_to: Vec::new(),
+			is_unsettled: false,
 			peak: job.peak,
 			cpu_before: 0,
 			cpu_ms: 0,

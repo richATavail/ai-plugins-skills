@@ -257,7 +257,8 @@ pub struct Job {
 	pub steps: u64,
 	/// How many of them are over.
 	pub steps_done: u64,
-	/// When the person asked to stop it.
+	/// When the person or a session asked to stop it, or its own runner claimed
+	/// that it is the one to end for want of memory.
 	pub stop_asked_at: Option<Moment>,
 	/// What it ended with.
 	pub exit: Option<i32>,

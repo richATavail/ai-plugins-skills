@@ -295,9 +295,10 @@ also prints the log's last 40 lines.
   measures. Only build servers that the person names go on (`leaves_running`: `sccache`, `ccache` and
   `watchman` to begin with), and none of a `break` job.
 - **The limits need no record.** While the record cannot be written, each job is still held to its
-  own limit and to the whole share. When less than a twelfth of the computer's memory is left, a
-  `break` job is ended at once, and else the one furthest over what it expected. A job that has
-  printed 2 GB is ended.
+  own limit and to the whole share. When less than a twelfth of the computer's memory is left, one
+  job is ended: a `break` job first, and else the one furthest over what it expected. Its runner
+  claims that in the record, so that no other ends too; without the record, a `break` job is
+  ended, and each other one over what it expected. A job that has printed 2 GB is ended.
 - **A job starts only once it is known** to the record and to a guard, a small process that ends it if
   the runner is killed.
 - **Where a `break` job was the last to run,** its worktree may still hold the fault. The piece says
