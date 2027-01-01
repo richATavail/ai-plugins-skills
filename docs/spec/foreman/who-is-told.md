@@ -5,7 +5,8 @@ otherwise, the program is wrong until the rule is changed.
 
 It covers what foreman says without being asked: to whom, by which way, when, and how often. When work is over, and how it ended, is in [Who
 is at work, and when something is over](at-work-and-over.md); who holds a folder and which step comes next, in [Folders and
-steps](folders-and-steps.md). What an answer to a question holds, what the screens look like, and what the line lets begin come later.
+steps](folders-and-steps.md). What an answer or a refusal holds, what the state page and the screens look like, and what the line lets begin
+come later.
 
 ## The idea
 
@@ -16,124 +17,150 @@ treating the message as the thing that is kept. So:
 2. **A message is made at the moment in which it can be given**, from what holds then. It is never made ahead and laid aside.
 3. **Told is what was received**, not what was made.
 
-From this it follows by itself that nothing is lost when a chat is closed, that nobody reads what stopped being true an hour ago, and that
-the one who takes work over hears what the one before did not.
+From this it follows by itself that nothing is lost when a chat is closed, and that nobody reads what stopped being true an hour ago.
 
 ## Words
 
+Whoever coordinates, and all words on who is at work, are as in the two parts before this one.
+
 | Word | Meaning |
 | --- | --- |
-| **Whoever coordinates** | The session that has the work in hand. It is always one, or nobody. |
+| **Event** | A fact that happened: something ended, stopped, landed, was answered. It stays true. |
+| **State** | A fact that holds for a time: silent, waits, stands still, a limit is nearly used up. Each time it begins anew it is another fact, and so is each further mark of something that grows. |
 | **Due** | A fact that somebody is to hear of, and has not received. |
 | **Received** | The host took the message over for that session, or the line stands in that chat. |
 | **To wake** | To begin a turn in a session that stands still. All that the session knows is read again for it, and is paid for. |
 | **To go along** | To be given together with something that comes anyway: the person's next prompt, or a message that wakes. |
-| **Line in the chat** | Words for the person that stand in the chat. They cost no turn, and Claude does not read them. |
+| **Line** | Words for the person that stand in a chat. They cost no turn, and Claude does not read them. |
 | **Of others** | Words that foreman passes on and did not write: notes, reports, findings, output. |
+
+## Who hears it
+
+| The fact is about | Who hears it |
+| --- | --- |
+| a piece, or a job, an agent or a worker for it | whoever coordinates that piece. Where no session does that hears, that is the person |
+| a job, an agent or a worker for no piece | the session that asked for it, or the one that took its work over. Where that one is over or unheard, the person |
+| a session itself: its context, its limit, its own timed note | that session |
+| the whole computer, the account, or foreman itself | the person, and each session that coordinates something where it says so below |
+
+A line for the person stands in the chat of that work. Is that one closed, it stands in the chat of the same project in which they wrote
+last; is none of that project open, in the next one that opens there. What is about the whole computer stands in the chat in which they
+wrote last, whatever its project. In the view each of these stands as waiting for the person from the beginning.
 
 ## The ways
 
 | Way | For | Costs |
 | --- | --- | --- |
-| **Waking** | whoever coordinates, where something is to be done that does not wait | a turn |
-| **Going along** | whoever coordinates, everything else | the words |
-| **Beside an answer** | whoever just called foreman, or ran a command with it: what belongs to that call | the words |
-| **Into the work of a helper** | an agent or a worker: its task, the rules for its work, a reminder to keep its notes | the words, in each of them |
-| **Line in the chat** | the person, for what only they can do | nothing |
-| **The phone** | the person, only for what waits for them, and only while they have it switched on | a turn of the session that sends it |
+| **Waking** | a session, by TLD-10 | a turn |
+| **Going along** | a session, everything else | the words |
+| **Line** | the person | nothing |
+| **The phone** | the person, only for what waits for them, and only while they have it switched on | a turn of the session that sends it, since foreman cannot |
 | **State page and view** | whoever looks: everything that is so at this moment | nothing |
 
-What stands on the state page or in the view alone counts as said to nobody.
+What stands on the state page or in the view alone counts as said to nobody. Two more ways belong to a call and not to a fact, and are not
+in the table below: what foreman adds to an answer or a refusal, or says to whoever runs a command with it; and what it puts into the work
+of a helper, as rules, earlier notes, or a reminder to keep its own.
 
 ## What is told, and how
 
-| | Fact | Who hears it | How |
-| --- | --- | --- | --- |
-| | **Work is over or stands still** | | |
-| 1 | a piece is ready to merge | whoever coordinates | wakes |
-| 2 | a workflow stopped, with what was found | whoever coordinates | wakes |
-| 3 | a workflow stands still, and nothing will end that by itself (FLD-6) | whoever coordinates | wakes |
-| 4 | a workflow waits for something that ends by itself: a usage limit, a budget that starts anew, somebody at work in its folder | whoever coordinates | goes along |
-| 5 | a job is over that was handed over, or that nobody waits for any more | whoever coordinates | wakes |
-| 6 | a worker is over that no workflow speaks for | whoever coordinates | wakes |
-| 7 | an agent or a worker is silent | whoever coordinates | wakes |
-| 8 | something was left running, and foreman ended it or may not end it | whoever coordinates | goes along; wakes where it holds up a step |
-| | **The person did something** | | |
-| 9 | they gave the work to another session | both sessions | wakes |
-| 10 | they stopped a job, an agent or a worker | whoever coordinates | wakes |
-| 11 | they wrote on a flag, or changed a release that is under way | whoever coordinates | wakes |
-| 12 | they answered what an earlier session had asked | whoever coordinates | wakes |
-| | **Time and limits** | | |
-| 13 | the usage limit that cut the session off has started anew; or the time came that the session itself had set | that session, or who took over | wakes |
-| 14 | a usage limit is nearly used up | each session that coordinates, with what it has at work | wakes where something of it is at work or not committed, else goes along |
-| 15 | the budget is reached | the person: a line in the chat they wrote in last. Whoever coordinates | the line; goes along |
-| | **Good to know** | | |
-| 16 | something landed: which rows and tickets that closes, what is ready next, what it lacked | whoever coordinates | goes along |
-| 17 | the main branch lost what had landed | whoever coordinates | wakes |
-| 18 | a step was passed over, quick checks are missing, a job in the line is for old code, somebody began beside a job | whoever coordinates | beside the answer, where a call of theirs led to it; else goes along |
-| 19 | the session's own context grows; an agent was compacted again and again | whoever coordinates | goes along |
-| | **Only the person can do something** | | |
-| 20 | a worker waits for their answer or permission | the person | line, and the phone. Whoever coordinates: goes along, as nothing to do for them |
-| 21 | the chat has to load foreman again, or foreman has to be updated; a mistake in the settings | the person | line |
-| 22 | foreman cannot look any more (TLD-12) | the person, and whoever coordinates | line, and wakes |
+"Session" stands for the session that hears it by the table above. Where the person is the one who hears it, it is a line.
+
+| | Fact | How |
+| --- | --- | --- |
+| | **Work is over or stands still** | |
+| 1 | a piece is ready to merge | wakes |
+| 2 | a workflow stopped, with what was found; a check failed that no step of it speaks of; a result was put right later (STP-1) | wakes |
+| 3 | a step cannot begin or end, and nothing will change that by itself (FLD-6); somebody is at work in a folder that another holds (FLD-3) | wakes |
+| 4 | a workflow waits for what ends by itself: a usage limit, a budget, somebody at work in its folder | session: goes along. Person: a line, where it is a limit or a budget, with when it goes on |
+| 5 | jobs are over that were handed over, or that nobody waits for any more (TLD-5) | wakes |
+| 6 | a worker is over that no workflow speaks for, with what was kept for it and did not reach it (END-32) | wakes |
+| 7 | an agent or a worker is silent | wakes |
+| 8 | something was left running, and foreman ended it, or may not end it | goes along; by number 3 where it holds up a step |
+| | **The person did something** | |
+| 9 | they gave the work to another session | both are woken: the one before, to stop; the one that has it now, with the state page and what is due |
+| 10 | they stopped a job, an agent or a worker | wakes |
+| 11 | they wrote on a flag, or changed a release that is under way | wakes |
+| 12 | they answered what an earlier session had asked | wakes |
+| | **Time, limits, and the session itself** | |
+| 13 | the usage limit that cut the session off has started anew; or the time came that it had set itself | wakes |
+| 14 | a usage limit is nearly used up | each session that coordinates: wakes where something of it is at work or not committed, else goes along |
+| 15 | the budget is reached | person: a line, with the amount and with what stands still for it. Each session that coordinates: goes along, without the amount |
+| 16 | the compaction that the session asked for is done, or was not done | wakes, with the state page where it was done. Could only the person do it: a line too |
+| 17 | the session's context passed a mark; an agent was compacted again and again | goes along |
+| | **Good to know** | |
+| 18 | something landed: which rows and tickets that closes, what is ready next, what it lacked, what the person wants done after each landing, which of their questions wait | goes along |
+| 19 | the main branch lost what had landed | wakes |
+| 20 | a step was passed over, quick checks are missing, a job in the line is for old code | goes along, and not where the answer to a call said it already |
+| | **Only the person can do something** | |
+| 21 | a worker waits for their answer or permission | person: a line. Session: where the phone is switched on it is woken, to send it there; else goes along, as nothing to do for it |
+| 22 | a chat has to load foreman again, foreman has to be updated, or there is a mistake in the settings | person: a line |
+| 23 | foreman cannot look any more (TLD-12) | person: a line. Session: wakes |
 
 ## Rules
 
 ### Facts and messages
 
-**TLD-1** A message is made when it can be given, from what holds at that moment. What was due and no longer holds is not said: who was
-silent and moves again, who waited and got an answer, a job that waited and now runs.
+**TLD-1** A message is made when it can be given, from what holds at that moment. An event that is due is always said. A state that is due
+is said only while it holds: not of whom was silent and moves again, who waited and got an answer, or a job that waited and now runs.
 *Why:* a turn may last an hour. Words from its beginning are then false, and one of them may advise to stop what has begun since.
 
-**TLD-2** A fact stays due until the message was received. A chat that closes, is compacted or reloaded, or a program that breaks in
-between, changes nothing in that. That somebody hears a thing twice after such a break is accepted; that nobody hears it is not.
+**TLD-2** A fact stays due until the message with it was received. A chat that closes, is compacted or reloaded, or a program that breaks in
+between, changes nothing in that. That somebody hears a thing twice after such a break is accepted; that nobody hears it is not. What an
+older foreman marked as told was perhaps only made: if it still holds and something is still to be done, it is due.
 *Why:* a thing told twice costs a few words. A stopped workflow that nobody hears of stands still until somebody happens to look.
 
-**TLD-3** Each fact is told once to each who is to hear it. It is told again only where it changed so that something else is to be done.
-*Why:* who hears the same thing three times stops reading.
+**TLD-3** Each fact is told once to each who is to hear it. Whoever takes work over hears of what stands open from the state page, also what
+the one before had received, and besides it what is still due.
+*Why:* who hears the same thing three times stops reading. But that somebody else was told helps nobody who comes after them.
 
-**TLD-4** Of facts that belong together, only the widest is told: of the workflow and not of its steps, of the worker and not of the jobs it
-ran and reported on, of the group of jobs that were handed over together and not of each. What the narrower ones add goes into that one
-message. This is decided in one place for all of them.
-*Why:* otherwise two messages on one thing ask for two things to be done, and each new kind of message needs exceptions in all others.
+**TLD-4** Of facts that belong together only the widest is told, and it holds what the narrower ones add: the workflow speaks for its steps,
+with their workers and jobs; the worker or agent for the jobs it ran and reported on. This is decided in one place for all of them. While a
+workflow goes, only it speaks of its piece, besides what the person did and numbers 3 and 7; all else on that piece stays due until the
+workflow is over or stops, and then goes by TLD-1.
+*Why:* two messages on one thing ask for two things to be done, and whoever is told of a single result acts on it, which would be a second
+hand in the folder.
 
-**TLD-5** While a workflow has a piece in hand, whoever coordinates hears of that piece only what the workflow says, what the person did,
-and what is silent or holds it up. All else stays due until the workflow is over or stops, and is then judged anew by TLD-1.
-*Why:* whoever is told of a result acts on it, and that would be a second hand in the folder.
+**TLD-5** Jobs that were handed over for one piece are told of together, once none of them goes on; but one that did not pass, at once. Any
+other job is told of when nobody waits for it any more: whoever ran it is over and said nothing of it, or has not asked for the result for
+the time *asking*. Not told of are a job that a reviewer ran, and one that passed after its piece had landed.
+*Why:* three that passed need one answer and not three. But the failed quick check makes the two hours of the full one worthless, and who
+hears of it at once can stop that.
 
 ### Who hears it
 
-**TLD-6** What concerns a piece, or a job for it, is told to whoever coordinates that piece, and to no other session. Does nobody coordinate
-it, it stays due, and the view shows the person that it waits for somebody. Whoever takes the work over hears what is still due.
-*Why:* another session would act on work whose reasons it does not know.
+**TLD-6** A fact is told to the one that the table above names, and to no other session. Where that is the person, since no session hears,
+it stays due besides for the session that takes the work over.
+*Why:* another session would act on work whose reasons it does not know. And nothing may stand still because a chat was closed.
 
 **TLD-7** Nobody is told of what they did themselves, or of what an agent or a worker already told them. Only what follows from it, and
 cannot be known to them, is said.
 *Why:* a session that stopped five jobs knows that they are stopped.
 
-**TLD-8** What only the person can do is told to the person, in words that say what to do. Whoever coordinates hears of it only so far as it
-explains why something waits. What a session can do is not handed to the person.
+**TLD-8** What only the person can do is told to the person, in words that say what to do. A session hears of it only so far as it explains
+why something waits, or has to send it on. What a session can do is not handed to the person.
 *Why:* a session that is told "this is not yours" has paid for a turn in which it can do nothing, while the one who could does not know.
 
-**TLD-9** No message holds names, paths, titles or figures of another project, or what programs outside foreman hold of the computer. Nor
-does it hold figures from which that can be worked out. A job that waits says what it needs and which kind of room it waits for. It does not
-say how much is free.
-*Why:* projects of one person can belong to different people. What is free of a whole, together with a need, tells what the others take.
+**TLD-9** No message to a session holds names, paths, titles or figures of another project, a sum in which these are, or how much of the
+computer is free or taken. A job that waits says what it needs and which kind of room it waits for; that there is not enough room can be
+seen from that, and is accepted. How much of a usage limit is used is said, since Claude Code says it to each session itself.
+*Why:* projects of one person can belong to different people. What is free of a whole, or a sum over all, tells what the others take.
 
 ### When it wakes
 
-**TLD-10** A session is woken only for what it can act on now and what gets worse or stands still while it waits. All else goes along. What
-goes along and was not taken along for a day does not wake for that.
+**TLD-10** A session is woken only where both are so: it can do something now, and something stands still or gets worse until it does.
+Everything else goes along. A new kind of message is sorted by this, and is added to the table.
 *Why:* each waking reads the whole context again. Ten small ones cost more than the work they are on.
 
-**TLD-11** All that is due for a session is given at once, and not while a turn runs or a compaction is under way. First comes what is to be
-done, and then what is only good to know.
+**TLD-11** What is due for a session is given together, and not while a turn runs or a compaction is under way: first what wakes, in the
+order in which it happened, then what goes along.
 *Why:* each by itself would be a turn of its own.
 
-**TLD-12** Cannot foreman look for a minute, it says so once, with the reason and with what to do: to the person, and to whoever
-coordinates, as no message will come now and a session may be waiting for one. Once it can look again, that is said too, with all that
-became due.
-*Why:* silence then looks as if all were well.
+**TLD-12** Did every look of a chat fail for the time *cannot look*, the chat itself says so once, with the reason and with what to do: a
+line, and, if it coordinated at its last look that did not fail, a message that no others will come, and that it has to see to its jobs
+itself. The chat remembers by itself that it said this; after a reload it may say it again. Once it can look again, that goes along with
+what became due. That a host or another computer does not answer is not meant; that is "not known" (END-13).
+*Why:* silence would look as if all were well, and a session may have ended its turn to wait for a message. The record cannot be asked then,
+so nothing of this may need it.
 
 ### What it says
 
@@ -141,10 +168,11 @@ became due.
 look anew just then, it says as of when it is so.
 *Why:* "is over" alone sends the reader off to find out what it means.
 
-**TLD-14** A message has a greatest length, and so has each part of it that is of others. Was something left out, it says so and where the
-whole stands. What is to be done is never what was left out. Texts that stand whole in another of the same message are given once.
-*Why:* nobody asked for it, so it must not fill the context of the one who reads it. Two notes of 2,000 words that are nearly the same were
-read twice in full.
+**TLD-14** A message has a greatest length, and so has each part of it that is of others; such a part is shortened, and then says so and
+where the whole stands. What foreman itself says of a fact is not shortened. Facts that no longer fit stay due and come with the next
+message. Texts that stand whole in another of the same message are given once. The state page is no message, and has limits of its own.
+*Why:* nobody asked for it, so it must not fill the context of the one who reads it. Two notes of 2,000 words that were nearly the same were
+once read in full, one after the other.
 
 **TLD-15** Words of others stand as theirs, with who said them, and approve nothing.
 *Why:* a finding or a note may ask for something, or come from a page that somebody else wrote.
@@ -153,21 +181,24 @@ read twice in full.
 and in the terminal agrees.
 *Why:* today a helper is told to hand over what takes more than five minutes, and is sent away after four.
 
-**TLD-17** After a compaction the state page is given first, and then what is due. What became due while the session was compacted is not
-lost, and is not in the page and in a message both.
+**TLD-17** After any compaction the session is given the state page, and then what is due; what the page says already is received with it. A
+compaction that the session did not ask for wakes nobody by itself.
 *Why:* the page replaces what was forgotten; the messages say what is new.
 
 ## Times and sizes
 
+Times count only while the computer is awake.
+
 | | How much | Whose to set |
 | --- | --- | --- |
 | **Cannot look**, before it is said | 1 minute | foreman |
+| **Asking:** whoever ran a job may still ask for its result | 5 minutes | foreman |
 | **One message**, all together | 16,000 characters, about 2,500 words | the person |
 | **One part of others** in it | 4,000 characters | the person |
 
 ## Not proven yet
 
 - Whether Claude Code says for certain that a message was received, and what it does with one that it took while it was closing.
-- That a line in the chat reaches a person in every place where Claude Code runs: terminal, desktop, Zed, phone.
-- A plugin cannot send to the phone itself. The session has to do it, which costs a turn. So number 20 wakes the session where the person
-  has the phone switched on.
+- That a line reaches a person, and stays, in every place where Claude Code runs: terminal, desktop, Zed, phone. In the terminal it stays in
+  the chat.
+- In which chat the person wrote last is known to foreman only for chats that have its plugin loaded.
