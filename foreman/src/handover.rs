@@ -326,6 +326,8 @@ struct Handed {
 	is_warned: bool,
 	/// The session that ordered the job, where it said so.
 	session: Option<String>,
+	/// The session that had it stopped, where one did and that is known.
+	stopped_by: Option<String>,
 }
 
 impl Handed {
@@ -354,7 +356,8 @@ fn untold(
 	let mut asked = read.prepare_cached(
 		"SELECT id, piece, wave, job, notes, only_failed, code, created_at,
 			warned_at IS NOT NULL, agent, name,
-			(SELECT session FROM jobs WHERE jobs.id = job)
+			(SELECT session FROM jobs WHERE jobs.id = job),
+			(SELECT stopped_by FROM jobs WHERE jobs.id = job)
 		 FROM handoffs WHERE project = ?1 AND told_at IS NULL
 			AND job IS NOT NULL ORDER BY id",
 	)?;
@@ -376,6 +379,7 @@ fn untold(
 			agent: row.get(9)?,
 			name: row.get(10)?,
 			session: row.get(11)?,
+			stopped_by: row.get(12)?,
 		})
 	})?;
 	let mut all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -461,14 +465,20 @@ pub fn news(
 	for it in all.iter().filter(|it| it.notes.is_empty()) {
 		let job = job::find(write, it.job)?;
 		let ran = it.worker(write, project)?;
-		if is_settled(write, project, it, &job)?
-			|| is_reported(write, home, (it, &job), ran.as_ref())?
-		{
+		// Another chat's worker reports there.
+		let own = ran.as_ref().filter(|it| it.session == session);
+		if is_settled(write, whose, (it, &job), own)? {
 			idle.push(it.id);
 		} else if !is_in_hand(write, project, &it.subject)?
 			&& is_left(it, &job, (&open, &workers, ran.as_ref()), now)
 		{
-			nobodys.push(it.id);
+			// Only now: whoever ran it may have been cut off before it could
+			// report.
+			if is_reported(write, home, (it, &job), own)? {
+				idle.push(it.id);
+			} else {
+				nobodys.push(it.id);
+			}
 		}
 	}
 	has_told(write, &idle, now)?;
@@ -506,21 +516,22 @@ pub fn news(
 
 /// Whether nothing can follow from a job that nobody left notes for, so that
 /// word of it would only have an agent started for nothing. What a reviewer ran
-/// went into its findings. What a session of the same work stopped is known
-/// there. And once the piece landed, only a failure that nobody could know of by
-/// then still matters.
+/// went into its findings. What this session or `own`, its worker that ran the
+/// job, had stopped is known there. And once the piece landed, only a failure
+/// that nobody could know of by then still matters.
 fn is_settled(
 	read: &Connection,
-	project: &str,
-	it: &Handed,
-	job: &job::Job,
+	(project, session): (&str, &str),
+	(it, job): (&Handed, &job::Job),
+	own: Option<&Worker>,
 ) -> Result<bool> {
 	let Some(ended_at) = job.ended_at else {
 		return Ok(false);
 	};
-	if reviews::is_in_copy(Path::new(&job.folder))
-		|| job.ended_by == Some(job::EndedBy::Session)
-	{
+	let is_known_there = it.stopped_by.as_deref().is_some_and(|by| {
+		by == session || own.is_some() && it.session.as_deref() == Some(by)
+	});
+	if reviews::is_in_copy(Path::new(&job.folder)) || is_known_there {
 		return Ok(true);
 	}
 	let landed = match &it.subject {
@@ -530,22 +541,25 @@ fn is_settled(
 	Ok(landed.is_some_and(|it| ended_at <= it.at || !wants_a_look(job)))
 }
 
-/// Whether a job ended while the worker or the agent that ran it was at work.
-/// That one could still see to it, and its report follows, so that the session
-/// needs no word of the job itself, now or later. Where it is not known who ran
-/// it, this says no.
+/// Whether the worker of this session or the agent of it that ran a job was at
+/// work as it ended, and has reported since: then the session needs no word of
+/// the job itself. To be asked once that one is over, for before that nobody
+/// knows whether it will report. Where anything of this is not known, this says
+/// no, and the job is told of.
 fn is_reported(
 	read: &Connection,
 	home: &Path,
 	(it, job): (&Handed, &job::Job),
-	ran: Option<&Worker>,
+	own: Option<&Worker>,
 ) -> Result<bool> {
 	let Some(ended_at) = job.ended_at else {
 		return Ok(false);
 	};
-	match (ran, &it.agent) {
-		(Some(worker), _) => Ok(worker.was_at_work(home, ended_at)),
-		(None, Some(agent)) => agent::was_at_work(read, agent, ended_at),
+	match (own, &it.agent) {
+		(Some(worker), _) => Ok(worker.has_reported_since(home, ended_at)),
+		(None, Some(agent)) => {
+			agent::has_reported_since(read, home, agent, (job.id, ended_at))
+		}
 		(None, None) => Ok(false),
 	}
 }

@@ -629,9 +629,13 @@ PRAGMA user_version = 19;
 	// What a review that was made left to be judged: how many findings, and what
 	// its reviewer concluded. Its result stays `failed`, as older programs take
 	// it, which know no other word for that.
+	//
+	// And the session that had a job stopped. Whoever does not know this leaves it
+	// empty, which counts as not known.
 	"
 ALTER TABLE flow_runs ADD COLUMN findings INTEGER;
 ALTER TABLE flow_runs ADD COLUMN concluded TEXT;
+ALTER TABLE jobs ADD COLUMN stopped_by TEXT;
 PRAGMA user_version = 20;
 ",
 ];

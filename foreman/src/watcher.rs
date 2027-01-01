@@ -20,6 +20,7 @@ use std::{
 };
 
 use rusqlite::{Connection, params};
+use serde_json::Value;
 
 use crate::{
 	handover,
@@ -379,8 +380,47 @@ const fn code_of(job: &Job) -> i32 {
 	}
 }
 
-/// What whoever watched is told of a job that is not over in time.
-fn not_yet(read: &Connection, job: &Job, most: Duration) -> Result<String> {
+/// How whoever ran a job is told that it was let go, after its number and how it
+/// stands.
+const LET_GO: &str = ", and goes on by itself.";
+
+/// Whether the transcript of an agent has that it was let go from this job, which
+/// it ran by that: as the result of a tool, and not as something it was told.
+/// Somebody who only asked for the result reads other words.
+pub(crate) fn has_let_go(transcript: &str, id: i64) -> bool {
+	let begins = format!("foreman: job {id}, ");
+	let is_it = |text: &str| {
+		text.lines()
+			.any(|it| it.starts_with(&begins) && it.contains(LET_GO))
+	};
+	transcript
+		.lines()
+		// Most of it is read no further than this.
+		.filter(|it| it.contains(&begins))
+		.filter_map(|it| serde_json::from_str::<Value>(it).ok())
+		.any(|entry| {
+			let parts = entry["message"]["content"].as_array();
+			// Only the result of a tool has any.
+			let mut results =
+				parts.into_iter().flatten().map(|it| &it["content"]);
+			results.any(|it| {
+				let mut texts = it
+					.as_array()
+					.into_iter()
+					.flatten()
+					.filter_map(|it| it["text"].as_str());
+				it.as_str().is_some_and(is_it) || texts.any(is_it)
+			})
+		})
+}
+
+/// What whoever watched is told of a job that is not over in time. `is_own` where
+/// they ran it.
+fn not_yet(
+	read: &Connection,
+	job: &Job,
+	(most, is_own): (Duration, bool),
+) -> Result<String> {
 	let id = job.id;
 	let how = if job.began_at.is_some() {
 		let usual = line::usual(read, &job.project, &job.command, &job.host)?;
@@ -395,8 +435,13 @@ fn not_yet(read: &Connection, job: &Job, most: Duration) -> Result<String> {
 	} else {
 		"still waits in line".to_owned()
 	};
+	let goes_on = if is_own {
+		LET_GO
+	} else {
+		", and still goes on by itself."
+	};
 	Ok(format!(
-		"foreman: job {id}, {}, {how}, and goes on by itself. This is no \
+		"foreman: job {id}, {}, {how}{goes_on} This is no \
 		 result, and the exit code {NOT_OVER} says so. Do not run it again.\n\
 		 - An agent that can end now does: write what the job is for, what \
 		 counts as passed and what comes next into a file, run foreman hand \
@@ -602,7 +647,7 @@ impl Watch {
 		{
 			// As it stands now.
 			let job = job::find(store.read(), id)?;
-			println!("{}", not_yet(store.read(), &job, most)?);
+			println!("{}", not_yet(store.read(), &job, (most, how.is_own))?);
 			return Ok(Some(NOT_OVER));
 		}
 		Ok(None)

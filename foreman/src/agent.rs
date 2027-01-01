@@ -8,12 +8,13 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
-	happened,
+	agent_notes, happened,
 	piece::{self, PieceId, Which},
 	session::Context,
 	settings::Settings,
 	text::{Moment, line, tokens},
 	trouble::Result,
+	watcher, worker,
 };
 
 /// An agent.
@@ -829,24 +830,39 @@ pub fn was_on(
 	)?)
 }
 
-/// Whether this agent was at work at a moment, and its session hears how it
-/// ended. Of one that went with its session nobody tells anything, and when it
-/// did so is not known.
+/// Whether an agent is over that ran this job, was at work at the moment that
+/// this ended, and has handed in since: its session heard from it what it made
+/// of that. Its transcript has to tell that it ran it and was at work, for
+/// another may have been on the piece, and one that is woken began long before.
 ///
 /// # Errors
-/// That it could not be read.
-pub(crate) fn was_at_work(
+/// That the record could not be read.
+pub(crate) fn has_reported_since(
 	read: &Connection,
+	home: &Path,
 	id: &str,
-	at: Moment,
+	(job, at): (i64, Moment),
 ) -> Result<bool> {
-	Ok(read.query_row(
-		"SELECT EXISTS (SELECT 1 FROM agents WHERE id = ?1 AND began_at <= ?2
-			AND (ended_at IS NULL
-				OR (ended_at >= ?2 AND ended_how IS NOT ?3)))",
-		params![id, at.0, WITH_SESSION],
-		|row| row.get(0),
-	)?)
+	let known: Option<(String, Option<String>)> = read
+		.query_row(
+			"SELECT session, transcript FROM agents WHERE id = ?1
+				AND ended_at IS NOT NULL AND ended_how = 'completed'
+				AND reported_at >= ?2",
+			params![id, at.0],
+			|row| Ok((row.get(0)?, row.get(1)?)),
+		)
+		.optional()?;
+	let Some((session, told)) = known else {
+		return Ok(false);
+	};
+	let file = told
+		.map(PathBuf::from)
+		.or_else(|| agent_notes::transcript_of(home, &session, id));
+	let Some(bytes) = file.and_then(|it| fs::read(it).ok()) else {
+		return Ok(false);
+	};
+	let text = String::from_utf8_lossy(&bytes);
+	Ok(watcher::has_let_go(&text, job) && worker::went_on(&text, at, true))
 }
 
 /// Whether any agent was at work in a project at a moment, on a piece or not.

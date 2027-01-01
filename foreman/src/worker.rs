@@ -223,21 +223,39 @@ fn end_of_turn(transcript: &str) -> Option<(String, Option<Moment>)> {
 	None
 }
 
-/// The lines of a transcript that were written up to a moment, and whether any
-/// came later. What has no time of its own goes with the line before it.
-fn until(transcript: &str, at: Moment) -> (&str, bool) {
-	let mut end = 0;
-	for text in transcript.split_inclusive('\n') {
-		let entry = serde_json::from_str::<Value>(text).ok();
-		let written = entry.and_then(|entry| {
-			entry["timestamp"].as_str().and_then(Moment::written)
-		});
-		if written.is_some_and(|it| it > at) {
-			return (&transcript[..end], true);
+/// Whether the one whose transcript this is was at work at a moment: the first
+/// that it has after that is its own, or what a tool gave it. One that had ended
+/// or was cut off by then has nothing more, or first what it was told. `is_agent`
+/// where it is that of an agent and not of a session, whose agents may stand in
+/// its own. What has no time says nothing of when. Where an error of Claude Code
+/// stands last, such as a limit that is reached, it was cut off and said nothing
+/// of what it did: that counts as no.
+pub(crate) fn went_on(transcript: &str, at: Moment, is_agent: bool) -> bool {
+	let mut is_own = None;
+	// From its end: it may be long, and this is asked soon after.
+	for text in transcript.lines().rev() {
+		let Ok(entry) = serde_json::from_str::<Value>(text) else {
+			continue;
+		};
+		let is_said = entry["type"] == "assistant";
+		let is_of_it = (is_said || entry["type"] == "user")
+			&& (entry["isSidechain"] == true) == is_agent;
+		let written = entry["timestamp"].as_str().and_then(Moment::written);
+		let Some(written) = written.filter(|_| is_of_it) else {
+			continue;
+		};
+		if written <= at {
+			break;
 		}
-		end += text.len();
+		if is_own.is_none() && entry["isApiErrorMessage"] == true {
+			return false;
+		}
+		let parts = entry["message"]["content"].as_array();
+		let mut parts = parts.into_iter().flatten();
+		let is_result = parts.any(|it| it["type"] == "tool_result");
+		is_own = Some(is_said || is_result);
 	}
-	(transcript, false)
+	is_own == Some(true)
 }
 
 /// Where Claude Code keeps what a session said and did.
@@ -274,25 +292,22 @@ impl Worker {
 		at.is_some_and(|at| at >= self.began_at)
 	}
 
-	/// Whether it was at work at a moment since which it has reported, or will:
-	/// whoever coordinates hears then what it made of what happened by that
-	/// moment. Its own words tell, since its end is only noted when somebody
-	/// looks, which may be much later.
-	pub(crate) fn was_at_work(&self, home: &Path, at: Moment) -> bool {
-		let may_report = self.ended_at.is_none() || self.is_done;
-		let file = self.claude.as_deref();
-		let Some(file) = file.and_then(|it| transcript_of(home, it)) else {
-			return may_report && self.ended_at.is_none_or(|end| end >= at);
-		};
-		let mut text = tail(&file).unwrap_or_default();
-		if until(&text, at).0.is_empty() {
-			// It has said much since.
-			let all = fs::read(&file).unwrap_or_default();
-			text = String::from_utf8_lossy(&all).into_owned();
+	/// Whether it was at work at a moment and is done since, with words of its
+	/// own: whoever coordinates it hears by those what it made of what happened
+	/// by then. Its transcript tells, since its end is only noted when somebody
+	/// looks, which may be much later. One that is only watched hands nothing in.
+	pub(crate) fn has_reported_since(&self, home: &Path, at: Moment) -> bool {
+		if self.own.is_none() || self.ended_at.is_none() || !self.is_done {
+			return false;
 		}
-		let (before, is_more) = until(&text, at);
-		// One that was cut off in the middle of its work reports nothing.
-		end_of_turn(before).is_none() && (is_more || may_report)
+		let file = self.claude.as_deref();
+		let file = file.and_then(|it| transcript_of(home, it));
+		let Some(bytes) = file.and_then(|it| fs::read(it).ok()) else {
+			return false;
+		};
+		let text = String::from_utf8_lossy(&bytes);
+		end_of_turn(&text).is_some_and(|(it, _)| !it.trim().is_empty())
+			&& went_on(&text, at, false)
 	}
 
 	/// When it last changed or wrote something: its transcript, its log, or a
@@ -1108,6 +1123,41 @@ mod tests {
 			.replace('\n', "");
 		assert_eq!(of(&[&end, &thought]).as_deref(), Some("a\npassed"));
 		assert_eq!(of(&[]), None);
+	}
+
+	/// What comes first after a moment says whether somebody was at work then.
+	/// Lines without a time, notes of Claude Code, and what an agent of a session
+	/// does say nothing of that.
+	#[test]
+	fn who_was_at_work_goes_on_without_being_told() {
+		let at = "2026-12-31T10:00:00Z";
+		let line = |kind: &str, part: Value, when: &str| {
+			serde_json::json!({"type": kind, "timestamp": when,
+				"message": {"content": [part]}})
+			.to_string()
+		};
+		let text = || serde_json::json!({"type": "text", "text": "x"});
+		let result = || serde_json::json!({"type": "tool_result"});
+		let (before, after) = ("2026-12-31T09:59:59Z", "2026-12-31T10:00:01Z");
+		let says = line("assistant", text(), after);
+		let told = line("user", text(), after);
+		let beside = says.replacen('{', r#"{"isSidechain":true,"#, 1);
+		let timeless = says.replace("timestamp", "when");
+		let early = line("assistant", text(), before);
+		let is = |lines: &[&str]| {
+			let moment = Moment::written(at).expect("it is a time");
+			went_on(&lines.join("\n"), moment, false)
+		};
+		assert!(is(&[&early, &says]));
+		assert!(is(&[&early, &line("user", result(), after), &told]));
+		assert!(is(&[&early, &beside, &timeless, r#"{"type":"#, &says]));
+		assert!(!is(&[&early, &told, &says]));
+		assert!(!is(&[&early, &told, &timeless, &says]));
+		assert!(!is(&[&early, &beside, &timeless]));
+		assert!(!is(&[&early]) && !is(&[]));
+		let error = says.replacen('{', r#"{"isApiErrorMessage":true,"#, 1);
+		assert!(is(&[&early, &error, &says]), "it went on after that");
+		assert!(!is(&[&early, &says, &error, &timeless]));
 	}
 
 	#[test]

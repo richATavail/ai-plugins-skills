@@ -508,15 +508,18 @@ foreman hand 197 --then notes.md   # hand it over as it runs, and end
 foreman wait 197                   # watch on, for the result or another 4 minutes; what a reviewer does
 ```
 
-If an agent ends without either while the job still runs, the job goes on, and the coordinating session is told of its result and that there are no notes. Where a
+If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes, but for the cases below. Where a
 [worker](#workers-in-the-background) ran it, the message names that worker and says where its report is, if it left one since; of a worker that foreman only
 watches it gives the last words and the log. Where another chat ordered the job, it says
 "another session", whoever was on the piece. A worker is named only where it is certain that it ran the job:
 one that foreman watches, only if you gave its session with `--session`.
 
-Of a job without notes that ended while the agent or worker known to have run it was at work, the session is told nothing, also not if it
-failed: that one's report follows. If that one was cut off before it could report, as when its session was closed, the session is told. A
-job that the session itself or one of its workers stopped is not told of either. Nor is anything said while a step of the piece
+Of a job without notes the session is told nothing where whoever ran it was at work as it ended and has reported since, also not if it
+failed: that report is where to read of it. foreman goes by this only where it is certain. Of an agent, its conversation has to show that it ran the
+job itself and let go of it. The agent must have completed with a report, or the worker be done with words of its own. In every other case the session is
+told once that one is over: where it failed, was stopped or was cut off, as by a usage limit or when its session was closed, where foreman only watches it, and where it had
+ended before the job did. A job that the session itself stopped, or the worker that ran it, is not told of either; one that another chat stopped is.
+Nothing is said while a step of the piece
 [runs by itself](#pieces-that-go-by-themselves). While another worker is at work on the piece, that one
 has five minutes to ask for the result first. The session is told nothing at all where an agent or a worker of that work has asked for the result. If you looked at it with `foreman wait` yourself, the session is told all the
 same. foreman cannot see who reads a log, so an agent gets the result with `foreman wait` and not from the log. Both commands take only jobs of the project whose folder they run in. For a

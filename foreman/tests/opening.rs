@@ -161,17 +161,19 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 			ALTER TABLE flow_runs DROP COLUMN findings;
 			ALTER TABLE flow_runs DROP COLUMN concluded;
 			ALTER TABLE flows DROP COLUMN begins;";
+		let twentieth = "ALTER TABLE jobs DROP COLUMN stopped_by;";
 		let before = if version < 16 {
 			format!(
-				"{eighteenth} ALTER TABLE sessions DROP COLUMN waits_since; {own}
+				"{eighteenth} {twentieth}
+				 ALTER TABLE sessions DROP COLUMN waits_since; {own}
 				 DROP TABLE plan_releases; DROP TABLE plan_mended;
 				 DROP TABLE flows; DROP TABLE flow_runs;
 				 {fifteenth} {fourteenth} {without}"
 			)
 		} else if version < 17 {
-			format!("{seventeenth} {eighteenth} {nineteenth}")
+			format!("{seventeenth} {eighteenth} {nineteenth} {twentieth}")
 		} else {
-			format!("{eighteenth} {nineteenth}")
+			format!("{eighteenth} {nineteenth} {twentieth}")
 		};
 		raw.execute_batch(&format!(
 			"{before}
@@ -332,7 +334,8 @@ fn old_workers_of_steps_count_as_told() {
 		ALTER TABLE flow_runs DROP COLUMN told_at;
 		ALTER TABLE flow_runs DROP COLUMN findings;
 		ALTER TABLE flow_runs DROP COLUMN concluded;
-		ALTER TABLE flows DROP COLUMN begins;"
+		ALTER TABLE flows DROP COLUMN begins;
+		ALTER TABLE jobs DROP COLUMN stopped_by;"
 		.to_owned();
 	for (id, landed, state, told, ended, counts) in pieces {
 		let sql = |it: Option<i32>| {
