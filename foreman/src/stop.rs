@@ -117,6 +117,23 @@ pub fn ask(
 	Ok(format!("{title}, is taken out of the line; it never began"))
 }
 
+/// Asks for a job's stop by the person, as the view does, and says so in the
+/// record at once: whoever finds the job over later may not know why it ended.
+/// A reason that is known already stays, and so does the time of an earlier
+/// wish, by which a claim to give way is reckoned.
+///
+/// # Errors
+/// That it could not be written.
+pub fn by_person(write: &Connection, id: i64, now: Moment) -> Result<()> {
+	write.execute(
+		"UPDATE jobs SET stop_asked_at = COALESCE(stop_asked_at, ?2),
+			ended_by = COALESCE(NULLIF(ended_by, ?3), ?4)
+		 WHERE id = ?1 AND ended_at IS NULL",
+		params![id, now.0, EndedBy::CutOff.name(), EndedBy::Person.name()],
+	)?;
+	Ok(())
+}
+
 /// The full checks of a session's work that wait in line in a folder whose
 /// commit is behind the branch they are for, each by its number with what to
 /// say of it: they would run for long on code that is not wanted any more.

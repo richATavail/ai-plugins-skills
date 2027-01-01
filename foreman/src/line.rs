@@ -938,7 +938,7 @@ mod tests {
 	}
 
 	/// Whoever finds that a runner is gone knows no more of why than what stands
-	/// there. The person's stop is only asked for, and gives no reason.
+	/// there. The person's stop in a view of an older version gives no reason.
 	#[test]
 	fn a_runner_that_is_gone_leaves_the_reason_that_was_given() {
 		let folder = tempfile::tempdir().expect("a folder is made");

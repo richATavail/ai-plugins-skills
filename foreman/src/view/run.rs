@@ -62,7 +62,7 @@ use crate::{
 	release::{self, List},
 	session,
 	settings::{Program, Settings},
-	sharing,
+	sharing, stop,
 	store::Store,
 	text::{Moment, counted, line},
 	trouble::{Result, Trouble, refused},
@@ -1106,11 +1106,7 @@ impl Running {
 				Ok(format!("The flag on {id} is closed"))
 			}),
 			Act::Stop(id) => self.change(|write, _, now| {
-				write.execute(
-					"UPDATE jobs SET stop_asked_at = ?2
-					 WHERE id = ?1 AND ended_at IS NULL",
-					rusqlite::params![id, now.0],
-				)?;
+				stop::by_person(write, id, now)?;
 				Ok("It is being stopped".into())
 			}),
 			Act::StopWorker(id) => {

@@ -780,6 +780,15 @@ fn fetch(
 	}
 }
 
+/// That a job is for a computer which the person names no more, so that nobody
+/// knows how to reach it.
+pub(super) fn not_named(host: &str) -> Trouble {
+	Trouble::Refused(format!(
+		"{} is not in your settings any more",
+		crate::text::line(host)
+	))
+}
+
 /// Takes over a job on another computer whose runner here is gone, as after
 /// this computer was started again: it went on there. Several may try, and one
 /// has it.
@@ -853,22 +862,15 @@ pub fn take_up(home: &Path, id: i64) -> Result<i32> {
 		commit,
 		untracked: std::collections::BTreeMap::new(),
 	};
-	let done = computer
-		.ok_or_else(|| {
-			Trouble::Refused(format!(
-				"{} is not in your settings any more",
-				crate::text::line(&job.host)
-			))
-		})
-		.and_then(|computer| {
-			// All that it printed is there still, and comes once more.
-			let mut file = File::create(&log).map_err(|error| {
-				Trouble::File(log.display().to_string(), error)
-			})?;
-			let came =
-				running.follow(&computer, None, (&token, None), &mut file)?;
-			running.came(&computer, came, &plan, code, &log)
-		});
+	let computer = computer.ok_or_else(|| not_named(&job.host));
+	let done = computer.and_then(|computer| {
+		// All that it printed is there still, and comes once more.
+		let mut file = File::create(&log)
+			.map_err(|error| Trouble::File(log.display().to_string(), error))?;
+		let came =
+			running.follow(&computer, None, (&token, None), &mut file)?;
+		running.came(&computer, came, &plan, code, &log)
+	});
 	if let Err(why) = &done {
 		let said = format!("foreman: what came of the job is not known: {why}");
 		running.close(
@@ -976,5 +978,81 @@ mod tests {
 		let job = job::find(store.read(), 1).expect("it is there");
 		assert!(job.stop_asked_at.is_some(), "for a runner after this one");
 		assert_eq!(job.ended_by, Some(EndedBy::CutOff));
+	}
+
+	/// The person may stop a job whose runner gave it up before, since nobody
+	/// watched it. Then it is theirs, whoever finds it over.
+	#[test]
+	fn the_person_s_stop_goes_before_that_nobody_watched() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let mut store = at_work(&path, &[(1, "build", 1, 1)]);
+		sql(&mut store, "UPDATE jobs SET watcher = 'interrupted'");
+		let mut running = runner(&path, 1);
+		assert_eq!(running.is_to_stop(), Some(EndedBy::CutOff));
+		let write = store.write().expect("it is written");
+		crate::stop::by_person(&write, 1, Moment::now()).expect("it is asked");
+		write.commit().expect("it is kept");
+		assert_eq!(running.is_to_stop(), Some(EndedBy::Person));
+		let ended = Ended {
+			exit: 1,
+			by: Some(EndedBy::CutOff),
+		};
+		let log = held.path().join("1.log");
+		running
+			.close(ended, &RanOn::None, (&[], "said"), &log)
+			.expect("it is kept");
+		let job = job::find(store.read(), 1).expect("it is there");
+		assert_eq!(job.ended_by, Some(EndedBy::Person));
+	}
+
+	/// Whoever ordered a job reads the reason that the record has, or an agent
+	/// might run again what the person stopped. So does the line on the
+	/// one of several commands that was at work. What the runner knows is said as
+	/// it is.
+	#[test]
+	fn the_line_on_a_job_names_the_reason_of_the_record() {
+		use EndedBy::{CutOff, Person, Session, Time};
+		for (set, by, kept) in [
+			("held = 1", CutOff, CutOff),
+			("stop_asked_at = 7", CutOff, Person),
+			("stop_asked_at = 7, ended_by = 'person'", CutOff, Person),
+			("stop_asked_at = 7, ended_by = 'session'", CutOff, Session),
+			("stop_asked_at = 7, ended_by = 'person'", Time, Time),
+		] {
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			let mut store = at_work(&path, &[(1, "build", 1, 1)]);
+			sql(&mut store, &format!("UPDATE jobs SET {set}"));
+			let plan = Plan {
+				project: "p".into(),
+				subject: crate::piece::Subject::Wave("w".into()),
+				kind: job::JobKind::Build,
+				part: None,
+				steps: Vec::new(),
+				command: "x".into(),
+				folder: "/".into(),
+				settings: Settings::default(),
+				seconds: 1,
+			};
+			let ended = Ended {
+				exit: 143,
+				by: Some(by),
+			};
+			let log = held.path().join("1.log");
+			let mut running = runner(&path, 1);
+			assert_eq!(running.how(ended), kept.words(), "of several: {set}");
+			running
+				.end(ended, &RanOn::None, &plan, &[], &log)
+				.expect("it is kept");
+			let job = job::find(store.read(), 1).expect("it is there");
+			assert_eq!(job.ended_by, Some(kept), "{set}");
+			let asked = "SELECT said FROM jobs WHERE id = 1";
+			let said: String = store
+				.read()
+				.query_row(asked, [], |row| row.get(0))
+				.expect("it is said");
+			assert!(said.contains(kept.words()), "{set}: {said}");
+		}
 	}
 }

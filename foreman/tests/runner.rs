@@ -1090,6 +1090,33 @@ fn the_session_is_told_too_when_the_person_stops_a_waves_job() {
 	assert!(news.contains("full checks of wave 12"), "{news}");
 }
 
+/// It is told once the job is over, and not when its stop is asked for: until
+/// then it may still end well by itself.
+#[test]
+fn a_stop_by_the_person_is_told_once_the_job_is_over() {
+	let yard = Yard::new();
+	yard.sql(&format!(
+		"INSERT INTO jobs (project, piece, kind, command, folder, expects,
+			is_alone, most_seconds, asked_at, began_at, runner)
+		 VALUES ('{}', 1, 'full', 'x', '/', 1, 0, 60, 1, 1, '{}')",
+		yard.ground.project(),
+		foreman::runner::processes::own().expect("it has a name")
+	));
+	let mut store = yard.ground.store();
+	let write = store.write().expect("it writes");
+	foreman::stop::by_person(&write, 1, foreman::text::Moment::now())
+		.expect("it is asked");
+	write.commit().expect("it is kept");
+	drop(store);
+	let news = yard.news();
+	assert!(!news.contains("The person stopped"), "{news}");
+	yard.sql("UPDATE jobs SET ended_at = 2, ended_by = 'person'");
+	let news = yard.news();
+	assert!(news.contains("The person stopped a job"), "{news}");
+	let news = yard.news();
+	assert!(!news.contains("The person stopped"), "{news}");
+}
+
 /// What is measured is no check: it counts for no step, and fails none.
 #[test]
 fn a_measurement_is_done_whatever_it_ends_with() {
@@ -2646,4 +2673,39 @@ fn a_job_that_counts_here_runs_here_whatever_the_settings_say_since() {
 	assert_eq!(code, 0, "{said}");
 	let job = &yard.jobs()[0];
 	assert!(job.process.as_ref().is_some_and(|it| !it.is_empty()));
+}
+
+/// What counts for another computer, and was not held to the room here, does
+/// not run here where that one's name is gone from the settings since.
+#[test]
+fn a_job_for_a_computer_that_the_settings_lost_does_not_run_here() {
+	let yard = Yard::new();
+	yard.sql(&format!(
+		"INSERT INTO jobs (project, piece, kind, command, folder, host,
+			expects, is_alone, most_seconds, asked_at)
+		 VALUES ('{}', 1, 'quick', 'x', '/', 'ci', 1, 0, 60, 1)",
+		yard.ground.project()
+	));
+	let words = [
+		"--job",
+		"1",
+		"--piece",
+		"W-01",
+		"--as",
+		"quick",
+		"--on",
+		"ci",
+		"--",
+		"git",
+		"--version",
+	];
+	let (code, said) = done(&mut yard.runner(&yard.tree, "", &words));
+	assert_ne!(code, 0, "{said}");
+	assert!(
+		said.contains("ci is not in your settings any more"),
+		"{said}"
+	);
+	let job = &yard.jobs()[0];
+	assert_eq!(job.process, None, "nothing of it ran here");
+	assert!(job.ended_at.is_some() && !job.has_passed(), "{job:#?}");
 }

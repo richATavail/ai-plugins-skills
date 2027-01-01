@@ -398,10 +398,10 @@ impl Job {
 /// What [`Job::is_here`] says, asked of the record.
 pub(crate) const IS_HERE: &str = "(host = '' OR process IS NOT NULL)";
 
-/// Why a job ended, where whoever writes its end down does not know, in an
-/// `UPDATE` whose third parameter is the reason that it would give. What stands
-/// there goes first, and then the person's stop in the view, which is only
-/// asked for.
+/// Why a job ended, where whoever writes its end down does not know, asked of
+/// its row with the reason that it would give as the third parameter. What
+/// stands there goes first, and then that a stop was asked for without a reason,
+/// as a view that was opened before an update does for the person.
 pub(crate) const KEPT_REASON: &str = "COALESCE(ended_by,
 	CASE WHEN stop_asked_at IS NOT NULL THEN 'person' ELSE ?3 END)";
 

@@ -677,6 +677,40 @@ fn a_job_is_stopped_after_a_yes() {
 	shown.quit();
 }
 
+/// The view itself says in the record whose stop it is, and keeps when one was
+/// asked for first: the job's own runner may be gone, or not know it.
+#[test]
+fn a_stop_in_the_view_says_that_it_is_the_person_s() {
+	let project = Project::at_work();
+	let own = foreman::runner::processes::own().expect("it has a name");
+	let mut store = project.ground.store();
+	let write = store.write().expect("it writes");
+	write
+		.execute(
+			"INSERT INTO jobs (project, piece, kind, why, command, folder,
+				expects, is_alone, most_seconds, asked_at, began_at, runner,
+				stop_asked_at, ended_by)
+			 VALUES (?1, 5, 'break', 'the index without its lock', 'x', '/',
+				1, 0, 60, 1, 1, ?2, 5, 'cut off')",
+			[project.ground.project(), own],
+		)
+		.expect("it is there");
+	write.commit().expect("it is kept");
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("breaking: the index without its lock");
+	for _ in 0..3 {
+		shown.press(DOWN);
+	}
+	shown.press("x");
+	shown.see("Stop job 1, \"");
+	shown.press("y");
+	shown.see("It is being stopped");
+	let job = foreman::job::find(store.read(), 1).expect("it is there");
+	assert_eq!(job.ended_by, Some(foreman::job::EndedBy::Person));
+	assert_eq!(job.stop_asked_at, Some(foreman::text::Moment(5)));
+	shown.quit();
+}
+
 #[test]
 fn the_work_of_a_lost_session_is_given_to_another() {
 	let project = Project::at_work();

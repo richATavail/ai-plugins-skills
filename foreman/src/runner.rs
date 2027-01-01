@@ -1252,13 +1252,15 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		.map_err(|error| {
 			Trouble::File(format!("{} cannot be written", log.display()), error)
 		})
-		// One that counts here runs here, though the settings may have got a
-		// computer of its name since it joined the line.
-		.and_then(|file| match plan.computer(&job.host) {
-			Some(it) if !job.is_here() => {
-				running.go_afar(&it, (&plan, order), here, file, &log)
+		// It runs where it has counted since it joined the line, or not at all:
+		// the settings may have got a computer of its name meanwhile, or lost it.
+		.and_then(|file| {
+			if job.is_here() {
+				return running.go(&plan, here, file, &log);
 			}
-			_ => running.go(&plan, here, file, &log),
+			let computer = plan.computer(&job.host);
+			let it = computer.ok_or_else(|| afar::not_named(&job.host))?;
+			running.go_afar(&it, (&plan, order), here, file, &log)
 		});
 	if let Err(why) = &done {
 		// It must not stay in the record as one that runs.
@@ -1855,11 +1857,7 @@ impl Running {
 			});
 			let ended = self.step(step, here, &file, log)?;
 			if ended.exit != 0 || ended.by.is_some() {
-				let how = match (&self.most_held, ended.by) {
-					(Some(most_held), _) => most_held.clone(),
-					(None, Some(by)) => by.words().to_owned(),
-					(None, None) => format!("exit {}", ended.exit),
-				};
+				let how = self.how(ended);
 				failed.push(format!("{} ({how})", step.text()));
 				all.exit = if is_one { ended.exit } else { 1 };
 			}
@@ -1893,6 +1891,15 @@ impl Running {
 		let said = self.words((all, &ran_on), plan, named, log);
 		self.close(all, &ran_on, (named, &said), log)?;
 		Ok(all.exit)
+	}
+
+	/// How one of several commands ended, where it did not pass.
+	fn how(&self, ended: Ended) -> String {
+		match (&self.most_held, ended.by) {
+			(Some(most_held), _) => most_held.clone(),
+			(None, Some(by)) => self.known(by).words().to_owned(),
+			(None, None) => format!("exit {}", ended.exit),
+		}
 	}
 
 	/// Has the record say how many of the commands are over. It is no loss where
@@ -2453,8 +2460,13 @@ impl Running {
 		}
 	}
 
-	/// Writes what [`Self::close`] keeps. That a job was cut off says only that
-	/// nobody knows why it ended, so a reason that is known goes before it.
+	/// What [`reason`] says now; where the record cannot be read, what the runner
+	/// says by itself.
+	fn known(&self, by: EndedBy) -> EndedBy {
+		reason(self.store.read(), self.id, by).unwrap_or(by)
+	}
+
+	/// Writes what [`Self::close`] keeps.
 	fn keep(
 		&mut self,
 		ended: Ended,
@@ -2469,24 +2481,18 @@ impl Running {
 			RanOn::None => (None, None),
 		};
 		let now = Moment::now();
-		let reason = if ended.by == Some(EndedBy::CutOff) {
-			job::KEPT_REASON
-		} else {
-			"?3"
-		};
 		let write = self.store.write()?;
+		let by = ended.by.map(|by| reason(&write, self.id, by)).transpose()?;
 		write.execute(
-			&format!(
-				"UPDATE jobs SET ended_at = ?2, ended_by = {reason}, exit = ?4,
+			"UPDATE jobs SET ended_at = ?2, ended_by = ?3, exit = ?4,
 					tree = ?5, commit_id = ?6, untracked = ?7, code = ?8,
 					failed = ?9, log = ?10, held = 0, peak = ?11, ran_ms = ?12,
 					cpu_ms = ?13, said = ?14
-				 WHERE id = ?1 AND ended_at IS NULL"
-			),
+				 WHERE id = ?1 AND ended_at IS NULL",
 			params![
 				self.id,
 				now.0,
-				ended.by.map(EndedBy::name),
+				by.map(EndedBy::name),
 				ended.exit,
 				code.map(|it| &it.tree),
 				code.and_then(|it| it.commit.as_ref()),
@@ -2544,7 +2550,8 @@ impl Running {
 		let caught = (plan.kind == JobKind::Break)
 			.then(|| each::caught(log))
 			.flatten();
-		let how = match (ended.by, has_passed) {
+		let by = ended.by.map(|by| self.known(by));
+		let how = match (by, has_passed) {
 			(Some(by), _) => by.words().to_owned(),
 			_ if caught == Some(true) => {
 				"ended: the fault was caught, as its log says".into()
@@ -2648,6 +2655,24 @@ pub(crate) fn last_lines(log: &Path) -> String {
 	let end = read().unwrap_or_default();
 	let lines: Vec<&str> = end.trim_end().lines().collect();
 	lines[lines.len().saturating_sub(LAST_LINES)..].join("\n")
+}
+
+/// Why a job ended, for the record and for whoever ordered it, where its runner
+/// gives this reason. That it was cut off says only that nobody knows why, so a
+/// reason that stands in the record goes before it.
+fn reason(
+	read: &rusqlite::Connection,
+	id: i64,
+	by: EndedBy,
+) -> Result<EndedBy> {
+	if by != EndedBy::CutOff {
+		return Ok(by);
+	}
+	let asked = format!("SELECT {} FROM jobs WHERE id = ?1", job::KEPT_REASON);
+	let none = rusqlite::types::Null;
+	let kept: String =
+		read.query_row(&asked, params![id, none, by.name()], |row| row.get(0))?;
+	Ok(EndedBy::named(&kept).unwrap_or(by))
 }
 
 /// How much a job has to hold for its end to help a computer without memory.
@@ -3364,6 +3389,99 @@ mod tests {
 			let kept = kept.map(|by| format!("build: {}", by.words()));
 			assert_eq!(told, Vec::from_iter(kept), "{set}");
 		}
+	}
+
+	/// The person's stop says whose it is where nobody knew why the job ends, and
+	/// leaves every other reason, and the time of an earlier wish, as they are.
+	#[test]
+	fn the_person_s_stop_says_whose_it_is() {
+		use EndedBy::{CutOff, Low, Person, Session};
+		for (set, asked, by, kept) in [
+			("held = 1", 9, Some(Person), Some(Person)),
+			("stop_asked_at = 7", 7, Some(Person), Some(Person)),
+			(
+				"stop_asked_at = 7, ended_by = 'cut off'",
+				7,
+				Some(Person),
+				Some(Person),
+			),
+			(
+				"stop_asked_at = 7, ended_by = 'session'",
+				7,
+				Some(Session),
+				Some(Session),
+			),
+			(
+				"stop_asked_at = 7, ended_by = 'low'",
+				7,
+				Some(Low),
+				Some(Low),
+			),
+			("ended_at = 8, ended_by = 'cut off'", 0, Some(CutOff), None),
+		] {
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			let mut store = at_work(&path, &[(1, "build", 1, 1)]);
+			sql(&mut store, &format!("UPDATE jobs SET {set}"));
+			let write = store.write().expect("it is written");
+			crate::stop::by_person(&write, 1, Moment(9)).expect("it is asked");
+			write.commit().expect("it is kept");
+			let job = job::find(store.read(), 1).expect("it is there");
+			let asked = (asked > 0).then_some(Moment(asked));
+			assert_eq!((job.stop_asked_at, job.ended_by), (asked, by), "{set}");
+			let Some(kept) = kept else {
+				continue;
+			};
+			let ended = Ended {
+				exit: 1,
+				by: Some(CutOff),
+			};
+			let log = held.path().join("1.log");
+			runner(&path, 1)
+				.close(ended, &RanOn::None, (&[], "said"), &log)
+				.expect("it is kept");
+			let job = job::find(store.read(), 1).expect("it is there");
+			assert_eq!(job.ended_by, Some(kept), "{set}");
+		}
+	}
+
+	/// A job may end by itself just before the stop reaches it.
+	#[test]
+	fn a_job_that_ends_well_before_the_person_s_stop_has_passed() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let mut store = at_work(&path, &[(1, "build", 1, 1)]);
+		let write = store.write().expect("it is written");
+		crate::stop::by_person(&write, 1, Moment(9)).expect("it is asked");
+		write.commit().expect("it is kept");
+		let ended = Ended { exit: 0, by: None };
+		let log = held.path().join("1.log");
+		runner(&path, 1)
+			.close(ended, &RanOn::None, (&[], "said"), &log)
+			.expect("it is kept");
+		let job = job::find(store.read(), 1).expect("it is there");
+		assert!(job.has_passed(), "{job:#?}");
+	}
+
+	/// The runner that claimed to end may hang. What the person does about it is
+	/// no new claim, for which the others would wait once more.
+	#[test]
+	fn the_person_s_stop_makes_an_old_claim_no_newer() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let jobs = [(1, "break", 900, 1), (2, "build", 600, 500)];
+		let mut store = at_work(&path, &jobs);
+		let now = Moment::now();
+		let set = format!(
+			"UPDATE jobs SET ended_by = 'low', stop_asked_at = {}
+			 WHERE id = 1",
+			now.0 - 60_000
+		);
+		sql(&mut store, &set);
+		let write = store.write().expect("it is written");
+		crate::stop::by_person(&write, 1, now).expect("it is asked");
+		write.commit().expect("it is kept");
+		assert!(looks(&mut runner(&path, 2), 600), "it need not wait");
 	}
 
 	/// Until its runner has started, which may take a minute, nothing but this

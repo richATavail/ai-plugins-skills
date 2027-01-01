@@ -6,7 +6,8 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 - **When memory runs out, one job is stopped, and never two at once.** Until now two could go in the same moment, or none where a small job ran beside a large one. A `break` job goes first, and else the one furthest over what it expected.
 - **A job with `--on` and a name that is none of your other computers now counts as one of this computer,** since its command runs here. It waits for memory, for cores and for `--alone` jobs, others wait for it, and it can be the one that is stopped when memory runs out. So it may begin later than before. Jobs of one such name still run one at a time.
-- **A job keeps the reason it was stopped for.** Where its runner ended before it could say so, one that you had stopped was shown as "cut off" or "given up".
+- **A job keeps the reason it was stopped for.** Where its runner ended before it could say so, one that you had stopped was shown as "cut off" or "given up". The line that Claude reads on the job now names that reason too, and a stop that you ask for after foreman has given a job up still counts as yours.
+- **A job for another computer is no longer run on this one** where you take that computer out of your settings before the job begins. It is refused, and says so.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew. A job that runs already still goes by the old rule, and while one of those runs, two can still be stopped.
 
