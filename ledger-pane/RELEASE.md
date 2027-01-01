@@ -2,9 +2,12 @@ ledger-pane keeps the decisions and tickets waiting on you when you work with AI
 
 **New in 3.15.3**
 
-- **An answer that Claude filled in itself is no longer recorded as yours.** When Claude puts a question to you, it can send an answer along. Claude Code ignores that and asks you, unless you have set up a hook (`PreToolUse`) that allows the question and hands it back with what Claude sent. Then you were not asked, and the ledger recorded Claude's answer as your decision, or put the session in the topic that Claude had named. Now Claude's answer is left out, and the decision stays open. What you answer yourself is recorded as before. Decisions recorded earlier are not changed.
-- **What you write in a question dialog in place of picking is kept.** Some apps give it to Claude apart from the answers, and the ledger left it out. Now it stands with the question, which stays open until Claude settles it. A note that you type beside an answer is kept with that answer.
-- **A question that Claude Code refused before showing it to you is no longer recorded** as an open decision.
+- **An answer that Claude filled in itself is no longer recorded as yours.** Claude can send an answer, or a note, along with a question it puts to you. If you have set up a `PreToolUse` hook that allows the question and hands it back as it came, you were not asked, and the ledger took Claude's answer for your decision or for your choice of a topic. Now it is left out, and the decision stays open; decisions recorded earlier are not changed.
+- **What you write in a question dialog in place of picking is kept.** Some apps give it to Claude apart from the answers, and the ledger left it out. Now it stands with the question, which stays open until Claude settles it. Only if the dialog also asked for the session's topic, and you left that unanswered, are your words not recorded, since they may be about the topic.
+- **A note that you type beside an answer is kept** with that answer.
+- **A question that Claude sent in a wrong form is no longer recorded** as an open decision. Claude Code refuses it before you see it, and Claude asks again.
+
+To know: the notification that a decision waits, which Claude sends since 3.15.2, has now been seen to arrive on a phone, with Remote Control.
 
 After the update, type `/reload-plugins` in every open chat.
 
