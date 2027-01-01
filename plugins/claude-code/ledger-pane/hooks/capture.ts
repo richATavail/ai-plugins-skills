@@ -25,8 +25,8 @@ export type AskedQuestion = {
  * `response` is what they wrote in place of picking. It is on the whole dialog
  * and may ask something back, so it goes with each question left unanswered and
  * answers none. Where none was, it goes with each answer, so as not to be lost.
- * The topic question counts for that, though it is not listed: words that may be
- * about it are left out of a decision.
+ * Where the topic question was put and not answered, they may be about that one,
+ * and nobody can know: they go with none.
  *
  * Where the dialog ran out of time, neither was sent, so neither is read.
  */
@@ -36,7 +36,8 @@ export const askedQuestions = (
 ): AskedQuestion[] => {
   const answerTo = (one: { question: string }): string | null => wordsOf(dialog?.answers?.[one.question])
   const isSent = dialog?.afkTimeoutMs === undefined
-  const written = isSent ? trimmed(dialog?.response) : null
+  const isTopicOpen = questions.some(one => isTopicQuestion(one) && answerTo(one) === null)
+  const written = isSent && !isTopicOpen ? trimmed(dialog?.response) : null
   const isAllAnswered = questions.every(one => answerTo(one) !== null)
 
   return questions.filter(one => !isTopicQuestion(one)).map(one => {

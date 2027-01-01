@@ -325,9 +325,9 @@ dialog's result, so they are not sent to it. But it knows neither the decision's
 ID nor that it is open, so once the turn has ended it gets the reminder of §5.6,
 unless the decision is settled by then. Where every question was answered as
 well, the words go into each resolution: `SQLite (also wrote: only for now)`.
-Words that may be about the topic question are left out: where that is the only
-one unanswered they stay out of the ledger, since they may ask something back
-and a topic made of them would be a guess, and Claude has read them.
+Where the topic question was put and not answered, the words are recorded
+nowhere, since they may be about that one and nobody can know; Claude has read
+them.
 
 **What the person types beside a question** comes as its `notes` in the result's
 `annotations`. It is about that question alone: with an answer it goes into the

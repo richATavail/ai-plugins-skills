@@ -38,18 +38,21 @@ describe('questions the dialog put', () => {
     expect(asked.map(({ answer, said }) => [answer, said])).toEqual([['SQLite (also wrote: For now.)', null], ['r (also wrote: For now.)', null]])
   })
 
-  // The words may be about the topic question, so they are put with an answer
-  // only where that one was answered as well.
-  test('words beside an unanswered topic question go with no answer', () => {
+  // The words may be about the topic question, and nobody can know, so they are
+  // put with a decision, answered or not, only where that one was answered.
+  test('words beside an unanswered topic question go with no decision', () => {
     const topic = { question: TOPIC_QUESTION, header: TOPIC_HEADER, options: [] }
     const put = [topic, { question: 'Which store?', options: [] }]
     const said = (answers: Record<string, string>) => askedQuestions(put, { answers, response: 'Put it under Parser' }).map(one => [one.answer, one.said])
     expect(said({ 'Which store?': 'SQLite' })).toEqual([['SQLite', null]])
     expect(said({ 'Which store?': 'SQLite', [TOPIC_QUESTION]: ' ' })).toEqual([['SQLite', null]])
     expect(said({ 'Which store?': 'SQLite', [TOPIC_QUESTION]: 'Parser' })).toEqual([['SQLite (also wrote: Put it under Parser)', null]])
-    // A decision left unanswered holds them, as without the topic question.
-    expect(said({})).toEqual([[null, 'Put it under Parser']])
+    expect(said({})).toEqual([[null, null]])
+    expect(said({ [TOPIC_QUESTION]: 'Parser' })).toEqual([[null, 'Put it under Parser']])
     expect(askedQuestions([topic], { answers: {}, response: 'Parser work' })).toEqual([])
+    // A note is on its own question, so it stays whatever became of the topic.
+    const annotations = { 'Which store?': { notes: 'ask Ops' } }
+    expect(askedQuestions(put, { answers: {}, response: 'Parser work', annotations })[0]?.said).toBe('ask Ops')
   })
 
   // A note is on one question, so it needs no guess: it goes with that one only.
@@ -129,8 +132,8 @@ describe('the topic question', () => {
   // The topic question is acted on, never recorded as a decision, while the
   // questions beside it are recorded as usual.
   test('the topic question is not recorded as a decision', () => {
-    expect(askedQuestions([topic, other], { [TOPIC_QUESTION]: 'Parser', 'Which store?': 'SQLite' }).map(one => one.title)).toEqual([
-      'Which store?',
+    expect(askedQuestions([topic, other], { answers: { [TOPIC_QUESTION]: 'Parser', 'Which store?': 'SQLite' } })).toEqual([
+      { title: 'Which store?', options: ['SQLite', 'JSON'], answer: 'SQLite', said: null },
     ])
   })
 })
