@@ -257,8 +257,9 @@ struct Running {
 	/// Which of its processes it left running, by what they are called.
 	left: Vec<String>,
 	/// Why the command that runs now, or ran last, was ended at a limit of
-	/// memory, with what held the most then: `ended at its memory limit: rustc
-	/// held 5.9 GB`. `None` where it was not, or nothing is known to have.
+	/// memory or for want of it, with what held the most then: `ended at its
+	/// memory limit: rustc held 5.9 GB`. `None` where it was not, or nothing is
+	/// known to have.
 	most_held: Option<String>,
 	/// The process that ends the job if this one is ended.
 	guard: Option<Guard>,
@@ -1407,7 +1408,7 @@ fn join(
 
 /// How long a job still waits for what others than foreman's jobs use.
 struct Patience {
-	/// Measures that use; `None` where it does not count.
+	/// Measures that use; `None` where it never counts.
 	gauge: Option<Gauge>,
 	/// How long it waits for that at most.
 	most: Duration,
@@ -1418,12 +1419,15 @@ struct Patience {
 }
 
 impl Patience {
-	/// That of a job that waits so many minutes at most. Where it `wants_cores`,
-	/// their use is measured for a moment, or it would not be known at first.
+	/// That of a job that waits so many minutes at most; `None` for one that
+	/// needs nothing of this computer. Where it `wants_cores`, their use is
+	/// measured for a moment, or it would not be known at first.
 	fn new(minutes: Option<u64>, wants_cores: bool) -> Self {
+		let gauge = minutes
+			.filter(|&it| it > 0 || processes::HAS_LEVEL)
+			.and_then(|_| Gauge::new());
 		let minutes = minutes.unwrap_or(0);
-		let gauge = (minutes > 0).then(Gauge::new).flatten();
-		if gauge.is_some() && wants_cores {
+		if gauge.is_some() && minutes > 0 && wants_cores {
 			thread::sleep(MEASURED);
 		}
 		Self {
@@ -1437,10 +1441,16 @@ impl Patience {
 	/// How much of the computer is in use; `None` where that does not count, or
 	/// no longer.
 	fn used(&mut self) -> Option<Used> {
-		if self.waited >= self.most {
+		let is_over = self.waited >= self.most;
+		if is_over && !processes::HAS_LEVEL {
 			return None;
 		}
-		self.gauge.as_mut().map(Gauge::look)
+		let used = self.gauge.as_mut()?.look();
+		if is_over {
+			still_counts(used)
+		} else {
+			Some(used)
+		}
 	}
 
 	/// Counts the time that it waits for others, and no other.
@@ -1452,6 +1462,15 @@ impl Patience {
 		}
 		self.since = (turn == line::Turn::Busy).then_some(now);
 	}
+}
+
+/// What of the use still counts for a job that has waited long enough: only that
+/// it would be ended for want of memory, which no patience changes.
+fn still_counts(used: Used) -> Option<Used> {
+	used.is_low().then_some(Used {
+		cores: None,
+		..used
+	})
 }
 
 /// Waits until it is the job's turn; `false` where that never comes. A record
@@ -2098,12 +2117,15 @@ impl Running {
 			}
 			if let Some(by) = by {
 				// Once they are ended nobody can tell any more.
-				if matches!(by, EndedBy::Memory | EndedBy::Share) {
-					let is_build = self.kind == JobKind::Build;
-					let most_held = family.most_held(is_build);
-					self.most_held =
-						most_held.map(|it| format!("{}: {it}", by.words()));
-				}
+				let is_build = self.kind == JobKind::Build;
+				let what = match by {
+					EndedBy::Memory | EndedBy::Share => {
+						family.most_held(is_build)
+					}
+					EndedBy::Low => family.shortage(),
+					_ => None,
+				};
+				self.most_held = what.map(|it| format!("{}: {it}", by.words()));
 				// What grows is not given time to grow on.
 				let is_polite = matches!(
 					by,
@@ -2550,8 +2572,29 @@ mod tests {
 		patience.count(line::Turn::Busy);
 		assert_eq!(patience.waited, waited);
 		patience.waited = patience.most;
-		assert_eq!(patience.used(), None);
-		assert_eq!(Patience::new(Some(0), true).used(), None);
+		// A Mac without memory is another matter.
+		let counts = |used: Option<Used>| used.is_some_and(|it| !it.is_low());
+		assert!(!counts(patience.used()));
+		assert!(!counts(Patience::new(Some(0), true).used()));
 		assert_eq!(Patience::new(None, true).used(), None);
+	}
+
+	/// Begun anyway, a job would only be ended; and the use of the cores keeps
+	/// none waiting for longer than it says.
+	#[test]
+	fn no_patience_is_enough_while_a_job_would_be_ended() {
+		let used = |free, level| Used {
+			total: 120,
+			free,
+			cores: Some(9000),
+			level,
+		};
+		let low = used(19, Some(2));
+		let still = Used { cores: None, ..low };
+		assert_eq!(still_counts(low), Some(still));
+		assert!(still_counts(used(120, Some(4))).is_some());
+		assert_eq!(still_counts(used(20, Some(2))), None);
+		assert_eq!(still_counts(used(0, Some(1))), None);
+		assert_eq!(still_counts(used(0, None)), None);
 	}
 }

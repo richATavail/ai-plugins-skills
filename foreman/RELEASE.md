@@ -2,6 +2,13 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.3**
+
+- **On a Mac with much memory free, no job is stopped any more for want of memory,** though macOS may go on warning for minutes after a large program has ended. One is stopped once macOS warns and less than a sixth is free, or calls it critical, and until that is over no other job begins.
+- **A job that is stopped for that says how much was free,** and which of your own programs held the most.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew. A job that runs already still goes by the old rule.
+
 **New in 0.14.2**
 
 - **It comes with ledger-pane 3.15.2.** Claude now sends the notification that a decision waits, since those that the plugin sent did not reach the phone. Your questions in the ledger go only to a session that you use, and no longer to a worker in the background. What such a worker is told to do is no longer recorded as your answer to a decision. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#being-told-on-your-phone).

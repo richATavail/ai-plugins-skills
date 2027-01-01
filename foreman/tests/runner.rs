@@ -737,6 +737,57 @@ fn a_job_waits_while_the_computer_is_really_full() {
 	assert!(said(&large).contains(words), "{}", said(&large));
 }
 
+/// While macOS calls memory critical a job would be ended for it, so none
+/// starts, also where none is to wait; and one that is ended says what was
+/// short. A file stands for macOS.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_job_waits_while_it_would_be_ended_for_want_of_memory() {
+	let yard = Yard::new();
+	let text = "[machine]
+wait_minutes = 0
+";
+	fs::write(yard.home().join(".claude/foreman.toml"), text)
+		.expect("it is written");
+	let level = yard.ground.folder.join("level");
+	let says = |what: &str| fs::write(&level, what).expect("it is written");
+	says("4");
+	let run = yard
+		.act("grow 600", &["--as", "build", "--gb", "1"])
+		.env("FOREMAN_TEST_LEVEL", &level)
+		.spawn()
+		.expect("it starts");
+	yard.until("waits", |jobs| {
+		jobs.first().is_some_and(|job| job.busy.is_some())
+	});
+	// Longer than the first look at the line.
+	thread::sleep(Duration::from_millis(2500));
+	assert_eq!(yard.jobs()[0].began_at, None);
+	let words = "for memory to come free: macOS says that it is short";
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains(words), "{page}");
+	says("1");
+	let jobs = yard.until("holds", |jobs| jobs[0].held > 400 << 20);
+	assert_eq!(jobs[0].busy, None);
+	says("4");
+	let ran = run.wait_with_output().expect("it ends");
+	let text = said(&ran);
+	assert_eq!(ran.status.code(), Some(137), "{text}");
+	assert!(text.contains(words), "{text}");
+	assert!(!text.contains("began anyway"), "{text}");
+	let job = &yard.jobs()[0];
+	assert_eq!(job.ended_by, Some(EndedBy::Low));
+	let how = job.how();
+	let begin = format!("{}: ", EndedBy::Low.words());
+	assert!(how.starts_with(&begin), "{how}");
+	assert!(how.contains(" was free, and macOS called that critical; of your"));
+	assert!(
+		text.contains(&how),
+		"{how}
+{text}"
+	);
+}
+
 /// What a job used is what the same command is taken to need the next time.
 #[test]
 fn the_cores_that_a_job_had_are_measured() {

@@ -250,7 +250,8 @@ pub struct Job {
 	/// How long its processes had a core, all together, in milliseconds.
 	pub cpu_ms: u64,
 	/// What it waits for, or waited for to the end of its patience, because
-	/// something that is not foreman's uses it: `memory`, `cores`.
+	/// something that is not foreman's uses it: `memory`, `cores`. `memory to
+	/// come free` where a job would be ended for want of it.
 	pub busy: Option<String>,
 	/// How many commands it has, one after another.
 	pub steps: u64,
@@ -312,13 +313,13 @@ impl Job {
 			&& self.ran_ms < 10_000
 	}
 
-	/// What held the most memory as it was ended at a limit of that, with the
-	/// words for the limit: foreman writes it last into the log, and anything
-	/// that stands before something else is a program's own. `None` for any
-	/// other end, for a log that is gone, and for one of a foreman that did not
-	/// write it yet.
+	/// What held the most memory as it was ended at a limit of that or for want
+	/// of it, with the words for the limit: foreman writes it last into the
+	/// log, and anything that stands before something else is a program's own.
+	/// `None` for any other end, for a log that is gone, and for one of a foreman
+	/// that did not write it yet.
 	fn most_held(&self, by: EndedBy) -> Option<String> {
-		if !matches!(by, EndedBy::Memory | EndedBy::Share) {
+		if !matches!(by, EndedBy::Memory | EndedBy::Share | EndedBy::Low) {
 			return None;
 		}
 		let end = runner::last_lines(Path::new(self.log.as_ref()?));
@@ -327,8 +328,8 @@ impl Job {
 		rest.starts_with(": ").then(|| line(told))
 	}
 
-	/// How it ended, in words: at a limit of memory with what held the most of
-	/// it, where the log tells. One that breaks something is meant to have a
+	/// How it ended, in words: at a limit of memory, or for want of it, with
+	/// what held the most of it, where the log tells. One that breaks something is meant to have a
 	/// check fail, so an exit code says the opposite there.
 	#[must_use]
 	pub fn how(&self) -> String {

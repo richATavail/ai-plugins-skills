@@ -100,6 +100,8 @@ struct Real {
 	cores: u64,
 	/// The most cores that one waits for.
 	most_cores: u64,
+	/// Whether a job would be ended now for want of memory.
+	is_low: bool,
 }
 
 impl Real {
@@ -115,8 +117,9 @@ impl Real {
 			memory: used
 				.free
 				.saturating_add(held)
-				.saturating_sub(processes::reserve(used.total)),
+				.saturating_sub(used.spared()),
 			most_cores: room.cores - room.cores / 4,
+			is_low: used.is_low(),
 		}
 	}
 
@@ -124,8 +127,10 @@ impl Real {
 	fn lacks(self, taken: (u64, u64), claim: &Claim) -> Option<Lack> {
 		let wants = claim.cores.min(self.most_cores);
 		let lack = Lack {
-			memory: taken.0.saturating_add(claim.sure) > self.memory,
+			memory: self.is_low
+				|| taken.0.saturating_add(claim.sure) > self.memory,
 			cores: wants > 0 && taken.1.saturating_add(wants) > self.cores,
+			is_low: self.is_low,
 		};
 		(lack.memory || lack.cores).then_some(lack)
 	}
@@ -138,13 +143,22 @@ pub struct Lack {
 	pub memory: bool,
 	/// Whether it is cores.
 	pub cores: bool,
+	/// Whether there is so little memory that a job would be ended for it,
+	/// whatever this one needs.
+	pub is_low: bool,
 }
+
+/// What a job waits for while one would be ended for want of memory, as the
+/// record has it. It is not put down to something else, since foreman's own
+/// jobs may hold it.
+const LOW: &str = "memory to come free";
 
 impl Lack {
 	/// In words, as the record has it.
 	#[must_use]
 	pub const fn words(self) -> &'static str {
 		match (self.memory, self.cores) {
+			_ if self.is_low => LOW,
 			(true, true) => "memory and cores",
 			(false, true) => "cores",
 			_ => "memory",
@@ -361,6 +375,9 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 		.filter(|it| it.began_at.is_some() && it.host == job.host)
 		.collect();
 	if let Some(lack) = &job.busy {
+		if lack == LOW {
+			return format!("for {lack}: macOS says that it is short");
+		}
 		// Not by whom: that is the person's to see.
 		let needs = if lack.starts_with("memory") {
 			let needs = job.expects.min(room.memory).div_ceil(1 << 30);
@@ -468,11 +485,13 @@ pub fn take_turn(
 	let turns = turns(&claims[1], &claims[0], room, used);
 	let lack = turns.lack.iter().find(|it| it.0 == id).map(|it| it.1);
 	let mut is_mine = turns.may.contains(&id);
-	// One that starts though the computer is busy still says for what it waited.
+	// One that starts though the computer is busy still says for what it waited,
+	// but none starts while memory is so short.
 	let was = waiting.iter().find(|it| it.id == id);
 	let was = was.and_then(|it| it.busy.as_deref());
+	let is_anyway = is_mine && used.is_none() && was != Some(LOW);
 	let is = lack.map(Lack::words);
-	if was != is && !(is_mine && used.is_none()) {
+	if was != is && !is_anyway {
 		write.execute(
 			"UPDATE jobs SET busy = ?2 WHERE id = ?1 AND runner IS ?3",
 			params![id, is, runner],
@@ -701,6 +720,7 @@ mod tests {
 			total: 120,
 			free,
 			cores: Some(cores * 1000 + 900),
+			level: None,
 		})
 	}
 
@@ -735,6 +755,35 @@ mod tests {
 		let two = [claim(1, 20), claim(2, 25)];
 		let first = (vec![1], vec![(2, "memory")]);
 		assert_eq!(with(&two, &[], used(50, 0)), first);
+	}
+
+	#[test]
+	fn none_starts_that_would_be_ended_for_want_of_memory() {
+		let warned = |free, level| {
+			used(free, 0).map(|it| Used {
+				level: Some(level),
+				..it
+			})
+		};
+		let may = (vec![1], vec![]);
+		let low = (vec![], vec![(1, LOW)]);
+		// While macOS warns, 20 of it stay free, and not 10.
+		let one = [claim(1, 40)];
+		assert_eq!(with(&one, &[], warned(50, 1)), may);
+		assert_eq!(with(&one, &[], warned(60, 2)), may);
+		let lacks = (vec![], vec![(1, "memory")]);
+		assert_eq!(with(&one, &[], warned(59, 2)), lacks);
+		// With less free, and at a critical level, whatever it needs.
+		let small = [claim(1, 0)];
+		assert_eq!(with(&small, &[], warned(20, 2)), may);
+		assert_eq!(with(&small, &[], warned(19, 2)), low);
+		assert_eq!(with(&small, &[], warned(120, 4)), low);
+		// Another computer has memory of its own.
+		let there = Claim {
+			host: "winbox".into(),
+			..claim(1, 60)
+		};
+		assert_eq!(with(&[there], &[], warned(0, 4)), may);
 	}
 
 	#[test]
