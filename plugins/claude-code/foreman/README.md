@@ -142,6 +142,8 @@ should have had, or with one that failed, the session is asked once why, and its
   its next message or once it is idle, not at once; it is answered there. Begin it with `!` if it is urgent.
 - **`x`** ends what is selected, after you say yes: a job with all it started, something that is still to be done, or a standing approval.
   Where all the pieces, plan rows and tickets that an approval names are done, that stands beneath it, and on the state page too: foreman ends none by itself.
+  An approval that seems to name a range, such as "W-01 to W-04" or "from W-01 on", is never marked so, since foreman does not look up what lies
+  within it.
 - **Each agent's line says how full its context is,**
   and from 70% on in another color.
 - **The ledger's box** has a tab each for all that is open, decisions, beads and other tickets, with how many there are. `>` goes to

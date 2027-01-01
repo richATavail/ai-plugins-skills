@@ -1245,6 +1245,15 @@ fn an_approval_is_marked_once_all_that_it_names_is_done() {
 	assert!(!marked("D-3"));
 	keep("D-4", "Build W-01, and close #12?");
 	assert!(!marked("D-4"));
+	// What lies between two names, or after one, may be open: here W-03 is.
+	desk.start("third");
+	keep("D-5", "Build W-01 to W-04?");
+	assert!(!marked("D-5"));
+	desk.start("fourth");
+	drop("W-04");
+	assert!(!marked("D-5"), "W-03 is open");
+	keep("D-6", "Build W-01, W-02 and W-04?");
+	assert!(marked("D-6"));
 }
 
 /// Whoever goes on with a piece starts with what the last one left, and one that

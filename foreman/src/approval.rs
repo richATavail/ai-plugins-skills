@@ -29,7 +29,8 @@ pub struct Approval {
 	pub given_at: Moment,
 	/// What it names or was given for, where all of that is done: it may stand
 	/// for nothing any more, which only the person can say. Empty where
-	/// something is open, or it names nothing that is known.
+	/// something is open, it names nothing that is known, or it seems to name a
+	/// range: what lies within that is not looked up.
 	pub is_done: Vec<String>,
 }
 
@@ -40,12 +41,8 @@ impl Approval {
 	/// has counts as the tracker knows it.
 	pub(crate) fn weigh(&mut self, pieces: &[Piece], plan: Option<&Look>) {
 		let text = format!("{} {}", self.question, self.answer);
-		let is_part =
-			|c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_');
-		let words: Vec<&str> = text
-			.split(|c| !is_part(c))
-			.map(|it| it.trim_end_matches('.'))
-			.collect();
+		let words: Vec<&str> =
+			words_at(&text).into_iter().map(|(_, it)| it).collect();
 		let mut found: Vec<(String, bool)> = Vec::new();
 		for piece in pieces {
 			let id = piece.id.to_string();
@@ -113,7 +110,15 @@ impl Approval {
 					&& **it != self.decision
 					&& found.iter().all(|(name, _)| name != it)
 			});
-		if !is_unknown && found.iter().all(|(_, is_over)| *is_over) {
+		let is_name = |word: &str| {
+			word != self.decision
+				&& (is_like_a_name(word)
+					|| found.iter().any(|(name, _)| name == word))
+		};
+		if !is_unknown
+			&& !names_a_range(&text, is_name)
+			&& found.iter().all(|(_, is_over)| *is_over)
+		{
 			self.is_done = found.into_iter().map(|(name, _)| name).collect();
 			self.is_done.dedup();
 		}
@@ -130,6 +135,120 @@ fn is_like_a_name(word: &str) -> bool {
 		&& before.bytes().all(|it| it.is_ascii_alphanumeric())
 		&& !matches!(before, "D" | "Q")
 		&& after.bytes().any(|it| it.is_ascii_digit())
+}
+
+/// Whether a text seems to name a range, such as `W-01 to W-04` or `from W-01 on`,
+/// of which only the ends are names. No sentence is understood here: whatever may
+/// be one counts, since a mark that is missing costs nothing, and a wrong one may
+/// cost an approval. `is_name` says which words are names.
+fn names_a_range(text: &str, is_name: impl Fn(&str) -> bool) -> bool {
+	/// What may stand right before an end of one.
+	const BEFORE: [&str; 10] = [
+		"from", "until", "till", "through", "since", "after", "before",
+		"between", "beyond", "past",
+	];
+	/// What may stand right after one.
+	const AFTER: [&str; 11] = [
+		"on",
+		"onward",
+		"onwards",
+		"up",
+		"upward",
+		"upwards",
+		"ff",
+		"following",
+		"through",
+		"until",
+		"till",
+	];
+	let words = words_at(text);
+	let word = |at: usize| {
+		words
+			.get(at)
+			.map_or_else(String::new, |it| it.1.to_lowercase())
+	};
+	let is_number =
+		|it: &str| !it.is_empty() && it.bytes().all(|it| it.is_ascii_digit());
+	if words.iter().any(|(_, it)| it.contains("..")) {
+		return true;
+	}
+	let mut last: Option<(usize, &str)> = None;
+	for (at, &(start, name)) in words.iter().enumerate() {
+		if !is_name(name) {
+			continue;
+		}
+		let before = at.checked_sub(1).map(word).unwrap_or_default();
+		let is_up_to = before == "to"
+			&& at.checked_sub(2).is_some_and(|it| word(it) == "up");
+		// `W-01 and following` is as open as `W-01 following`.
+		let next = at + 1 + usize::from(word(at + 1) == "and");
+		if is_up_to
+			|| BEFORE.contains(&&*before)
+			|| AFTER.contains(&&*word(next))
+			|| is_number(&word(at + 1))
+			|| is_number(&word(at + 2))
+		{
+			return true;
+		}
+		if let Some((end, other)) = last
+			&& are_apart(other, name)
+			&& !is_list(&text[end..start])
+		{
+			return true;
+		}
+		last = Some((start + name.len(), name));
+	}
+	false
+}
+
+/// The words of a text that may be names, each with where it begins. A point at
+/// the end of one is the sentence's.
+fn words_at(text: &str) -> Vec<(usize, &str)> {
+	let mut words = Vec::new();
+	let mut from = 0;
+	while let Some(start) = text[from..].find(is_part).map(|it| from + it) {
+		let rest = &text[start..];
+		let length = rest.find(|c| !is_part(c)).unwrap_or(rest.len());
+		let word = rest[..length].trim_end_matches('.');
+		if !word.is_empty() {
+			words.push((start, word));
+		}
+		from = start + length;
+	}
+	words
+}
+
+/// Whether a letter may be part of a name.
+const fn is_part(letter: char) -> bool {
+	letter.is_ascii_alphanumeric() || matches!(letter, '-' | '.' | '_')
+}
+
+/// Whether others may lie between two names: they begin alike, and their numbers
+/// are not neighbors.
+fn are_apart(one: &str, other: &str) -> bool {
+	let parts = |name: &str| {
+		let start = name.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+		let number = name[start..].parse::<u64>().ok()?;
+		Some((name[..start].to_owned(), number))
+	};
+	match (parts(one), parts(other)) {
+		(Some((one, first)), Some((other, last))) => {
+			one == other && first.abs_diff(last) > 1
+		}
+		_ => false,
+	}
+}
+
+/// Whether what stands between two names only lists them.
+fn is_list(between: &str) -> bool {
+	let is_mark = |c: char| {
+		c.is_whitespace()
+			|| matches!(c, ',' | ';' | '/' | '&' | '+' | '(' | ')' | '[' | ']')
+			// How a name is set off in a text.
+			|| matches!(c, '`' | '*' | '"')
+	};
+	let mut words = between.split(is_mark).filter(|it| !it.is_empty());
+	words.all(|it| matches!(&*it.to_lowercase(), "and" | "or"))
 }
 
 /// What the person themselves answered to a decision, with its ID.
@@ -261,4 +380,72 @@ pub fn end(
 		"approval ended",
 		decision,
 	)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// What may be a range is taken for one, and a plain list is not: else
+	/// hardly any approval would be marked any more.
+	#[test]
+	fn a_range_is_told_from_a_list() {
+		for text in [
+			"Build W-01 to W-04?",
+			"Build W-01 through W-04",
+			"Build W-04 down to W-01",
+			"W-01 - W-04",
+			"W-01–W-04",
+			"W-01 … W-04",
+			"W-01...W-04",
+			"W-01..04",
+			"W-01, W-02 to W-04",
+			"rows P-2.1 to P-2.4",
+			"W-01 to 04",
+			"W-01, 02",
+			"W-01 up to 04",
+			"from W-01",
+			"From W-01 to W-02",
+			"all until W-02",
+			"till W-02",
+			"through W-02",
+			"since W-01",
+			"after W-01",
+			"before W-02",
+			"between W-01 and W-02",
+			"beyond W-01",
+			"past W-01",
+			"up to W-02",
+			"W-01 on",
+			"W-01 onward",
+			"W-01 onwards",
+			"W-01 up",
+			"W-01 upward",
+			"W-01 upwards",
+			"W-01 ff.",
+			"W-01 following",
+			"W-01 and following",
+			"W-01 through the end",
+			"W-01 until it is done",
+			"W-01 till then",
+		] {
+			assert!(names_a_range(text, is_like_a_name), "{text}");
+		}
+		for text in [
+			"Build W-01?",
+			"Build W-01 and W-02? Yes",
+			"W-01, W-03",
+			"W-01, W-03, and W-07 (or W-09)",
+			"`W-01` and **W-04**",
+			"W-01/W-03; W-05 & W-07 + W-09",
+			"W-01 to W-02",
+			"W-02. Then W-01.",
+			"W-01 with ha-212",
+			"ps-4uu then ps-9ab",
+			"Build W-01...",
+			"Merge it by itself, from now on?",
+		] {
+			assert!(!names_a_range(text, is_like_a_name), "{text}");
+		}
+	}
 }
