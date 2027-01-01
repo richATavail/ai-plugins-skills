@@ -174,8 +174,8 @@ so nothing of this may need it.
 look anew just then, it says as of when it is so.
 *Why:* "is over" alone sends the reader off to find out what it means.
 
-**TLD-14** A text of others is never shortened or changed. It stands whole in the message where it is short, and else the message says what
-it is, how long, and how to read it. What foreman itself says of a fact is short, and a message has a greatest length. Facts that no longer
+**TLD-14** A text of others is never shortened or changed. It stands whole in the message where it is short and there is room, and else the
+message says what it is, how long, and how to read it. What foreman itself says of a fact is short, and a message has a greatest length. Facts that no longer
 fit stay due and come with the next message. Texts that stand whole in another of the same message are given once. The state page is no
 message.
 *Why:* nobody asked for it, so it must not fill the context of the one who reads it. But half a note or half a finding can say the opposite
