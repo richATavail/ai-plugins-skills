@@ -785,9 +785,224 @@ fn a_verdict_near_a_limit_is_told() {
 		"resetsAt": "2099-01-01T00:00:00Z"}]);
 	ask(&site, "tick", &json!({"limits": limits})).expect("it is heard");
 	ends(&site, "a0", "The approach is wrong.\nfailed");
-	let told = until(&site, "stopped: review failed");
+	let told = until(
+		&site,
+		"stopped: nothing open and no yes, review is done: not yet",
+	);
 	assert!(told.contains("The approach is wrong."), "{told}");
 	assert!(told.contains("concluded: not yet"), "{told}");
+	assert!(told.contains("yours to judge"), "{told}");
+	assert!(!told.contains("adversarial-review"), "{told}");
+}
+
+/// Build, a review whose findings the session judges, and a last look.
+const JUDGED: &str = "on = true
+[workflows.code]
+steps = [\"build\", \"review\", \"last\"]
+[steps.build]
+run = \"worker-120k\"
+[steps.review]
+run = \"my-reviewer\"
+[steps.last]
+run = \"my-reviewer\"
+";
+
+/// The latest review of the piece's branch, of all that it changed, which began
+/// now and left so many findings open.
+fn review_of(site: &Site, state: &str, open: usize, concluded: &str) -> Value {
+	let findings = json!({"open": open, "fixed": 0, "deferred": 1,
+		"invalid": 0});
+	json!({"id": "r1", "worktree": site.tree, "branch": "retry",
+		"tree": null, "base": git(&site.ground.root, &["rev-parse", "main"]),
+		"since": null, "pair": null, "state": state,
+		"conclusion": concluded, "findings": findings, "model": null,
+		"cost_usd": null,
+		"began_at": jiff::Timestamp::now().as_millisecond()})
+}
+
+/// Has adversarial-review have that one alone.
+fn has_review(site: &Site, review: &Value) {
+	let all = json!({"format": 1, "reviews": [review]});
+	site.plugin("adversarial-review", &all);
+}
+
+/// W-01 at its review with these settings, which left three findings; and the
+/// review.
+fn judged(settings: &str) -> (Site, Value) {
+	let site = Site::new();
+	site.set(settings);
+	go(&site).expect("it goes");
+	commit(&site.tree, "retry.txt", "once");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ review");
+	let review = review_of(&site, "complete", 3, "ready after F1");
+	has_review(&site, &review);
+	ends(&site, "a1", "The review is recorded.\npassed");
+	(site, review)
+}
+
+/// The review was made and nothing failed: what it left is the session's to
+/// judge, and every place says so.
+#[test]
+fn findings_of_a_review_are_to_be_judged_and_no_failure() {
+	let (site, _) = judged(JUDGED);
+	let told = until(
+		&site,
+		"stopped: 3 findings to judge, review is done: ready after F1",
+	);
+	for part in [
+		"Its reviewer concluded: ready after F1",
+		"✓ build  ! review  · last",
+		"yours to judge",
+		"action go_on, with step for the one that mends",
+		"settle them in adversarial-review",
+		"review (3 findings to judge):",
+		"The review r1 left 3 findings open",
+	] {
+		assert!(told.contains(part), "{part}: {told}");
+	}
+	let page = site.tool("one", "state", &json!({"piece": "W-01"}));
+	let page = page.expect("a page");
+	assert!(page.contains("yours to judge"), "{page}");
+	for text in [&told, &page] {
+		assert!(!text.contains("failed"), "{text}");
+		assert!(!text.contains("names no step"), "{text}");
+		assert!(!text.contains("✗ review"), "{text}");
+	}
+	let mut shown = Shown::of(&site.ground, (128, 44), None);
+	shown.see("stopped: 3 findings to judge");
+	shown.click("Retry it");
+	shown.see("review is done: ready after F1");
+	shown.see("! review");
+	shown.quit();
+	assert_eq!(news(&site), "");
+}
+
+/// A worker that was stopped over a review had its findings told by themselves,
+/// and not as a failure either.
+#[test]
+fn a_worker_is_told_of_with_the_findings_to_judge() {
+	let mends = "run = \"my-reviewer\"\nif_failed = \"build\"\n[steps.last]";
+	let settings = JUDGED.replace("run = \"my-reviewer\"\n[steps.last]", mends);
+	let (site, _) = judged(&settings);
+	until(&site, "build mends what review found");
+	piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+		.expect("it is stopped");
+	let told = news(&site);
+	assert!(
+		told.contains("Its step review: 3 findings to judge."),
+		"{told}"
+	);
+	assert!(!told.contains("failed"), "{told}");
+}
+
+/// Where the settings name who mends them, findings start that one. What is left
+/// after that is the session's.
+#[test]
+fn findings_are_mended_first_where_a_step_is_named() {
+	let mends = "run = \"my-reviewer\"\nif_failed = \"build\"\n[steps.last]";
+	let settings = JUDGED.replace("run = \"my-reviewer\"\n[steps.last]", mends);
+	let (site, _) = judged(&settings);
+	assert_eq!(until(&site, "build mends what review found"), "");
+	assert!(site.file("args.a2").contains("left 3 findings open"));
+	commit(&site.tree, "retry.txt", "twice");
+	ends(&site, "a2", "passed");
+	until(&site, "▶ review");
+	has_review(&site, &review_of(&site, "complete", 1, "not yet"));
+	ends(&site, "a3", "passed");
+	let told = until(
+		&site,
+		"stopped: 1 finding to judge, review is done again: not yet",
+	);
+	assert!(!told.contains("failed twice"), "{told}");
+}
+
+/// The review did not come to its end, so there is nothing to judge.
+#[test]
+fn a_review_that_broke_off_is_not_done() {
+	let site = Site::new();
+	site.set(JUDGED);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ review");
+	has_review(&site, &review_of(&site, "failed", 2, ""));
+	ends(&site, "a1", "It broke off.\nfailed");
+	let told = until(&site, "stopped: review failed");
+	assert!(told.contains("✗ review"), "{told}");
+	assert!(!told.contains("to judge"), "{told}");
+}
+
+/// Once the session dealt with each finding, the review is done: none is made
+/// anew, also where the piece goes on from a later step.
+#[test]
+fn a_review_whose_findings_are_settled_is_done() {
+	for step in [None, Some("last")] {
+		let (site, mut review) = judged(JUDGED);
+		until(&site, "3 findings to judge");
+		review["findings"] =
+			json!({"open": 0, "fixed": 0, "deferred": 2, "invalid": 2});
+		has_review(&site, &review);
+		let said = goes_on(&site, step).expect("it goes on");
+		assert!(said.contains("with last"), "{said}");
+		assert!(said.contains("findings of review are settled"), "{said}");
+		assert!(!said.contains("goes on past"), "{said}");
+		until(&site, "✓ build  ✓ review  ▶ last");
+		ends(&site, "a2", "passed");
+		until(&site, "ready to merge");
+	}
+}
+
+/// It was the last step, and then nothing is left to do.
+#[test]
+fn a_piece_is_ready_with_its_last_findings_settled() {
+	let last = JUDGED.replace("\"review\", \"last\"", "\"review\"");
+	for by_person in [false, true] {
+		let (site, mut review) = judged(&last);
+		until(&site, "3 findings to judge");
+		review["findings"]["open"] = 0.into();
+		has_review(&site, &review);
+		if by_person {
+			let mut shown = Shown::of(&site.ground, (128, 44), None);
+			shown.see("3 findings to judge");
+			shown.click("Retry it");
+			shown.click("stopped: 3 findings");
+			shown.press_for("\r", "Have W-01 go on by itself? All its steps");
+			shown.press_for("y", "ready to merge");
+			shown.quit();
+		} else {
+			let said = goes_on(&site, None).expect("it goes on");
+			assert!(said.contains("all its steps are done"), "{said}");
+		}
+		let told = until(&site, "ready to merge");
+		assert!(told.contains("✓ build  ✓ review"), "{told}");
+		assert_eq!(site.file("args.a2"), "");
+	}
+}
+
+/// What was changed since was seen by nobody; a finding that is open still
+/// waits; and a review of a part says nothing of the rest. Then another is made.
+#[test]
+fn a_review_is_made_anew_where_its_findings_do_not_settle_it() {
+	for case in ["changed", "open", "part", "named"] {
+		let (site, mut review) = judged(JUDGED);
+		until(&site, "3 findings to judge");
+		if case != "open" {
+			review["findings"]["open"] = 0.into();
+		}
+		if case == "part" {
+			review["paths"] = json!(["retry.txt"]);
+		}
+		if case == "changed" {
+			commit(&site.tree, "retry.txt", "by hand");
+		}
+		has_review(&site, &review);
+		let step = (case == "named").then_some("review");
+		let said = goes_on(&site, step).expect("it goes on");
+		assert!(said.contains("with review"), "{case}: {said}");
+		assert!(!said.contains("settled"), "{case}: {said}");
+		until(&site, "▶ review");
+		assert!(site.file("args.a2").contains("the step review of it"));
+	}
 }
 
 /// The longest task and the longest findings go to one worker together.

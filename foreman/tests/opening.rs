@@ -158,6 +158,8 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		let seventeenth = "ALTER TABLE flow_runs DROP COLUMN began_tree;";
 		let eighteenth = "ALTER TABLE workers DROP COLUMN tasked_at;";
 		let nineteenth = "ALTER TABLE flow_runs DROP COLUMN told_at;
+			ALTER TABLE flow_runs DROP COLUMN findings;
+			ALTER TABLE flow_runs DROP COLUMN concluded;
 			ALTER TABLE flows DROP COLUMN begins;";
 		let before = if version < 16 {
 			format!(
@@ -328,6 +330,8 @@ fn old_workers_of_steps_count_as_told() {
 	];
 	let mut script = "ALTER TABLE workers DROP COLUMN tasked_at;
 		ALTER TABLE flow_runs DROP COLUMN told_at;
+		ALTER TABLE flow_runs DROP COLUMN findings;
+		ALTER TABLE flow_runs DROP COLUMN concluded;
 		ALTER TABLE flows DROP COLUMN begins;"
 		.to_owned();
 	for (id, landed, state, told, ended, counts) in pieces {

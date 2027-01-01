@@ -278,7 +278,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 18] = [
+const UPGRADES: [&str; 19] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -625,6 +625,14 @@ WHERE ended_at IS NOT NULL AND EXISTS (SELECT 1 FROM flows
   WHERE flows.project = flow_runs.project AND flows.piece = flow_runs.piece
     AND flows.told_at >= flow_runs.ended_at);
 PRAGMA user_version = 19;
+",
+	// What a review that was made left to be judged: how many findings, and what
+	// its reviewer concluded. Its result stays `failed`, as older programs take
+	// it, which know no other word for that.
+	"
+ALTER TABLE flow_runs ADD COLUMN findings INTEGER;
+ALTER TABLE flow_runs ADD COLUMN concluded TEXT;
+PRAGMA user_version = 20;
 ",
 ];
 
