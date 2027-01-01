@@ -180,6 +180,8 @@ impl Site {
 		let file = self
 			.home()
 			.join(format!(".claude/projects/it/{id}-0000.jsonl"));
+		let folder = file.parent().expect("it is in one");
+		fs::create_dir_all(folder).expect("it is made");
 		let mut text = fs::read_to_string(&file).unwrap_or_default();
 		for line in lines {
 			text += &format!("\n{line}");

@@ -13,6 +13,7 @@
 pub mod own;
 
 use std::{
+	collections::HashMap,
 	fs::{self, File},
 	io::{Read, Seek, SeekFrom},
 	path::{Path, PathBuf},
@@ -62,7 +63,7 @@ pub struct Worker {
 	/// The folder that it works in.
 	pub folder: Option<String>,
 	/// Claude's ID of its session, where it is one.
-	claude: Option<String>,
+	pub(crate) claude: Option<String>,
 	/// The file that its output goes to.
 	pub log: Option<String>,
 	/// The file that it writes once it is done.
@@ -223,6 +224,59 @@ fn end_of_turn(transcript: &str) -> Option<(String, Option<Moment>)> {
 	None
 }
 
+/// Whether the one whose transcript this is was at work at a moment: the first
+/// that it has after that is its own, or what a tool gave it. One that had ended
+/// or was cut off by then has nothing more, or first what it was told. `is_agent`
+/// where it is that of an agent and not of a session, whose agents may stand in
+/// its own. What has no time says nothing of when. Where an error of Claude Code
+/// stands last, such as a limit that is reached, it was cut off and said nothing
+/// of what it did: that counts as no.
+pub(crate) fn went_on(transcript: &str, at: Moment, is_agent: bool) -> bool {
+	let mut is_own = None;
+	// From its end: it may be long, and this is asked soon after.
+	for text in transcript.lines().rev() {
+		let Ok(entry) = serde_json::from_str::<Value>(text) else {
+			continue;
+		};
+		let is_said = entry["type"] == "assistant";
+		let is_of_it = (is_said || entry["type"] == "user")
+			&& (entry["isSidechain"] == true) == is_agent;
+		let written = entry["timestamp"].as_str().and_then(Moment::written);
+		let Some(written) = written.filter(|_| is_of_it) else {
+			continue;
+		};
+		if written <= at {
+			break;
+		}
+		if is_own.is_none() && entry["isApiErrorMessage"] == true {
+			return false;
+		}
+		let parts = entry["message"]["content"].as_array();
+		let mut parts = parts.into_iter().flatten();
+		let is_result = parts.any(|it| it["type"] == "tool_result");
+		is_own = Some(is_said || is_result);
+	}
+	is_own == Some(true)
+}
+
+/// The conversations that were read at one look. Each may be long, and several
+/// jobs of one agent ask for the same.
+#[derive(Debug, Default)]
+pub(crate) struct Transcripts(HashMap<PathBuf, Option<String>>);
+
+impl Transcripts {
+	/// One of them; `None` where it cannot be read.
+	pub(crate) fn read(&mut self, file: PathBuf) -> Option<&str> {
+		let text = self.0.entry(file).or_insert_with_key(|file| {
+			let bytes = fs::read(file).ok()?;
+			Some(String::from_utf8(bytes).unwrap_or_else(|it| {
+				String::from_utf8_lossy(it.as_bytes()).into_owned()
+			}))
+		});
+		text.as_deref()
+	}
+}
+
 /// Where Claude Code keeps what a session said and did.
 fn transcript_of(home: &Path, session: &str) -> Option<PathBuf> {
 	// It becomes part of a path.
@@ -255,6 +309,27 @@ impl Worker {
 			.as_deref()
 			.and_then(|it| changed_at(Path::new(it)));
 		at.is_some_and(|at| at >= self.began_at)
+	}
+
+	/// Whether it was at work at a moment and is done since, with words of its
+	/// own: whoever coordinates it hears by those what it made of what happened
+	/// by then. Its transcript tells, since its end is only noted when somebody
+	/// looks, which may be much later. One that is only watched hands nothing in.
+	pub(crate) fn has_reported_since(
+		&self,
+		(home, transcripts): (&Path, &mut Transcripts),
+		at: Moment,
+	) -> bool {
+		if self.own.is_none() || self.ended_at.is_none() || !self.is_done {
+			return false;
+		}
+		let file = self.claude.as_deref();
+		let file = file.and_then(|it| transcript_of(home, it));
+		let Some(text) = file.and_then(|it| transcripts.read(it)) else {
+			return false;
+		};
+		end_of_turn(text).is_some_and(|(it, _)| !it.trim().is_empty())
+			&& went_on(text, at, false)
 	}
 
 	/// When it last changed or wrote something: its transcript, its log, or a
@@ -597,9 +672,11 @@ pub fn say(
 			None => "say which worker, by its number: foreman worker".into(),
 		});
 	};
+	// While it is told something, what stands there says whether that reached
+	// it.
 	write.execute(
 		"UPDATE workers SET said = NULLIF(?2, ''), said_at = ?3, seen_at = ?3,
-			silence_told_at = NULL WHERE id = ?1",
+			silence_told_at = NULL WHERE id = ?1 AND state IS NOT 'begins'",
 		params![worker.id, words, now.0],
 	)?;
 	Ok(format!("worker {} \"{}\": {words}", worker.id, worker.name))
@@ -828,6 +905,9 @@ pub fn news(
 				own_news(write, (home, project), (&it, own), &who, now)?
 		{
 			news.push(words);
+			if it.ended_at.is_some() {
+				flow::has_heard(write, it.id, now)?;
+			}
 			write.execute(
 				"UPDATE workers SET waits_told_at = ?2,
 					told_at = CASE WHEN ended_at IS NULL THEN told_at ELSE ?2
@@ -917,7 +997,9 @@ fn own_news(
 	};
 	let said = it.said.as_ref();
 	let said = said.map_or_else(String::new, |it| format!(" Of it: {it}."));
-	let report = own::report(home, it).map_or_else(
+	let report = own::report(home, it);
+	let judged = flow::judged_beyond(read, (home, project), it.id)?;
+	let report = report.map_or_else(
 		|| " It said nothing.".to_owned(),
 		|it| {
 			format!(
@@ -927,6 +1009,7 @@ fn own_news(
 			)
 		},
 	);
+	let judged = judged.map_or_else(String::new, |it| format!("\n\n{it}"));
 	let before = own::reported_before(read, project, it)?;
 	let before = before.map_or_else(String::new, |piece| {
 		format!(
@@ -935,7 +1018,7 @@ fn own_news(
 	});
 	Ok(Some(format!(
 		"{who} {how}.{said} It takes more with foreman's tool worker, action \
-		 tell, and goes on where it was.{before}{report}"
+		 tell, and goes on where it was.{before}{report}{judged}"
 	)))
 }
 
@@ -1017,6 +1100,19 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn a_conversation_is_read_once_at_a_look() {
+		let folder = tempfile::tempdir().expect("it is made");
+		let file = folder.path().join("a.jsonl");
+		fs::write(&file, "one").expect("it is written");
+		let mut look = Transcripts::default();
+		assert_eq!(look.read(file.clone()), Some("one"));
+		fs::write(&file, "two").expect("it is written");
+		assert_eq!(look.read(file.clone()), Some("one"));
+		assert_eq!(Transcripts::default().read(file), Some("two"));
+		assert_eq!(look.read(folder.path().join("none")), None);
+	}
+
+	#[test]
 	fn the_last_words_of_a_session_are_found_past_its_tools() {
 		let said = |part: Value| {
 			serde_json::json!({"type": "assistant",
@@ -1061,6 +1157,41 @@ mod tests {
 			.replace('\n', "");
 		assert_eq!(of(&[&end, &thought]).as_deref(), Some("a\npassed"));
 		assert_eq!(of(&[]), None);
+	}
+
+	/// What comes first after a moment says whether somebody was at work then.
+	/// Lines without a time, notes of Claude Code, and what an agent of a session
+	/// does say nothing of that.
+	#[test]
+	fn who_was_at_work_goes_on_without_being_told() {
+		let at = "2026-12-31T10:00:00Z";
+		let line = |kind: &str, part: Value, when: &str| {
+			serde_json::json!({"type": kind, "timestamp": when,
+				"message": {"content": [part]}})
+			.to_string()
+		};
+		let text = || serde_json::json!({"type": "text", "text": "x"});
+		let result = || serde_json::json!({"type": "tool_result"});
+		let (before, after) = ("2026-12-31T09:59:59Z", "2026-12-31T10:00:01Z");
+		let says = line("assistant", text(), after);
+		let told = line("user", text(), after);
+		let beside = says.replacen('{', r#"{"isSidechain":true,"#, 1);
+		let timeless = says.replace("timestamp", "when");
+		let early = line("assistant", text(), before);
+		let is = |lines: &[&str]| {
+			let moment = Moment::written(at).expect("it is a time");
+			went_on(&lines.join("\n"), moment, false)
+		};
+		assert!(is(&[&early, &says]));
+		assert!(is(&[&early, &line("user", result(), after), &told]));
+		assert!(is(&[&early, &beside, &timeless, r#"{"type":"#, &says]));
+		assert!(!is(&[&early, &told, &says]));
+		assert!(!is(&[&early, &told, &timeless, &says]));
+		assert!(!is(&[&early, &beside, &timeless]));
+		assert!(!is(&[&early]) && !is(&[]));
+		let error = says.replacen('{', r#"{"isApiErrorMessage":true,"#, 1);
+		assert!(is(&[&early, &error, &says]), "it went on after that");
+		assert!(!is(&[&early, &says, &error, &timeless]));
 	}
 
 	#[test]

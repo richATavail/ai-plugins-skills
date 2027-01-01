@@ -101,9 +101,10 @@ pub fn ask(
 	}
 	// Who asked is kept where the end is written, which the runner takes over.
 	write.execute(
-		"UPDATE jobs SET stop_asked_at = ?2, ended_by = ?3
+		"UPDATE jobs SET stop_asked_at = ?2, ended_by = ?3,
+			stopped_by = ?4
 		 WHERE id = ?1 AND ended_at IS NULL AND stop_asked_at IS NULL",
-		params![id, now.0, EndedBy::Session.name()],
+		params![id, now.0, EndedBy::Session.name(), session],
 	)?;
 	if job.began_at.is_some() {
 		return Ok(format!("{title}, is being stopped"));

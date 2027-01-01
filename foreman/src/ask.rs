@@ -921,27 +921,39 @@ impl Asking {
 				let id = id_of(&wanted(call.piece, "the piece")?)?;
 				let write = self.store.write()?;
 				piece::change(&write, &project, id, &given, now)?;
+				let steps = if given.kind.is_some() {
+					flow::after_change(&write, (&self.home, &project), id)?
+				} else {
+					String::new()
+				};
 				write.commit()?;
-				format!("{id} is changed{holding}")
+				format!("{id} is changed{steps}{holding}")
 			}
 			"go_on" => {
 				let id = id_of(&wanted(call.piece, "the piece")?)?;
 				let at = (&*self.home, &*project);
 				let task = call.task.as_deref();
 				let prompt = call.prompt.as_deref().unwrap_or_default();
-				let old = flow::outdated(self.store.read(), at, id)?;
+				flow::end_stop(&mut self.store, at, id, now)?;
+				let seen = flow::look(self.store.read(), at, id)?;
 				let write = self.store.write()?;
-				let said = if let Some(task) = task
+				let (said, found) = if let Some(task) = task
 					&& flow::of(&write, &project, id)?.is_none()
 				{
-					flow::begin(&write, at, id, (task, prompt), now)?
+					let said =
+						flow::begin(&write, at, id, (task, prompt), now)?;
+					(said, String::new())
 				} else {
 					let from = (call.step.as_deref(), task);
-					flow::go_on(&write, at, id, from, &old, now)?
+					let seen = (&seen, false);
+					let it = flow::go_on(&write, at, id, from, seen, now)?;
+					(it.said, it.found)
 				};
 				write.commit()?;
-				self.first_step(id)?;
-				said
+				// What was found counts as heard, so it is said either way.
+				self.first_step(id)
+					.or_else(|why| refused(format!("{why}{found}")))?;
+				said + &found
 			}
 			"stop" => {
 				let id = id_of(&wanted(call.piece, "the piece")?)?;
@@ -2223,18 +2235,20 @@ impl Asking {
 				Some(json!({"id": agent.id, "text": text}))
 			})
 			.collect();
-		let mut asked = write.prepare(
+		let mut asked = write.prepare(&format!(
 			"SELECT id, kind, piece, wave, part FROM jobs WHERE project = ?1
 				AND ended_by = 'person' AND stop_told_at IS NULL
 				AND NOT EXISTS (SELECT 1 FROM handoffs WHERE job = jobs.id
 					AND (notes <> '' OR told_at IS NULL))
+				AND NOT {}
 				AND (EXISTS (SELECT 1 FROM pieces
 						WHERE pieces.project = jobs.project
 						AND number = piece AND session = ?2)
 					OR EXISTS (SELECT 1 FROM waves
 						WHERE waves.project = jobs.project
 						AND name = wave AND session = ?2))",
-		)?;
+			flow::will_tell_of_stop()
+		))?;
 		let stopped: Vec<(i64, String)> = asked
 			.query_map([whose.0, whose.1], |row| {
 				let kind: String = row.get(1)?;

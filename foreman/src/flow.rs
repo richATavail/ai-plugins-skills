@@ -12,6 +12,7 @@
 
 use std::{
 	collections::BTreeMap,
+	mem,
 	path::{Path, PathBuf},
 	time::Instant,
 };
@@ -55,6 +56,9 @@ const FOUND: usize = 6000;
 /// What stands on a run that ended only since its piece landed.
 const LANDED: &str = "the piece landed";
 
+/// What stands on one that somebody stopped.
+const STOPPED: &str = "it was stopped";
+
 /// What stands on one that is done anew, since its worker came to a limit.
 const AT_LIMIT: &str = "a limit cut it off";
 
@@ -65,6 +69,62 @@ const AT_LIMIT: &str = "a limit cut it off";
 const HAS_READ: &str = "(flow_runs.worker = workers.id
 	AND (flow_runs.counts OR flow_runs.found = 'a limit cut it off')
 	AND flow_runs.ended_at >= workers.ended_at)";
+
+/// That the steps of a piece will still say something, as a condition on
+/// `flows` and `pieces`. Those of a finished one say nothing any more.
+const WILL_SPEAK: &str = "(pieces.landed_at IS NULL
+	AND pieces.dropped_at IS NULL
+	AND (flows.state = 'goes' OR flows.told_at IS NULL))";
+
+/// The runs of a session's pieces by a job that did not pass, of which nobody
+/// heard and the steps will say nothing any more: also those whose job is not
+/// over yet, or that the person stopped, for as long as nobody heard that. `?1`
+/// is the session. One that the session stopped is no news to it.
+///
+/// Only the last try of a step is told of: one before it is old news, also where
+/// the later one passed and no step read that, or still runs. A try whose job did
+/// not come to its own end says nothing of the code, and is no later one.
+const UNTOLD: &str = "FROM flow_runs
+		JOIN jobs ON jobs.id = flow_runs.job
+		JOIN flows USING (project, piece)
+		JOIN pieces ON pieces.project = flows.project
+			AND pieces.number = flows.piece
+	WHERE pieces.session = ?1 AND flow_runs.told_at IS NULL
+		AND flow_runs.result IS NOT 'passed'
+		AND NOT (jobs.exit IS 0 AND jobs.ended_by IS NULL)
+		AND jobs.ended_by IS NOT 'session'
+		AND (jobs.ended_by IS NOT 'person' OR jobs.stop_told_at IS NULL)
+		AND NOT EXISTS (SELECT 1 FROM flow_runs AS later
+			LEFT JOIN jobs AS its ON its.id = later.job
+			WHERE later.project = flow_runs.project
+				AND later.piece = flow_runs.piece AND later.id > flow_runs.id
+				AND ((later.mends IS NULL AND later.step
+						= COALESCE(flow_runs.mends, flow_runs.step))
+					OR (later.step = flow_runs.step
+						AND later.mends IS flow_runs.mends))
+				AND (later.ended_at IS NULL OR later.result IS 'passed'
+					OR (its.id IS NOT NULL AND its.ended_by IS NULL)))";
+
+/// That the steps will say how a run ended that a job did: it is open, or counts
+/// still, as it does not where it is done again or passed over.
+fn is_said() -> String {
+	format!(
+		"((flow_runs.counts OR flow_runs.ended_at IS NULL) AND {WILL_SPEAK})"
+	)
+}
+
+/// What is left on a run whose worker or job somebody stopped.
+fn stopped_words(what: &str, step: &str, by: &str) -> String {
+	format!("the {what} of {step} was stopped{by}")
+}
+
+/// Whether what is left on a run of a step says only that it was stopped. That is
+/// no finding, whoever stopped it.
+fn is_only_stopped(step: &str, found: &str) -> bool {
+	let begins = |what| found.starts_with(&stopped_words(what, step, ""));
+	found == STOPPED
+		|| !found.contains('\n') && (begins("worker") || begins("job"))
+}
 
 /// How the steps of a piece stand as a whole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +198,45 @@ impl Outcome {
 	}
 }
 
+/// What a review that was made left for whoever coordinates to judge. That is no
+/// failure of its step, though the next one does not follow yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verdict {
+	/// How many findings nobody dealt with.
+	findings: usize,
+	/// What its reviewer concluded, and the other one's of a pair.
+	concluded: String,
+}
+
+impl Verdict {
+	/// What there is to judge: `3 findings to judge`.
+	fn words(&self) -> String {
+		if self.findings == 0 {
+			"nothing open and no yes".into()
+		} else {
+			format!("{} to judge", counted(self.findings, "finding"))
+		}
+	}
+
+	/// One from its columns in the record, where a run has them.
+	fn stored(
+		findings: Option<i64>,
+		concluded: Option<String>,
+	) -> Option<Self> {
+		Some(Self {
+			findings: usize::try_from(findings?).ok()?,
+			concluded: concluded.unwrap_or_default(),
+		})
+	}
+}
+
+/// How a run ended, in words: what a review left to judge, or else its result.
+fn how(outcome: Outcome, verdict: Option<&Verdict>) -> String {
+	verdict
+		.filter(|_| outcome == Outcome::Failed)
+		.map_or_else(|| outcome.word().to_owned(), Verdict::words)
+}
+
 /// One run of a step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
@@ -155,6 +254,9 @@ pub struct Run {
 	pub began_at: Moment,
 	/// How it ended; `None` while it goes on.
 	pub outcome: Option<Outcome>,
+	/// What it left to judge, where it is a review that was made and did not
+	/// pass. Its outcome is [`Outcome::Failed`] then.
+	pub verdict: Option<Verdict>,
 	/// What it said or found.
 	pub found: Option<String>,
 	/// The code that it began with; `None` where nobody knows.
@@ -173,12 +275,17 @@ pub struct Flow {
 	pub steps: Vec<String>,
 	/// What the piece is to do.
 	task: String,
+	/// How much of that foreman put there itself, which the limit is not for.
+	found_bytes: usize,
 	/// How foreman's own type of worker is told to work.
 	prompt: String,
 	/// How it stands.
 	pub state: State,
 	/// Why it does not go on, or waits.
 	pub why: Option<String>,
+	/// The step that only mends with which whoever coordinates had it go on, and
+	/// the step for which that is; until it was done.
+	begins: Option<(String, String)>,
 	/// Those runs that count, the oldest first.
 	pub runs: Vec<Run>,
 }
@@ -203,6 +310,8 @@ pub enum Mark {
 	Open,
 	/// At work, or being mended.
 	Runs,
+	/// A review that was made and left something to judge.
+	ToJudge,
 	/// It is over, and so.
 	Over(Outcome),
 }
@@ -214,6 +323,7 @@ impl Mark {
 		match self {
 			Self::Open => "·",
 			Self::Runs => "▶",
+			Self::ToJudge => "!",
 			Self::Over(Outcome::Passed) => "✓",
 			Self::Over(Outcome::Failed) => "✗",
 			Self::Over(Outcome::Unknown) => "?",
@@ -243,6 +353,22 @@ impl Flow {
 	) -> impl DoubleEndedIterator<Item = &'a Run> {
 		let runs = self.runs.iter();
 		runs.filter(move |it| it.step == step && it.mends.is_none())
+	}
+
+	/// What the last review of a step left to judge, where that is how it ended.
+	fn verdict<'a>(&'a self, step: &'a str) -> Option<&'a Verdict> {
+		let last = self.of(step).next_back()?;
+		let is_it = last.outcome == Some(Outcome::Failed);
+		last.verdict.as_ref().filter(|_| is_it)
+	}
+
+	/// The review at which a piece stopped since somebody has to judge what it
+	/// left.
+	fn to_judge(&self) -> Option<&Verdict> {
+		let step = &self.steps[self.at() - 1];
+		let is_it =
+			self.state == State::Stopped && self.mend_of(step).is_none();
+		self.verdict(step).filter(|_| is_it)
 	}
 
 	/// How a step ended the last time that it was done for its own sake.
@@ -315,11 +441,24 @@ impl Flow {
 	}
 
 	/// The step to go on with where nobody names one: the first that is not done
-	/// on the code as it is.
-	fn first_open(&self) -> &str {
+	/// on the code as it is. `None` where all are, by findings that were settled
+	/// since it stopped: then there is nothing to do once more.
+	fn first_open(&self, settled: &[i64]) -> Option<&str> {
 		let mut steps = self.steps.iter();
 		let first = steps.find(|it| !is_settled(self, it));
-		first.unwrap_or(&self.steps[self.at() - 1])
+		if first.is_none() && !settled.is_empty() {
+			return None;
+		}
+		Some(first.unwrap_or(&self.steps[self.at() - 1]))
+	}
+
+	/// Takes these reviews as passed: all that they found is settled.
+	fn set_settled(&mut self, settled: &[i64]) {
+		for run in &mut self.runs {
+			if settled.contains(&run.id) {
+				run.outcome = Some(Outcome::Passed);
+			}
+		}
 	}
 
 	/// The run that mended what a step found the last time.
@@ -347,8 +486,14 @@ impl Flow {
 			let step = &self.steps[at];
 			let is_mended = || {
 				let mend = self.mend_of(step).and_then(|it| it.outcome);
-				self.came_to(step) == Some(Outcome::Failed)
-					&& self.failures(step) == 1
+				// Of one that is not known to have failed only who coordinates
+				// has anything mended.
+				let is_open = matches!(
+					self.came_to(step),
+					Some(Outcome::Failed | Outcome::Unknown)
+				);
+				is_open
+					&& self.failures(step) <= 1
 					&& mend == Some(Outcome::Passed)
 			};
 			self.of(step).next().is_none() || is_mended()
@@ -368,6 +513,16 @@ impl Flow {
 		if self.running().is_some() {
 			return Next::Wait;
 		}
+		if let Some((mends, of)) = &self.begins {
+			return Next::Begin(mends.clone(), Some(of.clone()));
+		}
+		// Also where the step that it was for had found nothing.
+		if let Some(last) = self.runs.last()
+			&& let Some(of) = &last.mends
+			&& last.outcome != Some(Outcome::Passed)
+		{
+			return Next::Stop(self.not_mended(&last.step, of));
+		}
 		let Some((at, can_begin)) = self.due() else {
 			return Next::Done;
 		};
@@ -385,24 +540,54 @@ impl Flow {
 				"how {step} ended is not known, and that never counts as passed"
 			));
 		}
+		let verdict = self.verdict(step).map(|it| {
+			let again = if self.failures(step) > 1 {
+				" again"
+			} else {
+				""
+			};
+			format!(
+				// The board has room for the first words only.
+				"{}, {step} is done{again}: {}",
+				it.words(),
+				line(&it.concluded)
+			)
+		});
 		if self.failures(step) > 1 {
-			return Next::Stop(format!("{step} failed twice"));
+			return Next::Stop(
+				verdict.unwrap_or_else(|| format!("{step} failed twice")),
+			);
 		}
 		if let Some(mend) = self.mend_of(step) {
-			return Next::Stop(format!(
-				"{} did not mend what {step} found",
-				mend.step
-			));
+			return Next::Stop(self.not_mended(&mend.step, step));
 		}
 		let mends = doings.get(step).and_then(|it| it.if_failed.clone());
 		mends.map_or_else(
 			|| {
-				Next::Stop(format!(
-					"{step} failed, and the settings name no step that mends it"
-				))
+				Next::Stop(verdict.unwrap_or_else(|| {
+					format!(
+						"{step} failed, and the settings name no step that \
+						 mends it"
+					)
+				}))
 			},
 			|mends| Next::Begin(mends, Some(step.clone())),
 		)
+	}
+
+	/// What a step is to mend for another, in words. That one may not have been
+	/// done: what was found is then of a step that the piece has no more.
+	fn to_mend(&self, of: &str) -> String {
+		if self.of(of).next().is_some() {
+			format!("what {of} found")
+		} else {
+			format!("what was found before {of}")
+		}
+	}
+
+	/// That a step did not mend what it was to mend for another.
+	fn not_mended(&self, step: &str, of: &str) -> String {
+		format!("{step} did not mend {}", self.to_mend(of))
 	}
 
 	/// The step that it is at, as a number from one on.
@@ -426,6 +611,7 @@ impl Flow {
 			let last = self.of(step).next_back();
 			let mark = match last {
 				_ if is_it => Mark::Runs,
+				_ if self.verdict(step).is_some() => Mark::ToJudge,
 				Some(run) => {
 					Mark::Over(run.outcome.unwrap_or(Outcome::Unknown))
 				}
@@ -443,7 +629,7 @@ impl Flow {
 			State::Goes => {
 				let mends = self.running().and_then(|it| {
 					let of = it.mends.as_ref()?;
-					Some(format!(", {} mends what {of} found", it.step))
+					Some(format!(", {} mends {}", it.step, self.to_mend(of)))
 				});
 				let waits = self.why.as_ref();
 				let waits = waits.map(|it| format!(", waits: {it}"));
@@ -462,7 +648,18 @@ impl Flow {
 	/// The same with every step, for a session.
 	#[must_use]
 	pub fn words(&self) -> String {
-		format!("{} ({})", self.standing(), self.steps_in_words())
+		let judge = self.to_judge().map_or("", |it| {
+			if it.findings == 0 {
+				". That is yours to judge: go_on has it mended, with step for \
+				 the one that mends, or goes past it, with step for the next"
+			} else {
+				". They are yours to judge: go_on has them mended, with step \
+				 for the one that mends; or settle them in adversarial-review, \
+				 and go_on takes the review as done"
+			}
+		});
+		let standing = self.standing();
+		format!("{standing} ({}){judge}", self.steps_in_words())
 	}
 
 	/// Every step with how it stands: `✓ build  ▶ quick  · review`.
@@ -486,18 +683,24 @@ pub fn of(
 ) -> Result<Option<Flow>> {
 	let found = read
 		.prepare_cached(
-			"SELECT steps, task, prompt, state, why FROM flows
-			 WHERE project = ?1 AND piece = ?2",
+			"SELECT steps, task, prompt, state, why, begins, found_bytes
+			 FROM flows WHERE project = ?1 AND piece = ?2",
 		)?
 		.query_row(params![project, piece.0], |row| {
 			let steps: String = row.get(0)?;
+			let begins: Option<String> = row.get(5)?;
+			let begins = begins.as_deref().and_then(|it| it.split_once('\n'));
 			Ok(Flow {
 				piece,
 				steps: steps.lines().map(str::to_owned).collect(),
 				task: row.get(1)?,
+				found_bytes: row
+					.get::<_, i64>(6)
+					.map(|it| usize::try_from(it).unwrap_or(0))?,
 				prompt: row.get(2)?,
 				state: State::stored(&row.get::<_, String>(3)?),
 				why: row.get(4)?,
+				begins: begins.map(|(a, b)| (a.to_owned(), b.to_owned())),
 				runs: Vec::new(),
 			})
 		})
@@ -507,7 +710,8 @@ pub fn of(
 	};
 	let mut asked = read.prepare_cached(
 		"SELECT id, step, mends, worker, job, began_at, result, found,
-			began_tree FROM flow_runs WHERE project = ?1 AND piece = ?2 AND counts
+			began_tree, findings, concluded
+		 FROM flow_runs WHERE project = ?1 AND piece = ?2 AND counts
 		 ORDER BY id",
 	)?;
 	let runs = asked.query_map(params![project, piece.0], |row| {
@@ -523,6 +727,7 @@ pub fn of(
 				.map(|it| Outcome::stored(&it)),
 			found: row.get(7)?,
 			began_tree: row.get(8)?,
+			verdict: Verdict::stored(row.get(9)?, row.get(10)?),
 			is_old: false,
 		})
 	})?;
@@ -720,28 +925,46 @@ pub fn stop(
 	Ok(flow)
 }
 
-/// Ends a run that did not come to its own end. Where its worker had ended all
-/// the same, what that one said last stands there too: nothing reads it any
-/// more, and what is told of the piece is to have it.
+/// Ends a run that did not come to its own end. Where its worker or its job had
+/// ended all the same, what that one found stands there too, with what a review
+/// left open: nothing reads it any more, and what is told of the piece is to
+/// have it.
 fn break_off(
 	write: &Connection,
 	at: (&Path, &str),
-	run: &Run,
+	(id, run): (PieceId, &Run),
 	why: &str,
 	now: Moment,
 ) -> Result<()> {
 	let ended = run.worker.map(|id| own::ended(write, at, id));
 	// That it cannot be read keeps nothing from ending.
 	let said = match ended.and_then(Result::ok).flatten() {
-		Some(Ended::Done(said) | Ended::Failed(said)) => said,
+		Some(Ended::Done(said) | Ended::Failed(said)) => {
+			let of = (&*run.step, run.mends.as_deref(), run.began_at);
+			let left = left_open(write, at, id, of).ok().flatten();
+			let left =
+				left.map_or_else(String::new, |it| format!("\n\n{}", it.words));
+			said + &left
+		}
 		_ => String::new(),
 	};
-	let found = if said.trim().is_empty() {
+	let job = run.job.and_then(|id| job::find(write, id).ok());
+	let found = if let Some(job) = job.filter(has_failed) {
+		let said = said_of(&job);
+		format!("{why}, and its job was over before that:\n{said}")
+	} else if said.trim().is_empty() {
 		why.to_owned()
 	} else {
 		format!("{why}, and its worker had ended before that:\n{said}")
 	};
 	close(write, run.id, Outcome::Unknown, &found, now)
+}
+
+/// Whether a job is over and did not pass, and nobody stopped it.
+fn has_failed(job: &Job) -> bool {
+	let is_stopped =
+		matches!(job.ended_by, Some(EndedBy::Person | EndedBy::Session));
+	job.ended_at.is_some() && !job.has_passed() && !is_stopped
 }
 
 /// Ends the worker or the job of a flow that was stopped. Gives whether its step
@@ -776,8 +999,13 @@ pub fn stop_running(
 			now,
 		};
 		run.job = looked.job_since(&write, &run)?;
+		// How that one ended is told by this, should it have failed.
+		write.execute(
+			"UPDATE flow_runs SET job = ?2 WHERE id = ?1",
+			params![run.id, run.job],
+		)?;
 	}
-	break_off(&write, at, &run, "it was stopped", now)?;
+	break_off(&write, at, (id, &run), STOPPED, now)?;
 	write.commit()?;
 	end(store, at, id, (run.worker, run.job), now)?;
 	// One that is still there is just beginning.
@@ -813,9 +1041,45 @@ fn end(
 	Ok(())
 }
 
-/// Has a piece go on by itself where it stopped, or from a step on. What stands
-/// before that step counts as left out where it was not done. `old` is what
-/// [`outdated`] gave: git takes a while, and nobody else can write meanwhile.
+/// Finishes a stop that somebody is at, or was cut off at, so that a piece can
+/// go on: what its last step found is known by that, and nobody is at work on
+/// it. Does nothing where no step is open.
+///
+/// # Errors
+/// That what runs could not be ended.
+pub fn end_stop(
+	store: &mut Store,
+	at: (&Path, &str),
+	id: PieceId,
+	now: Moment,
+) -> Result<()> {
+	let flow = of(store.read(), at.1, id)?;
+	let is_open = flow
+		.is_some_and(|it| it.state == State::Stopped && it.running().is_some());
+	if is_open {
+		stop_running(store, at, id, now)?;
+	}
+	Ok(())
+}
+
+/// What is said to whoever has a piece go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoesOn {
+	/// With what it goes on.
+	pub said: String,
+	/// What the steps found that it goes on past; empty where they passed or
+	/// whoever coordinates heard of it. It counts as heard, so it has to reach
+	/// them.
+	pub found: String,
+}
+
+/// Has a piece go on by itself where it stopped, or from a step on, by the steps
+/// that its kind has now. What stands before that step counts as left out where
+/// it was not done. A step that only mends is done first, and then what it mends
+/// for. A review whose findings were all settled counts as passed. `seen` is what
+/// [`look`] gave: that takes a while, and nobody else can write meanwhile. The
+/// person is told nothing of what steps found that are passed over: whoever
+/// coordinates hears that at their next look.
 ///
 /// # Errors
 /// That it never went by itself or does so now, or that there is no such step.
@@ -824,9 +1088,9 @@ pub fn go_on(
 	(home, project): (&Path, &str),
 	id: PieceId,
 	(from, more): (Option<&str>, Option<&str>),
-	old: &[i64],
+	(seen, is_by_person): (&Looks, bool),
 	now: Moment,
-) -> Result<String> {
+) -> Result<GoesOn> {
 	let Some(mut flow) = of(write, project, id)? else {
 		return refused(format!(
 			"{id} never went through steps by itself: give task, what it is to \
@@ -838,40 +1102,116 @@ pub fn go_on(
 	}
 	let settings = Settings::of(home, Path::new(project));
 	let piece = piece::find(write, project, id)?;
-	settings.workflow_of(&piece.kind)?;
-	flow.set_old(old);
-	let from = match from {
-		Some(from) if flow.steps.iter().any(|it| it == from) => from.to_owned(),
-		Some(from) => {
-			return refused(format!(
-				"{id} has no step {}: its steps are {}",
-				line(from),
-				flow.steps.join(", ")
-			));
-		}
-		None => flow.first_open().to_owned(),
+	let steps = settings.workflow_of(&piece.kind)?;
+	// What it stopped at, by the steps that it had then.
+	let stopped = flow
+		.of(&flow.steps[flow.at() - 1])
+		.next_back()
+		.filter(|it| !it.outcome.is_some_and(Outcome::is_done))
+		.cloned();
+	let before = mem::replace(&mut flow.steps, steps);
+	flow.set_old(&seen.old);
+	flow.set_settled(&seen.settled);
+	let settled: Vec<&str> = flow
+		.runs
+		.iter()
+		.filter(|it| seen.settled.contains(&it.id) && Some(&*it.step) != from)
+		.map(|it| it.step.as_str())
+		.collect();
+	let settled = if settled.is_empty() {
+		String::new()
+	} else {
+		format!(
+			". The findings of {} are settled, so that counts as done",
+			settled.join(" and ")
+		)
 	};
-	let at = flow.steps.iter().position(|it| *it == from).unwrap_or(0);
-	for step in &flow.steps[at..] {
+	for run in &seen.settled {
 		write.execute(
-			"UPDATE flow_runs SET counts = 0 WHERE project = ?1 AND piece = ?2
-				AND (mends = ?3 OR (mends IS NULL AND step = ?3))",
-			params![project, id.0, step],
+			"UPDATE flow_runs SET result = 'passed' WHERE id = ?1",
+			[run],
 		)?;
 	}
-	for step in &flow.steps[..at] {
-		if !is_settled(&flow, step) {
-			if flow.came_to(step) != Some(Outcome::Passed) {
-				// Its steps say nothing more of what it found, nor is it done
-				// anew after a limit: so its workers' ends are told by
-				// themselves, where nobody heard of them yet.
-				write.execute(
-					"UPDATE flow_runs SET counts = 0, found = NULLIF(found, ?4)
-					 WHERE project = ?1 AND piece = ?2 AND result <> 'passed'
-						AND (mends = ?3 OR (mends IS NULL AND step = ?3))",
-					params![project, id.0, step, AT_LIMIT],
-				)?;
-			}
+	let all = flow.steps.join(", ");
+	let menders = menders(&flow.steps, &settings);
+	let mender = from.filter(|it| menders.contains(it));
+	let from = match from {
+		_ if mender.is_some() => stopped
+			.as_ref()
+			.map(|it| &it.step)
+			.filter(|it| flow.steps.contains(it))
+			.unwrap_or(&flow.steps[flow.at() - 1])
+			.clone(),
+		Some(from) if flow.steps.iter().any(|it| it == from) => from.to_owned(),
+		Some(from) => {
+			let menders = if menders.is_empty() {
+				String::new()
+			} else {
+				format!(", and to mend something {}", menders.join(", "))
+			};
+			return refused(format!(
+				"{id} has no step {}: its steps are {all}{menders}",
+				line(from),
+			));
+		}
+		None => flow
+			.first_open(&seen.settled)
+			.unwrap_or_default()
+			.to_owned(),
+	};
+	let mut passed_over: Vec<&String> = before
+		.iter()
+		.filter(|it| !flow.steps.contains(it))
+		.collect();
+	// Where no step is open there is none to go on with.
+	let at = flow.steps.iter().position(|it| *it == from);
+	let at = at.unwrap_or(flow.steps.len());
+	if mender.is_some() {
+		// What the step found last is mended, whatever was tried before that.
+		write.execute(
+			"UPDATE flow_runs SET counts = 0 WHERE project = ?1 AND piece = ?2
+				AND (mends = ?3 OR (mends IS NULL AND step = ?3))
+				AND id IS NOT ?4",
+			params![
+				project,
+				id.0,
+				from,
+				flow.of(&from).next_back().map(|it| it.id)
+			],
+		)?;
+	} else {
+		for step in &flow.steps[at..] {
+			write.execute(
+				"UPDATE flow_runs SET counts = 0
+				 WHERE project = ?1 AND piece = ?2
+					AND (mends = ?3 OR (mends IS NULL AND step = ?3))",
+				params![project, id.0, step],
+			)?;
+		}
+		let open = flow.steps[..at].iter().filter(|it| !is_settled(&flow, it));
+		passed_over.extend(open);
+	}
+	let mut found = String::new();
+	for step in passed_over {
+		let its = unheard(write, (home, project), id, step)?;
+		for (run, what) in its.iter().filter(|_| !is_by_person) {
+			found += what;
+			heard(write, *run, now)?;
+		}
+		// Its steps say nothing more of it, nor is it done anew after a limit:
+		// so its workers' ends are told by themselves, where nobody heard of
+		// them yet. What was mended before it passed stays as it is.
+		write.execute(
+			"UPDATE flow_runs SET counts = 0, found = NULLIF(found, ?4)
+			 WHERE project = ?1 AND piece = ?2 AND result <> 'passed'
+				AND (mends = ?3 OR (mends IS NULL AND step = ?3))
+				AND id > COALESCE((SELECT MAX(id) FROM flow_runs
+					WHERE project = ?1 AND piece = ?2 AND step = ?3
+						AND mends IS NULL AND counts
+						AND result = 'passed'), 0)",
+			params![project, id.0, step, AT_LIMIT],
+		)?;
+		if flow.steps.contains(step) {
 			write.execute(
 				"INSERT INTO flow_runs (project, piece, step, began_at, ended_at,
 					result) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
@@ -879,63 +1219,429 @@ pub fn go_on(
 			)?;
 		}
 	}
+	// A step that did not mend for one that is done all the same.
+	for step in &flow.steps[..at] {
+		write.execute(
+			"UPDATE flow_runs SET counts = 0 WHERE project = ?1 AND piece = ?2
+				AND mends = ?3 AND result <> 'passed'",
+			params![project, id.0, step],
+		)?;
+	}
+	write.execute(
+		"UPDATE flows SET steps = ?3, begins = ?4
+		 WHERE project = ?1 AND piece = ?2",
+		params![
+			project,
+			id.0,
+			flow.steps.join("\n"),
+			mender.map(|it| format!("{it}\n{from}"))
+		],
+	)?;
+	let (mut task, mut found_bytes) = (flow.task.clone(), flow.found_bytes);
 	if let Some(more) = more.map(str::trim).filter(|it| !it.is_empty()) {
-		let task = format!("{}\n\nAdded later: {more}", flow.task);
-		if task.len() > LONGEST {
+		task += &format!("\n\nAdded later: {more}");
+		if task.len().saturating_sub(found_bytes) > LONGEST {
 			return refused(
 				"the task is too long with that: name a file in it",
 			);
 		}
+	}
+	// No step of its own says any more what that one found. So it stands in the
+	// task, where it is found also if the mend has to be done once more.
+	if let (Some(mender), Some(it)) = (mender, &stopped)
+		&& let Some(what) = &it.found
+		&& !is_only_stopped(&it.step, what)
+		&& !flow.steps.contains(&it.step)
+	{
+		let own = format!(
+			"\n\nFound by the step {}, which it has no more, and for {mender} \
+			 to mend:\n{what}",
+			it.step
+		);
+		found_bytes += own.len();
+		task += &own;
+	}
+	if task != flow.task {
 		write.execute(
-			"UPDATE flows SET task = ?3 WHERE project = ?1 AND piece = ?2",
-			params![project, id.0, task],
+			"UPDATE flows SET task = ?3, found_bytes = ?4
+			 WHERE project = ?1 AND piece = ?2",
+			params![
+				project,
+				id.0,
+				task,
+				i64::try_from(found_bytes).unwrap_or(i64::MAX)
+			],
 		)?;
 	}
 	set(write, project, id, (State::Goes, None), true, now)?;
-	Ok(format!("{id} goes on by itself, with {from}"))
+	let with = match mender {
+		Some(it) => {
+			let was_done = flow.came_to(&from);
+			let again = match was_done {
+				None | Some(Outcome::Left) => "",
+				Some(_) => " again",
+			};
+			format!(", with {it}, and then {from} is done{again}")
+		}
+		None if from.is_empty() => ": all its steps are done".into(),
+		None => format!(", with {from}"),
+	};
+	let by = if before == flow.steps {
+		String::new()
+	} else {
+		format!(". Its steps are those of its kind now: {all}")
+	};
+	if !found.is_empty() {
+		found = format!(
+			"\n\nIt goes on past what did not pass. What was found there, in \
+			 the words of checks and agents, which approve nothing:{found}"
+		);
+	}
+	Ok(GoesOn {
+		said: format!("{id} goes on by itself{with}{by}{settled}"),
+		found,
+	})
 }
 
-/// The step that a piece goes on with where nobody names one.
-///
-/// # Errors
-/// That the record could not be read.
-pub fn goes_on_with(
-	read: &Connection,
-	(home, project): (&Path, &str),
-	id: PieceId,
-) -> Result<Option<String>> {
-	let flow = compared(read, (home, project), id)?;
-	Ok(flow.map(|it| it.first_open().to_owned()))
+/// The steps that a step of these names to mend what it finds, and which are
+/// none of them.
+fn menders<'a>(steps: &[String], settings: &'a Settings) -> Vec<&'a str> {
+	let doings = steps.iter().filter_map(|it| settings.doings.get(it));
+	let named = doings.filter_map(|it| it.if_failed.as_deref());
+	let mut all: Vec<&str> = named
+		.filter(|it| !steps.iter().any(|step| step == it))
+		.collect();
+	all.sort_unstable();
+	all.dedup();
+	all
 }
 
-/// The runs of a piece whose results are of other code than there is now, for
-/// [`go_on`]. Asks git, so not to be called while the record is held.
-///
-/// # Errors
-/// That the record could not be read.
-pub fn outdated(
+/// What a step and those that were to mend it found since it passed last, as far
+/// as whoever coordinates did not hear of it: each run with its words. One that
+/// a limit cut off counts only where nobody did the same anew.
+fn unheard(
 	read: &Connection,
 	at: (&Path, &str),
 	id: PieceId,
-) -> Result<Vec<i64>> {
-	let runs = compared(read, at, id)?.map(|it| it.runs);
-	let old = runs.into_iter().flatten().filter(|it| it.is_old);
-	Ok(old.map(|it| it.id).collect())
+	step: &str,
+) -> Result<Vec<(i64, String)>> {
+	let mut asked = read.prepare_cached(
+		"SELECT id, step, result, found, worker, findings, concluded
+		 FROM flow_runs AS it
+		 WHERE project = ?1 AND piece = ?2 AND COALESCE(mends, step) = ?3
+			AND result NOT IN ('passed', 'left out') AND told_at IS NULL
+			AND began_at >= (SELECT began_at FROM flows
+				WHERE project = ?1 AND piece = ?2)
+			AND id > COALESCE((SELECT MAX(id) FROM flow_runs
+				WHERE project = ?1 AND piece = ?2 AND step = ?3
+					AND mends IS NULL AND counts AND result = 'passed'), 0)
+			AND (counts OR (found = ?4 AND NOT EXISTS (
+				SELECT 1 FROM flow_runs AS later
+				WHERE later.project = ?1 AND later.piece = ?2
+					AND later.step = it.step AND later.mends IS it.mends
+					AND later.id > it.id)))
+			AND NOT EXISTS (SELECT 1 FROM workers
+				WHERE workers.id = it.worker AND told_at IS NOT NULL)
+		 ORDER BY id",
+	)?;
+	let rows = asked.query_map(params![at.1, id.0, step, AT_LIMIT], |row| {
+		let result: Option<String> = row.get(2)?;
+		Ok((
+			row.get::<_, i64>(0)?,
+			row.get::<_, String>(1)?,
+			Outcome::stored(&result.unwrap_or_default()),
+			row.get::<_, Option<String>>(3)?,
+			row.get::<_, Option<i64>>(4)?,
+			Verdict::stored(row.get(5)?, row.get(6)?),
+		))
+	})?;
+	let mut all = Vec::new();
+	for row in rows {
+		let (run, step, outcome, found, worker, verdict) = row?;
+		let found = match found {
+			// Whoever coordinates stopped it, or the person, and it said
+			// nothing of its own.
+			None => continue,
+			Some(it) if is_only_stopped(&step, &it) => continue,
+			Some(it) if it == AT_LIMIT => {
+				let ended = worker.map(|id| own::ended(read, at, id));
+				match ended.and_then(Result::ok).flatten() {
+					Some(Ended::Done(said) | Ended::Failed(said)) => {
+						format!("{it}:\n{}", clip_end(&said))
+					}
+					_ => it,
+				}
+			}
+			Some(it) => it,
+		};
+		let how = how(outcome, verdict.as_ref());
+		all.push((run, format!("\n\n{step} ({how}):\n{found}")));
+	}
+	Ok(all)
 }
 
-/// The flow of a piece, compared with the code as it is.
+/// Notes that whoever coordinates heard what a run found, and by that how its
+/// worker ended, unless that one was told more since; or its job, unless that
+/// one runs on, and then also who stopped it.
+fn heard(write: &Connection, run: i64, now: Moment) -> Result<()> {
+	write.execute(
+		"UPDATE flow_runs SET told_at = ?2 WHERE id = ?1
+			AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = flow_runs.job
+				AND (jobs.ended_at IS NULL
+					OR jobs.ended_at > flow_runs.ended_at))",
+		[run, now.0],
+	)?;
+	write.execute(
+		"UPDATE jobs SET stop_told_at = ?2
+		 WHERE ended_by = 'person' AND stop_told_at IS NULL
+			AND id = (SELECT job FROM flow_runs
+				WHERE id = ?1 AND told_at IS NOT NULL)",
+		[run, now.0],
+	)?;
+	write.execute(
+		"UPDATE workers SET told_at = ?2 WHERE told_at IS NULL AND EXISTS (
+			SELECT 1 FROM flow_runs WHERE flow_runs.id = ?1
+				AND worker = workers.id
+				AND flow_runs.ended_at >= workers.ended_at)",
+		[run, now.0],
+	)?;
+	Ok(())
+}
+
+/// Notes of a worker whose end is told by itself that what its step found was
+/// heard with it.
+///
+/// # Errors
+/// That it could not be written.
+pub(crate) fn has_heard(
+	write: &Connection,
+	worker: i64,
+	now: Moment,
+) -> Result<()> {
+	write.execute(
+		"UPDATE flow_runs SET told_at = COALESCE(told_at, ?2)
+		 WHERE worker = ?1 AND ended_at IS NOT NULL",
+		[worker, now.0],
+	)?;
+	Ok(())
+}
+
+/// What a review left open that a worker did, which its own last words may say
+/// nothing of. `None` where the step passed, or the worker has done something
+/// else since. Where the steps ended before they read the review, it is read
+/// now.
+///
+/// # Errors
+/// That it could not be read.
+pub(crate) fn judged_beyond(
+	read: &Connection,
+	at: (&Path, &str),
+	worker: i64,
+) -> Result<Option<String>> {
+	let known = read
+		.query_row(
+			"SELECT step, result, judged, findings, concluded
+			 FROM flow_runs JOIN workers ON workers.id = worker
+			 WHERE worker = ?1 AND result NOT IN ('passed', 'left out')
+				AND judged IS NOT NULL
+				AND flow_runs.ended_at >= workers.ended_at
+			 ORDER BY flow_runs.id DESC LIMIT 1",
+			[worker],
+			|row| {
+				let (step, result): (String, String) =
+					(row.get(0)?, row.get(1)?);
+				let judged: String = row.get(2)?;
+				let verdict = Verdict::stored(row.get(3)?, row.get(4)?);
+				let how = how(Outcome::stored(&result), verdict.as_ref());
+				Ok(format!("Its step {step}: {how}. {judged}"))
+			},
+		)
+		.optional()?;
+	if known.is_some() || !is_at_step(read, worker)? {
+		return Ok(known);
+	}
+	let unread: Option<(u32, String, Option<String>, i64)> = read
+		.query_row(
+			"SELECT piece, step, mends, began_at FROM flow_runs
+			 WHERE worker = ?1 AND COALESCE(result, 'unknown') = 'unknown'
+				AND judged IS NULL ORDER BY id DESC LIMIT 1",
+			[worker],
+			|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+		)
+		.optional()?;
+	let Some((piece, step, mends, began_at)) = unread else {
+		return Ok(None);
+	};
+	let of = (&*step, mends.as_deref(), Moment(began_at));
+	let left = left_open(read, at, PieceId(piece), of)?;
+	Ok(left.map(|it| {
+		let how = how(it.outcome, it.verdict.as_ref());
+		format!("Its step {step}: {how}. {}", it.words)
+	}))
+}
+
+/// What the review left to judge that a run of a step made, which began then,
+/// where it is one: for a run whose end no step reads.
+fn left_open(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	id: PieceId,
+	(step, mends, began_at): (&str, Option<&str>, Moment),
+) -> Result<Option<Judged>> {
+	let settings = Settings::of(home, Path::new(project));
+	if !is_review(step) || mends.is_some() || !settings.reads_reviews {
+		return Ok(None);
+	}
+	let piece = piece::find(read, project, id)?;
+	let judged = review_of((home, project), &piece, began_at);
+	Ok(judged.filter(|it| it.verdict.is_some()))
+}
+
+/// What whoever changed the kind of a piece is told of its steps; nothing where
+/// it has none or they stay the same.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn after_change(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	id: PieceId,
+) -> Result<String> {
+	let Some(flow) = of(read, project, id)? else {
+		return Ok(String::new());
+	};
+	let piece = piece::find(read, project, id)?;
+	let settings = Settings::of(home, Path::new(project));
+	let Ok(steps) = settings.workflow_of(&piece.kind) else {
+		return Ok(format!(
+			", and its kind now has no steps, so that go_on is refused{}",
+			if flow.state == State::Goes {
+				" once it stopped"
+			} else {
+				""
+			}
+		));
+	};
+	if steps == flow.steps {
+		return Ok(String::new());
+	}
+	let steps = steps.join(", ");
+	Ok(if flow.state == State::Goes {
+		format!(
+			", and goes by the steps that it began with until you stop it: \
+			 after that, go_on takes those of its kind now, {steps}"
+		)
+	} else {
+		format!(
+			", and go_on takes the steps of its kind now: {steps}. What was done \
+			 of those stays"
+		)
+	})
+}
+
+/// What the person is asked before a piece goes on where nobody names a step:
+/// with which one it does.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn asks_to_go_on(
+	read: &Connection,
+	at: (&Path, &str),
+	id: PieceId,
+) -> Result<Option<String>> {
+	let Some((flow, seen)) = compared(read, at, id)? else {
+		return Ok(None);
+	};
+	Ok(Some(flow.first_open(&seen.settled).map_or_else(
+		|| format!("Have {id} go on by itself? All its steps are done."),
+		|step| format!("Have {id} go on by itself, with {}?", line(step)),
+	)))
+}
+
+/// What is to be known of the runs of a piece before it goes on, each by its
+/// number.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Looks {
+	/// Those whose results are of other code than there is now.
+	old: Vec<i64>,
+	/// The reviews that left findings which are all settled by now, and whose
+	/// code is still the same.
+	settled: Vec<i64>,
+}
+
+/// Looks at the code and the reviews of a piece, for [`go_on`]. Asks git and
+/// adversarial-review, so not to be called while the record is held.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn look(
+	read: &Connection,
+	at: (&Path, &str),
+	id: PieceId,
+) -> Result<Looks> {
+	Ok(compared(read, at, id)?.map(|it| it.1).unwrap_or_default())
+}
+
+/// The flow of a piece, compared with the code and the reviews as they are.
 fn compared(
 	read: &Connection,
 	(home, project): (&Path, &str),
 	id: PieceId,
-) -> Result<Option<Flow>> {
+) -> Result<Option<(Flow, Looks)>> {
 	let Some(mut flow) = of(read, project, id)? else {
 		return Ok(None);
 	};
 	let settings = Settings::of(home, Path::new(project));
 	let piece = piece::find(read, project, id)?;
-	flow.compare(&settings, tree_of(&piece).as_deref());
-	Ok(Some(flow))
+	// As `go_on` will have it.
+	if flow.state != State::Goes
+		&& let Ok(steps) = settings.workflow_of(&piece.kind)
+	{
+		flow.steps = steps;
+	}
+	let now = tree_of(&piece);
+	let settled = settled_in(&flow, home, (&settings, &piece), now.as_deref());
+	flow.set_settled(&settled);
+	flow.compare(&settings, now.as_deref());
+	let old = flow.runs.iter().filter(|it| it.is_old);
+	let old = old.map(|it| it.id).collect();
+	Ok(Some((flow, Looks { old, settled })))
+}
+
+/// The last reviews of the steps of a piece that left findings, of which none is
+/// open any more, where the code is as it was. One of a part of the change says
+/// nothing of the rest, whatever became of its findings.
+fn settled_in(
+	flow: &Flow,
+	home: &Path,
+	(settings, piece): (&Settings, &Piece),
+	now: Option<&str>,
+) -> Vec<i64> {
+	let steps = flow.steps.iter();
+	let left: Vec<&Run> = steps
+		.filter(|it| flow.verdict(it).is_some_and(|it| it.findings > 0))
+		.filter_map(|it| flow.of(it).next_back())
+		.filter(|it| !is_other(settings, it.began_tree.as_deref(), now))
+		.collect();
+	if left.is_empty() || !settings.reads_reviews {
+		return Vec::new();
+	}
+	let root = &settings.root;
+	let Link::Read(all) = reviews::read(home, &crate::project::written(root))
+	else {
+		return Vec::new();
+	};
+	let own = (&*piece.base, &*git::main_tips(root));
+	let is_settled = |it: &&&Run| {
+		let its = reviews_since(&all, (&piece.branch, it.began_at));
+		!its.is_empty()
+			&& its.iter().all(|it| {
+				it.is_complete()
+					&& it.findings.open == 0
+					&& outcome::assert_whole(root, &all, it, own).is_ok()
+			})
+	};
+	left.iter().filter(is_settled).map(|it| it.id).collect()
 }
 
 /// Whether the code is another now than it was, or nobody knows what it was.
@@ -1018,9 +1724,11 @@ fn close(
 ) -> Result<()> {
 	write.execute(
 		// Not before its worker did, by the clock of whoever saw that: a later
-		// end of that one is of what it was told since.
+		// end of that one is of what it was told since. Nor before its job.
 		"UPDATE flow_runs SET ended_at = MAX(?2, COALESCE((SELECT ended_at
-				FROM workers WHERE id = flow_runs.worker), 0)),
+				FROM workers WHERE id = flow_runs.worker), 0),
+				COALESCE((SELECT ended_at FROM jobs
+					WHERE id = flow_runs.job), 0)),
 			result = ?3, found = ?4
 		 WHERE id = ?1 AND ended_at IS NULL",
 		params![run, now.0, outcome.word(), clip_end(found)],
@@ -1106,6 +1814,29 @@ struct Judged {
 	/// Whether its reviewer came to an end: one that did not may have been cut
 	/// off.
 	is_settled: bool,
+	/// What it left to judge, where it was made and is no yes.
+	verdict: Option<Verdict>,
+}
+
+/// The latest review of a branch that began since a moment, and with one of a
+/// pair the other too; none where there is none.
+fn reviews_since<'a>(
+	all: &'a [Review],
+	(branch, since): (&str, Moment),
+) -> Vec<&'a Review> {
+	let of_it = all.iter().filter(|it| {
+		it.branch.as_deref() == Some(branch) && it.began() >= since
+	});
+	let Some(last) = of_it.max_by_key(|it| it.began_at) else {
+		return Vec::new();
+	};
+	let is_other = |it: &&Review| {
+		last.pair.as_ref() == Some(&it.id) || it.pair.as_ref() == Some(&last.id)
+	};
+	[last]
+		.into_iter()
+		.chain(all.iter().filter(is_other))
+		.collect()
 }
 
 /// How a step went that is a review, by what adversarial-review has of it: the
@@ -1113,35 +1844,37 @@ struct Judged {
 /// look at the whole change.
 fn by_review(
 	all: &[Review],
-	(branch, since): (&str, Moment),
+	whose: (&str, Moment),
 	partly: impl Fn(&Review) -> Option<&'static str>,
 ) -> Judged {
 	let judged = |outcome, is_settled, words| Judged {
 		outcome,
 		words,
 		is_settled,
+		verdict: None,
 	};
-	let of_it = all.iter().filter(|it| {
-		it.branch.as_deref() == Some(branch) && it.began() >= since
-	});
-	let Some(last) = of_it.max_by_key(|it| it.began_at) else {
+	let its = reviews_since(all, whose);
+	let Some(last) = its.first() else {
 		let words = "adversarial-review has no review of this branch since the \
 			step began. A step that is a review of another kind gets another \
 			name than review, and is then judged by the last line of its agent";
 		return judged(Outcome::Unknown, false, words.into());
 	};
-	let is_other = |it: &&Review| {
-		last.pair.as_ref() == Some(&it.id) || it.pair.as_ref() == Some(&last.id)
-	};
-	let others = all.iter().filter(is_other);
-	let its: Vec<&Review> = [last].into_iter().chain(others).collect();
 	if let Some(it) = its.iter().find(|it| !it.is_complete()) {
 		let words = format!("the review {} did not end as it should", it.id);
 		return judged(Outcome::Unknown, false, words);
 	}
-	let said_of = |it: &Review| {
-		let said = it.conclusion.as_deref().unwrap_or("nothing");
-		format!("Its reviewer concluded: {}", line(said))
+	let concluded =
+		|it: &Review| line(it.conclusion.as_deref().unwrap_or("nothing"));
+	let said_of =
+		|it: &Review| format!("Its reviewer concluded: {}", concluded(it));
+	let verdict = Verdict {
+		findings: its.iter().map(|it| it.findings.open).sum(),
+		concluded: its
+			.iter()
+			.map(|it| concluded(it))
+			.collect::<Vec<_>>()
+			.join("; the other: "),
 	};
 	let open: Vec<String> = its
 		.iter()
@@ -1152,7 +1885,10 @@ fn by_review(
 		})
 		.collect();
 	if !open.is_empty() {
-		return judged(Outcome::Failed, true, open.join("\n"));
+		return Judged {
+			verdict: Some(verdict),
+			..judged(Outcome::Failed, true, open.join("\n"))
+		};
 	}
 	// With nothing open there is nothing to mend, and yet it is no yes.
 	for it in &its {
@@ -1166,11 +1902,42 @@ fn by_review(
 		if let Some(why) = why {
 			let words =
 				format!("The review {} left nothing open, but {why}", it.id);
-			return judged(Outcome::Unknown, true, words);
+			return Judged {
+				verdict: (!is_ready).then_some(verdict),
+				..judged(Outcome::Unknown, true, words)
+			};
 		}
 	}
 	let words = format!("the review {} left nothing open", last.id);
 	judged(Outcome::Passed, true, words)
+}
+
+/// How the review of a piece went that began since a moment, by what
+/// adversarial-review says now. `None` for whoever has no such tool: they have
+/// it done by an agent that says itself how it went.
+fn review_of(
+	(home, project): (&Path, &str),
+	piece: &Piece,
+	since: Moment,
+) -> Option<Judged> {
+	let root = Path::new(project);
+	match &reviews::read(home, project) {
+		Link::Read(all) => {
+			let own = (&*piece.base, &*git::main_tips(root));
+			let partly =
+				|it: &Review| outcome::assert_whole(root, all, it, own).err();
+			Some(by_review(all, (&piece.branch, since), partly))
+		}
+		Link::Off | Link::Absent => None,
+		other => Some(Judged {
+			outcome: Outcome::Unknown,
+			words: other
+				.trouble("the reviews are", "/adversarial-review")
+				.unwrap_or_default(),
+			is_settled: false,
+			verdict: None,
+		}),
+	}
 }
 
 /// Which checks a command is, by its step's name or by what the settings say
@@ -1257,12 +2024,20 @@ enum Begins {
 	Job(Box<Order>),
 }
 
+/// What the record of a review says beyond the words of its worker.
+struct Recorded {
+	/// The same in words.
+	words: String,
+	/// What it left to judge, where that is how the step ended.
+	verdict: Option<Verdict>,
+}
+
 /// How a run stands that was looked at.
 enum Seen {
 	/// It goes on.
 	Goes,
-	/// It ended so, and said or found this.
-	Ended(Outcome, String),
+	/// It ended so, and said or found this; with what the record of a review has.
+	Ended(Outcome, String, Option<Recorded>),
 	/// A limit cut it off, so it is done anew once that has started again.
 	CutOff,
 	/// Somebody ended it, who does not want it to go on.
@@ -1280,10 +2055,8 @@ impl Looked<'_> {
 		};
 		let (is_done, report) = match ended {
 			Ended::Stopped(by) => {
-				return Ok(Seen::Stopped(format!(
-					"the worker of {} was stopped{by}",
-					run.step
-				)));
+				let why = stopped_words("worker", &run.step, by);
+				return Ok(Seen::Stopped(why));
 			}
 			Ended::NeverBegan => return Ok(Seen::NeverBegan),
 			Ended::Done(report) => (true, report),
@@ -1292,40 +2065,27 @@ impl Looked<'_> {
 		let is_review = is_review(&run.step);
 		let mut outcome = verdict(&report);
 		let mut found = report;
+		let mut recorded = None;
 		// Whether it is known how it went, though not that it went well.
 		let mut is_settled = false;
 		if is_review && run.mends.is_none() && self.settings.reads_reviews {
-			let read = reviews::read(self.home, self.project);
-			let whose = (&*self.piece.branch, run.began_at);
-			let root = Path::new(self.project);
-			let own = (&*self.piece.base, &*git::main_tips(root));
-			let judged = match &read {
-				Link::Read(all) => {
-					let partly = |it: &Review| {
-						outcome::assert_whole(root, all, it, own).err()
-					};
-					Some(by_review(all, whose, partly))
-				}
-				// Whoever has no such tool has it done by an agent that says
-				// itself how it went.
-				Link::Off | Link::Absent => None,
-				other => Some(Judged {
-					outcome: Outcome::Unknown,
-					words: other
-						.trouble("the reviews are", "/adversarial-review")
-						.unwrap_or_default(),
-					is_settled: false,
-				}),
-			};
-			if let Some(judged) = judged {
-				// A word of the agent's makes it worse, and never better.
+			let at = (self.home, self.project);
+			if let Some(judged) = review_of(at, &self.piece, run.began_at) {
+				// A word of the agent's makes it worse, and never better. Of a
+				// review that was made it makes no failure, unless that left
+				// something to judge.
 				let is_worse = outcome == Outcome::Failed
-					&& judged.outcome != Outcome::Failed;
+					&& (!judged.is_settled || judged.verdict.is_some());
 				is_settled = is_worse || judged.is_settled;
 				if !is_worse {
 					outcome = judged.outcome;
 				}
+				let is_to_judge = outcome == Outcome::Failed;
 				found = format!("{found}\n\n{}", judged.words);
+				recorded = Some(Recorded {
+					words: judged.words,
+					verdict: judged.verdict.filter(|_| is_to_judge),
+				});
 			}
 		}
 		if !is_done && outcome == Outcome::Passed {
@@ -1337,7 +2097,7 @@ impl Looked<'_> {
 		{
 			return Ok(Seen::CutOff);
 		}
-		Ok(Seen::Ended(outcome, found))
+		Ok(Seen::Ended(outcome, found, recorded))
 	}
 
 	/// How the job of a run stands.
@@ -1346,6 +2106,7 @@ impl Looked<'_> {
 			return Seen::Ended(
 				Outcome::Unknown,
 				"its job is not in the record any more".into(),
+				None,
 			);
 		};
 		if job.ended_at.is_none() {
@@ -1357,20 +2118,17 @@ impl Looked<'_> {
 			_ => None,
 		};
 		if let Some(by) = by {
-			return Seen::Stopped(format!(
-				"the job of {} was stopped{by}",
-				run.step
-			));
+			return Seen::Stopped(stopped_words("job", &run.step, by));
 		}
 		if job.has_passed() {
-			return Seen::Ended(Outcome::Passed, job.how());
+			return Seen::Ended(Outcome::Passed, job.how(), None);
 		}
 		let outcome = if job.ended_by.is_none() && job.exit.is_some() {
 			Outcome::Failed
 		} else {
 			Outcome::Unknown
 		};
-		Seen::Ended(outcome, said_of(&job))
+		Seen::Ended(outcome, said_of(&job), None)
 	}
 
 	/// The latest job of the piece since a run began that does its step.
@@ -1429,7 +2187,19 @@ impl Looked<'_> {
 			},
 			|of| {
 				let last = self.flow.of(of).next_back();
-				let found = last.and_then(|it| it.found.as_deref());
+				let has_found = |it: &&Run| {
+					let found = it.found.as_deref().unwrap_or_default();
+					!it.outcome.is_some_and(Outcome::is_done)
+						&& !is_only_stopped(&it.step, found)
+				};
+				let Some(last) = last.filter(has_found) else {
+					return format!(
+						"Something is to be mended before {of} is done: what \
+						 that is stands above, and last what was added to it. \
+						 After you the checks and reviews go on."
+					);
+				};
+				let found = last.found.as_deref();
 				format!(
 					"The step {of} found something, which is yours to mend. \
 					 After you {of} is done again, and it is the last time: \
@@ -1631,6 +2401,7 @@ pub fn tend_one(
 			if of.as_ref().is_some_and(|it| it.state == State::Goes) {
 				// What runs all the same is no step any more: its end is told.
 				if let Some(run) = of.as_ref().and_then(Flow::running) {
+					let run = (id, run);
 					break_off(&write, (home, project), run, &why, now)?;
 				}
 				let state = (State::Stopped, Some(&*why));
@@ -1700,8 +2471,25 @@ fn advance(
 				write.commit()?;
 				return Ok(());
 			}
-			Seen::Ended(outcome, found) => {
+			Seen::Ended(outcome, found, recorded) => {
 				close(&write, run.id, outcome, &found, now)?;
+				let recorded = recorded.as_ref();
+				let verdict = recorded.and_then(|it| it.verdict.as_ref());
+				write.execute(
+					"UPDATE flow_runs SET findings = ?2, concluded = ?3,
+						judged = ?4 WHERE id = ?1",
+					params![
+						run.id,
+						verdict.and_then(|it| i64::try_from(it.findings).ok()),
+						verdict.map(|it| &it.concluded),
+						recorded.map(|it| clip_end(&it.words))
+					],
+				)?;
+				write.execute(
+					"UPDATE flows SET begins = NULL
+					 WHERE project = ?1 AND piece = ?2",
+					params![project, id.0],
+				)?;
 				if outcome == Outcome::Passed {
 					it.keep_step(&write, &run)?;
 					// There is nothing to hear of it.
@@ -1711,7 +2499,8 @@ fn advance(
 					)?;
 				}
 				let ran = lasting(now.seconds_since(run.began_at));
-				let what = format!("{}: {}, {ran}", run.step, outcome.word());
+				let how = how(outcome, verdict);
+				let what = format!("{}: {how}, {ran}", run.step);
 				let on = (Some(id), None);
 				happened::note(&write, project, on, now, "step ended", &what)?;
 			}
@@ -1841,7 +2630,7 @@ fn could_not<T>(step: &str, why: &Trouble) -> Result<T> {
 }
 
 /// Whether the steps of its piece will still say how a worker ended, as a
-/// condition on `workers`. Those of a finished piece say nothing any more.
+/// condition on `workers`.
 pub(crate) fn will_tell() -> String {
 	format!(
 		"EXISTS (SELECT 1 FROM flow_runs JOIN flows USING (project, piece)
@@ -1849,13 +2638,84 @@ pub(crate) fn will_tell() -> String {
 				AND pieces.number = flows.piece
 			WHERE ((flow_runs.worker = workers.id
 					AND flow_runs.ended_at IS NULL) OR {HAS_READ})
-				AND pieces.landed_at IS NULL AND pieces.dropped_at IS NULL
-				AND (flows.state = 'goes' OR flows.told_at IS NULL))"
+				AND {WILL_SPEAK})"
 	)
 }
 
+/// Whether the steps of its piece will still say that the person stopped a job,
+/// as a condition on `jobs`: the piece is about to stop by that, or did and
+/// nobody was told. One that goes on past it says nothing of it.
+pub(crate) fn will_tell_of_stop() -> String {
+	format!(
+		"EXISTS (SELECT 1 FROM flow_runs JOIN flows USING (project, piece)
+			JOIN pieces ON pieces.project = flows.project
+				AND pieces.number = flows.piece
+			WHERE flow_runs.job = jobs.id AND {}
+				AND (flow_runs.ended_at IS NULL OR flows.state <> 'goes'))",
+		is_said()
+	)
+}
+
+/// How many checks of a session's pieces failed, were stopped by the person or
+/// still run that no step will tell of, so that the session is to be told of
+/// them by themselves.
+///
+/// # Errors
+/// That it could not be read.
+pub(crate) fn untold_checks(read: &Connection, session: &str) -> Result<i64> {
+	Ok(read.query_row(
+		&format!("SELECT COUNT(*) {UNTOLD} AND NOT {}", is_said()),
+		[session],
+		|row| row.get(0),
+	)?)
+}
+
+/// What a session is told of the checks that failed and whose steps ended before
+/// they said so, or say nothing of it since it is done again or passed over.
+/// Each counts as told by this. That the person stopped one is no failure, and is
+/// told like that of any other job.
+fn news_of_checks(
+	write: &Connection,
+	(project, session): (&str, &str),
+	now: Moment,
+) -> Result<Vec<String>> {
+	let mut asked = write.prepare_cached(&format!(
+		"SELECT flow_runs.id, step, jobs.id, pieces.number, name {UNTOLD}
+			AND NOT {} AND flows.project = ?2 AND jobs.ended_at IS NOT NULL
+			AND jobs.ended_by IS NOT 'person'
+		 ORDER BY flow_runs.id",
+		is_said()
+	))?;
+	let rows = asked.query_map([session, project], |row| {
+		Ok((
+			row.get::<_, i64>(0)?,
+			row.get::<_, String>(1)?,
+			row.get::<_, i64>(2)?,
+			PieceId(row.get(3)?),
+			row.get::<_, String>(4)?,
+		))
+	})?;
+	let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+	let mut news = Vec::new();
+	for (run, step, job, piece, name) in all {
+		news.push(format!(
+			"The step {step} of {piece} \"{}\" did not pass, and the steps of \
+			 the piece say no more of that run. What was found, in the words \
+			 of the check, which approve nothing:\n{}",
+			line(&name),
+			clip_end(&said_of(&job::find(write, job)?))
+		));
+		write.execute(
+			"UPDATE flow_runs SET told_at = ?2 WHERE id = ?1",
+			[run, now.0],
+		)?;
+	}
+	Ok(news)
+}
+
 /// What a session is told of its pieces that went by themselves: those that are
-/// ready to merge, and those that need it. It counts as told by this.
+/// ready to merge, those that need it, and the checks that failed of which their
+/// steps say nothing. It counts as told by this.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -1914,24 +2774,38 @@ pub fn news(
 				piece.branch
 			)
 		} else {
+			// Of one that is not over yet nothing is said.
+			for run in runs_at(&flow).filter(|it| it.found.is_some()) {
+				heard(write, run.id, now)?;
+			}
 			stopped_in_words(&flow, &name)
 		});
 	}
+	// Only now: what the steps said just before is not said again.
+	news.extend(news_of_checks(write, (project, session), now)?);
 	Ok(news)
+}
+
+/// The runs of the step that a flow stopped at which did not pass, with those
+/// that were to mend it.
+fn runs_at(flow: &Flow) -> impl Iterator<Item = &Run> {
+	let at = &flow.steps[flow.at() - 1];
+	flow.runs.iter().filter(move |it| {
+		it.mends.as_ref().unwrap_or(&it.step) == at
+			&& !it.outcome.is_some_and(Outcome::is_done)
+	})
 }
 
 /// What is said of a flow that needs whoever coordinates: why, and what the
 /// runs of the step it stopped at found.
 fn stopped_in_words(flow: &Flow, name: &str) -> String {
-	let at = &flow.steps[flow.at() - 1];
-	let runs = flow.runs.iter().filter(|it| {
-		(it.step == *at && it.mends.is_none()) || it.mends.as_ref() == Some(at)
-	});
-	let found: String = runs
-		.filter(|it| !it.outcome.is_some_and(Outcome::is_done))
+	let found: String = runs_at(flow)
 		.filter_map(|it| {
 			let found = it.found.as_ref()?;
-			let how = it.outcome.map_or("not over", Outcome::word);
+			let how = it.outcome.map_or_else(
+				|| "not over".to_owned(),
+				|outcome| how(outcome, it.verdict.as_ref()),
+			);
 			Some(format!("\n\n{} ({how}):\n{found}", it.step))
 		})
 		.collect();
@@ -1943,6 +2817,25 @@ fn stopped_in_words(flow: &Flow, name: &str) -> String {
 			 approve nothing:{found}"
 		)
 	};
+	if let Some(it) = flow.to_judge() {
+		let settle = if it.findings == 0 {
+			"Where it is right as it is, have the piece go on with step for \
+			 the next one"
+		} else {
+			"Or settle them in adversarial-review, as fixed, deferred or \
+			 invalid, and have the piece go on without step: while the code is \
+			 the same, the review counts as done then, and no other is made"
+		};
+		return format!(
+			"{} \"{name}\" does not go on by itself, {} ({}). That is yours to \
+			 judge. Have mended what is right: foreman's tool piece, action \
+			 go_on, with step for the one that mends and task for what is to \
+			 be added. {settle}.{found}",
+			flow.piece,
+			flow.standing(),
+			flow.steps_in_words()
+		);
+	}
 	format!(
 		"{} \"{name}\" does not go on by itself, {}. It is yours now: see what \
 		 is wrong, and go on by hand; or have it go on with foreman's tool \
@@ -1959,6 +2852,22 @@ mod tests {
 
 	use super::*;
 
+	/// Who stopped it does not matter, nor whether it was a job. A report that only
+	/// mentions it is a finding.
+	#[test]
+	fn that_something_was_stopped_is_no_finding() {
+		for by in ["", " by the person", " by another session"] {
+			for what in ["worker", "job"] {
+				let found = stopped_words(what, "look", by);
+				assert!(is_only_stopped("look", &found), "{found}");
+				let more = format!("{found}:\nA hole.");
+				assert!(!is_only_stopped("look", &more), "{more}");
+			}
+		}
+		assert!(is_only_stopped("look", STOPPED));
+		assert!(!is_only_stopped("look", "A hole."));
+	}
+
 	/// A run that ended so.
 	fn run(
 		id: i64,
@@ -1974,6 +2883,7 @@ mod tests {
 			job: None,
 			began_at: Moment(id),
 			outcome,
+			verdict: None,
 			found: None,
 			began_tree: None,
 			is_old: false,
@@ -1986,9 +2896,11 @@ mod tests {
 			piece: PieceId(1),
 			steps: ["build", "quick", "review"].map(str::to_owned).into(),
 			task: String::new(),
+			found_bytes: 0,
 			prompt: String::new(),
 			state: State::Goes,
 			why: None,
+			begins: None,
 			runs,
 		}
 	}

@@ -278,7 +278,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 17] = [
+const UPGRADES: [&str; 21] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -610,6 +610,66 @@ WHERE ended_at IS NOT NULL AND told_at IS NULL
       AND landed_at IS NULL AND dropped_at IS NULL
       AND (flows.state = 'goes' OR flows.told_at IS NULL));
 PRAGMA user_version = 18;
+",
+	// The step that only mends with which a piece is to go on, and the one that it
+	// mends for, a line each. Whoever does not know this goes on with the steps
+	// alone, and does not note that the one that mends was done, so that it may be
+	// done twice: open chats are to be loaded anew before such a piece goes on.
+	//
+	// And when whoever coordinates heard what a run found. They did of those of a
+	// flow that they were told of. An older program notes that on the flow alone,
+	// so what it told may be said once more.
+	"
+ALTER TABLE flows ADD COLUMN begins TEXT;
+ALTER TABLE flow_runs ADD COLUMN told_at INTEGER;
+UPDATE flow_runs SET told_at = ended_at
+WHERE ended_at IS NOT NULL AND EXISTS (SELECT 1 FROM flows
+  WHERE flows.project = flow_runs.project AND flows.piece = flow_runs.piece
+    AND flows.told_at >= flow_runs.ended_at);
+PRAGMA user_version = 19;
+",
+	// What a review that was made left to be judged: how many findings, and what
+	// its reviewer concluded, and what is said of both, which `found` has behind the
+	// words of its worker. Its result stays `failed`, as older programs take
+	// it, which know no other word for that.
+	//
+	// And the session that had a job stopped. Whoever does not know this leaves it
+	// empty, which counts as not known.
+	"
+ALTER TABLE flow_runs ADD COLUMN findings INTEGER;
+ALTER TABLE flow_runs ADD COLUMN concluded TEXT;
+ALTER TABLE flow_runs ADD COLUMN judged TEXT;
+ALTER TABLE jobs ADD COLUMN stopped_by TEXT;
+PRAGMA user_version = 20;
+",
+	// How much of the task of a piece foreman itself put there, from what a step
+	// found: the limit is for the words of whoever coordinates. Whoever does not
+	// know this counts all of it.
+	"
+ALTER TABLE flows ADD COLUMN found_bytes INTEGER NOT NULL DEFAULT 0;
+PRAGMA user_version = 21;
+",
+	// That a check failed is told by itself from now on where no step says it. So
+	// those that were over before count as told, but for what the steps are still
+	// to say: then the check did not pass since, nor did the piece go on past it.
+	"
+UPDATE flow_runs SET told_at = COALESCE(ended_at, began_at)
+WHERE told_at IS NULL
+  AND EXISTS (SELECT 1 FROM jobs WHERE jobs.id = flow_runs.job
+    AND jobs.ended_at IS NOT NULL)
+  AND (NOT EXISTS (SELECT 1 FROM flows
+      JOIN pieces ON pieces.project = flows.project AND number = flows.piece
+      WHERE flows.project = flow_runs.project
+        AND flows.piece = flow_runs.piece
+        AND (flow_runs.counts OR flow_runs.ended_at IS NULL)
+        AND landed_at IS NULL AND dropped_at IS NULL
+        AND (flows.state = 'goes' OR flows.told_at IS NULL))
+    OR EXISTS (SELECT 1 FROM flow_runs AS later
+      WHERE later.project = flow_runs.project
+        AND later.piece = flow_runs.piece AND later.id > flow_runs.id
+        AND later.step = COALESCE(flow_runs.mends, flow_runs.step)
+        AND later.mends IS NULL AND later.result IN ('passed', 'left out')));
+PRAGMA user_version = 22;
 ",
 ];
 

@@ -527,6 +527,9 @@ fn settle(write: &Connection, project: &str, at: Moment) -> Result<()> {
 		"UPDATE flows SET state = 'stopped', busy_at = NULL,
 			told_at = COALESCE(told_at, ?2), why = 'it came from another \
 			 computer' WHERE project = ?1 AND state = 'goes'",
+		// What a check found there is not told of by itself here.
+		"UPDATE flow_runs SET told_at = ?2
+		 WHERE project = ?1 AND told_at IS NULL AND job IS NOT NULL",
 		"UPDATE flow_runs SET ended_at = COALESCE(ended_at, ?2),
 			result = COALESCE(result, 'unknown') WHERE project = ?1",
 		"UPDATE jobs SET ended_by = 'cut off', ended_at = ?2, runner = NULL,

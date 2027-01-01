@@ -416,7 +416,8 @@ fn its_steps(flow: &Flow) -> Vec<Part> {
 			Mark::Runs => Tag::Running,
 			Mark::Over(Outcome::Passed) => Tag::Passed,
 			Mark::Over(Outcome::Left) => Tag::Muted,
-			Mark::Over(_) => Tag::Failed,
+			// That colors findings not dealt with too.
+			Mark::ToJudge | Mark::Over(_) => Tag::Failed,
 		};
 		[
 			part(format!("{} ", mark.sign()), &[tag]),
@@ -3223,7 +3224,7 @@ fn versions() -> String {
 /// What each screen is good for, every key with what it does, and which version
 /// this is; `newer` is one that was installed since this one was started.
 fn help(newer: Option<&str>) -> Vec<Band> {
-	let keys: [(&str, &str); 30] = [
+	let keys: [(&str, &str); 31] = [
 		("← → ↑ ↓", "move, as j and k do; Tab goes to the next box"),
 		(
 			"Enter",
@@ -3315,6 +3316,7 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 		("", ""),
 		("✓ ◑ ▸", "a step is done, done on older code, under way"),
 		("✗ · –", "it failed, has no result, is left out"),
+		("! review", "it was made, and left something to judge"),
 		("colors", "are changed from the settings: , then c"),
 	];
 	// Each row can be selected, so that a low window can be gone through.

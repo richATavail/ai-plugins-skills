@@ -460,7 +460,7 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   busy. After 10 minutes the job begins anyway, so that a program that always runs cannot hold it up for good; `wait_minutes` under
   `[machine]` sets another time, and 0 has it not wait. `m` in the view shows you what is in the way.
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
-  you see while they run. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
+  you see while they run. With any other job a `--why` is only kept with it. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
   The 6 GB hold for all that the command starts, so also for a build before the test. When a job is stopped at this limit, the message
   names the programs that held the most. Where those were mostly compilers and linkers, it says that it was the build and no test, as it
@@ -508,14 +508,26 @@ foreman hand 197 --then notes.md   # hand it over as it runs, and end
 foreman wait 197                   # watch on, for the result or another 4 minutes; what a reviewer does
 ```
 
-If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes. Where a
+If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes, but for the cases below. A job that
+the session started itself, with no agent of it at work then, is told as its own, in one line:
+`Your job 703 of W-17 is over: quick checks, passed, 4 min · log …`. An agent of a chat has the same ID as the chat. So where one was at work,
+foreman says that the session or an agent of it started the job, unless the agent's conversation shows that it did. Where a
 [worker](#workers-in-the-background) ran it, the message names that worker and says where its report is, if it left one since; of a worker that foreman only
 watches it gives the last words and the log. Where another chat ordered the job, it says
 "another session", whoever was on the piece. A worker is named only where it is certain that it ran the job:
-one that foreman watches, only if you gave its session with `--session`. The session is not told while the agent or worker that is known to have run the job is still at
-work, nor while a step of the piece [runs by itself](#pieces-that-go-by-themselves). While another worker is at work on the piece, that one
+one that foreman watches, only if you gave its session with `--session`.
+
+Of a job without notes the session is told nothing where whoever ran it was at work as it ended and has reported since, also not if it
+failed: that report is where to read of it. foreman goes by this only where it is certain. Of an agent, its conversation has to show that it ran the
+job itself and let go of it. The agent must have completed with a report, or the worker be done with words of its own. In every other case the session is
+told once that one is over: where it failed, was stopped or was cut off, as by a usage limit or when its session was closed, where foreman only watches it, and where it had
+ended before the job did. A job that the session itself stopped, or the worker that ran it, is not told of either; one that another chat stopped is,
+and so is one that ended by itself before the stop reached it. Once the piece has landed, a job that passed is not told of any more. One that
+failed is, by the same rules, also where it failed before the landing.
+Nothing is said while a step of the piece
+[runs by itself](#pieces-that-go-by-themselves). While another worker is at work on the piece, that one
 has five minutes to ask for the result first. The session is told nothing at all where an agent or a worker of that work has asked for the result. If you looked at it with `foreman wait` yourself, the session is told all the
-same. Both commands take only jobs of the project whose folder they run in. For a
+same. foreman cannot see who reads a log, so an agent gets the result with `foreman wait` and not from the log. Both commands take only jobs of the project whose folder they run in. For a
 command that itself ends with 75, `foreman run` gives 1. If the
 agent is stopped while `foreman run` still watches, the job is stopped with it. Your own terminal waits to the end. Put `foreman run` around a
 script and not into it: the script would take the 75 for a failure. `watch_seconds` under `[agents]` sets another time, and 0 has agents
@@ -695,7 +707,8 @@ if_failed = "build"
 ```
 
 - **A step begins once the one before it passed.** If it fails, the step in `if_failed` gets what it found, and then it is done again. If
-  it fails a second time, or no step is named, the piece stops, and the session gets what was found.
+  it fails a second time, or no step is named, the piece stops, and the session gets what was found. Findings of a review count as a
+  failure only in this, that they are mended first.
 - **Ready means that the code as it is passed every step.** Where the code is another than the one that a check or a review saw, that is
   done again, in the order of the steps, whoever changed it: a step that mends, a reviewer, or you by hand. A review can so be done twice.
   Steps that make the code are not done again: those that an `if_failed` names, and the first step where an agent does it, unless
@@ -703,7 +716,11 @@ if_failed = "build"
   where it is not the first. Where a step changes the code each time, the piece stops and says so. A file that git does not know yet is not
   seen by this; you are told of such at the end.
 - **Results are read.** A command passes with exit code 0. A step named `review` goes by what adversarial-review recorded: it passes with no
-  finding open, where the reviewer found the change ready and looked at all of it. Of a pair of reviews both count. If
+  finding open, where the reviewer found the change ready and looked at all of it, whatever the last word of its agent is. Of a pair of reviews both count. A review that was made and
+  left findings has not failed: where no `if_failed` is named, or findings are left after the mend, the piece stops with
+  `3 findings to judge` and what the reviewer concluded, and the step has a `!`. They are the session's to judge. It has them mended, or
+  settles them in adversarial-review as fixed, deferred or invalid. Once all are settled and the code is still the same, the piece goes on
+  as if the review had passed; where the code is another, it is reviewed again. If
   adversarial-review has no review of the branch, or cannot be read, the step does not pass; call a step that another reviewer does something
   else than `review`. Every other agent has to end with `passed` or `failed` on a line of its own, which foreman tells it. Where that is missing
   nobody knows how it went: that never counts as passed, and the session gets it.
@@ -716,8 +733,19 @@ if_failed = "build"
   there. A worker still at one is not stopped.
 - **The session hears once how each worker of a step ended.** Mostly the one message at the end of the steps says it. Where that no longer
   comes, since the piece landed, was dropped or its steps were stopped by the session, it is told of each worker that ended without
-  `passed`, also of one whose finding was being mended or had been. So it is where the session has the piece go on past a step that did
-  not pass, before it heard of that.
+  `passed`, also of one whose finding was being mended or had been; of a review also what it left open. Where the session has the piece go
+  on past a step that did not pass, the answer to that says what was found there, unless the session has heard it. If you have it go on in
+  the view, the session hears that at its next look.
+- **It hears of a command that failed in the same way,** such as the quick checks: once, with the end of what it printed. Mostly the steps
+  say it. Where they no longer do, since the piece landed, was dropped, was stopped or went on past it, the session is told by itself; also
+  where the command still ran as the piece landed, and failed after that. Where the step was done again, only the last time counts: while
+  that runs nothing is said of the earlier failure, nor once it passed, and if it fails too the session hears of that one alone. Of a
+  command that the session stopped nothing is said, and the time before it then counts. One that you stop in the view is told of once, as stopped by you.
+- **A stopped piece goes on by the steps that its kind has now.** So the session can give it another kind, or you can change the workflow:
+  what was done of the steps that stay counts. A piece that goes keeps the steps it began with until it is stopped.
+- **The session can have a stopped piece go on with any step,** also with one that only an `if_failed` names. That one gets what the step
+  found at which the piece stopped, also where the piece has another kind now that lacks this step. That the step was stopped is no finding. Then the piece is judged again. So you can leave out the `if_failed` of a review where the session is
+  to see its findings first, and still have them mended by the step that is made for it.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
   what runs; Enter has it go on.
 - **It waits** while a usage limit is nearly used up or a budget is reached, and while a worker needs an answer from you. Then it goes on

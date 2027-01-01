@@ -785,9 +785,224 @@ fn a_verdict_near_a_limit_is_told() {
 		"resetsAt": "2099-01-01T00:00:00Z"}]);
 	ask(&site, "tick", &json!({"limits": limits})).expect("it is heard");
 	ends(&site, "a0", "The approach is wrong.\nfailed");
-	let told = until(&site, "stopped: review failed");
+	let told = until(
+		&site,
+		"stopped: nothing open and no yes, review is done: not yet",
+	);
 	assert!(told.contains("The approach is wrong."), "{told}");
 	assert!(told.contains("concluded: not yet"), "{told}");
+	assert!(told.contains("yours to judge"), "{told}");
+	assert!(!told.contains("adversarial-review"), "{told}");
+}
+
+/// Build, a review whose findings the session judges, and a last look.
+const JUDGED: &str = "on = true
+[workflows.code]
+steps = [\"build\", \"review\", \"last\"]
+[steps.build]
+run = \"worker-120k\"
+[steps.review]
+run = \"my-reviewer\"
+[steps.last]
+run = \"my-reviewer\"
+";
+
+/// The latest review of the piece's branch, of all that it changed, which began
+/// now and left so many findings open.
+fn review_of(site: &Site, state: &str, open: usize, concluded: &str) -> Value {
+	let findings = json!({"open": open, "fixed": 0, "deferred": 1,
+		"invalid": 0});
+	json!({"id": "r1", "worktree": site.tree, "branch": "retry",
+		"tree": null, "base": git(&site.ground.root, &["rev-parse", "main"]),
+		"since": null, "pair": null, "state": state,
+		"conclusion": concluded, "findings": findings, "model": null,
+		"cost_usd": null,
+		"began_at": jiff::Timestamp::now().as_millisecond()})
+}
+
+/// Has adversarial-review have that one alone.
+fn has_review(site: &Site, review: &Value) {
+	let all = json!({"format": 1, "reviews": [review]});
+	site.plugin("adversarial-review", &all);
+}
+
+/// W-01 at its review with these settings, which left three findings; and the
+/// review.
+fn judged(settings: &str) -> (Site, Value) {
+	let site = Site::new();
+	site.set(settings);
+	go(&site).expect("it goes");
+	commit(&site.tree, "retry.txt", "once");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ review");
+	let review = review_of(&site, "complete", 3, "ready after F1");
+	has_review(&site, &review);
+	ends(&site, "a1", "The review is recorded.\npassed");
+	(site, review)
+}
+
+/// The review was made and nothing failed: what it left is the session's to
+/// judge, and every place says so.
+#[test]
+fn findings_of_a_review_are_to_be_judged_and_no_failure() {
+	let (site, _) = judged(JUDGED);
+	let told = until(
+		&site,
+		"stopped: 3 findings to judge, review is done: ready after F1",
+	);
+	for part in [
+		"Its reviewer concluded: ready after F1",
+		"✓ build  ! review  · last",
+		"yours to judge",
+		"action go_on, with step for the one that mends",
+		"settle them in adversarial-review",
+		"review (3 findings to judge):",
+		"The review r1 left 3 findings open",
+	] {
+		assert!(told.contains(part), "{part}: {told}");
+	}
+	let page = site.tool("one", "state", &json!({"piece": "W-01"}));
+	let page = page.expect("a page");
+	assert!(page.contains("yours to judge"), "{page}");
+	for text in [&told, &page] {
+		assert!(!text.contains("failed"), "{text}");
+		assert!(!text.contains("names no step"), "{text}");
+		assert!(!text.contains("✗ review"), "{text}");
+	}
+	let mut shown = Shown::of(&site.ground, (128, 44), None);
+	shown.see("stopped: 3 findings to judge");
+	shown.click("Retry it");
+	shown.see("review is done: ready after F1");
+	shown.see("! review");
+	shown.quit();
+	assert_eq!(news(&site), "");
+}
+
+/// A worker that was stopped over a review had its findings told by themselves,
+/// and not as a failure either.
+#[test]
+fn a_worker_is_told_of_with_the_findings_to_judge() {
+	let mends = "run = \"my-reviewer\"\nif_failed = \"build\"\n[steps.last]";
+	let settings = JUDGED.replace("run = \"my-reviewer\"\n[steps.last]", mends);
+	let (site, _) = judged(&settings);
+	until(&site, "build mends what review found");
+	piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+		.expect("it is stopped");
+	let told = news(&site);
+	assert!(
+		told.contains("Its step review: 3 findings to judge."),
+		"{told}"
+	);
+	assert!(!told.contains("failed"), "{told}");
+}
+
+/// Where the settings name who mends them, findings start that one. What is left
+/// after that is the session's.
+#[test]
+fn findings_are_mended_first_where_a_step_is_named() {
+	let mends = "run = \"my-reviewer\"\nif_failed = \"build\"\n[steps.last]";
+	let settings = JUDGED.replace("run = \"my-reviewer\"\n[steps.last]", mends);
+	let (site, _) = judged(&settings);
+	assert_eq!(until(&site, "build mends what review found"), "");
+	assert!(site.file("args.a2").contains("left 3 findings open"));
+	commit(&site.tree, "retry.txt", "twice");
+	ends(&site, "a2", "passed");
+	until(&site, "▶ review");
+	has_review(&site, &review_of(&site, "complete", 1, "not yet"));
+	ends(&site, "a3", "passed");
+	let told = until(
+		&site,
+		"stopped: 1 finding to judge, review is done again: not yet",
+	);
+	assert!(!told.contains("failed twice"), "{told}");
+}
+
+/// The review did not come to its end, so there is nothing to judge.
+#[test]
+fn a_review_that_broke_off_is_not_done() {
+	let site = Site::new();
+	site.set(JUDGED);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ review");
+	has_review(&site, &review_of(&site, "failed", 2, ""));
+	ends(&site, "a1", "It broke off.\nfailed");
+	let told = until(&site, "stopped: review failed");
+	assert!(told.contains("✗ review"), "{told}");
+	assert!(!told.contains("to judge"), "{told}");
+}
+
+/// Once the session dealt with each finding, the review is done: none is made
+/// anew, also where the piece goes on from a later step.
+#[test]
+fn a_review_whose_findings_are_settled_is_done() {
+	for step in [None, Some("last")] {
+		let (site, mut review) = judged(JUDGED);
+		until(&site, "3 findings to judge");
+		review["findings"] =
+			json!({"open": 0, "fixed": 0, "deferred": 2, "invalid": 2});
+		has_review(&site, &review);
+		let said = goes_on(&site, step).expect("it goes on");
+		assert!(said.contains("with last"), "{said}");
+		assert!(said.contains("findings of review are settled"), "{said}");
+		assert!(!said.contains("goes on past"), "{said}");
+		until(&site, "✓ build  ✓ review  ▶ last");
+		ends(&site, "a2", "passed");
+		until(&site, "ready to merge");
+	}
+}
+
+/// It was the last step, and then nothing is left to do.
+#[test]
+fn a_piece_is_ready_with_its_last_findings_settled() {
+	let last = JUDGED.replace("\"review\", \"last\"", "\"review\"");
+	for by_person in [false, true] {
+		let (site, mut review) = judged(&last);
+		until(&site, "3 findings to judge");
+		review["findings"]["open"] = 0.into();
+		has_review(&site, &review);
+		if by_person {
+			let mut shown = Shown::of(&site.ground, (128, 44), None);
+			shown.see("3 findings to judge");
+			shown.click("Retry it");
+			shown.click("stopped: 3 findings");
+			shown.press_for("\r", "Have W-01 go on by itself? All its steps");
+			shown.press_for("y", "ready to merge");
+			shown.quit();
+		} else {
+			let said = goes_on(&site, None).expect("it goes on");
+			assert!(said.contains("all its steps are done"), "{said}");
+		}
+		let told = until(&site, "ready to merge");
+		assert!(told.contains("✓ build  ✓ review"), "{told}");
+		assert_eq!(site.file("args.a2"), "");
+	}
+}
+
+/// What was changed since was seen by nobody; a finding that is open still
+/// waits; and a review of a part says nothing of the rest. Then another is made.
+#[test]
+fn a_review_is_made_anew_where_its_findings_do_not_settle_it() {
+	for case in ["changed", "open", "part", "named"] {
+		let (site, mut review) = judged(JUDGED);
+		until(&site, "3 findings to judge");
+		if case != "open" {
+			review["findings"]["open"] = 0.into();
+		}
+		if case == "part" {
+			review["paths"] = json!(["retry.txt"]);
+		}
+		if case == "changed" {
+			commit(&site.tree, "retry.txt", "by hand");
+		}
+		has_review(&site, &review);
+		let step = (case == "named").then_some("review");
+		let said = goes_on(&site, step).expect("it goes on");
+		assert!(said.contains("with review"), "{case}: {said}");
+		assert!(!said.contains("settled"), "{case}: {said}");
+		until(&site, "▶ review");
+		assert!(site.file("args.a2").contains("the step review of it"));
+	}
 }
 
 /// The longest task and the longest findings go to one worker together.
@@ -1097,4 +1312,816 @@ fn a_run_of_steps_gives_one_message() {
 		assert_eq!(all.len(), 1, "{all:?}");
 		assert!(all[0].contains("ready to merge"), "{all:?}");
 	}
+}
+
+/// Two kinds of work, where the second has a step of its own in place of one of
+/// the first, and one that only an `if_failed` names.
+const KINDS: &str = "on = true
+[workflows.code]
+steps = [\"build\", \"look\", \"review\"]
+[workflows.chore]
+steps = [\"build\", \"quick\", \"review\"]
+[steps.build]
+run = \"worker-120k\"
+[steps.look]
+run = \"my-reviewer\"
+[steps.review]
+run = \"my-reviewer\"
+[steps.quick]
+command = \"true\"
+if_failed = \"fix\"
+[steps.fix]
+run = \"worker-250k\"
+";
+
+/// Has W-01 be of another kind.
+fn becomes(site: &Site, kind: &str) -> String {
+	let input = json!({"action": "change", "piece": "W-01", "kind": kind});
+	piece(site, &input).expect("it is changed")
+}
+
+/// Has W-01 go on, with this step if one is named.
+fn goes_on(site: &Site, step: Option<&str>) -> Result<String, String> {
+	let mut input = json!({"action": "go_on", "piece": "W-01"});
+	if let Some(step) = step {
+		input["step"] = step.into();
+	}
+	piece(site, &input)
+}
+
+/// What was done of the steps that both kinds have stays. What a step found that
+/// the new kind does not have is said, for nothing is done about it.
+#[test]
+fn a_stopped_piece_goes_by_the_steps_of_its_new_kind() {
+	let site = Site::new();
+	site.set(KINDS);
+	assert!(!becomes(&site, "code").contains("steps"), "it has none");
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a1", "A hole.\nfailed");
+	until(&site, "stopped: look failed");
+	let said = becomes(&site, "chore");
+	assert!(said.contains("build, quick, review"), "{said}");
+	assert!(said.contains("go_on"), "{said}");
+	let said = goes_on(&site, None).expect("it goes on");
+	assert!(said.contains("with quick"), "{said}");
+	assert!(!said.contains("A hole."), "it was told: {said}");
+	until(&site, "✓ build  ✓ quick  ▶ review");
+	// One that goes keeps its steps until it is stopped.
+	let said = becomes(&site, "code");
+	assert!(said.contains("it began with"), "{said}");
+	until(&site, "✓ build  ✓ quick  ▶ review");
+	ends(&site, "a2", "passed");
+	until(&site, "ready to merge");
+	// And one whose new kind has none says so at once.
+	let said = becomes(&site, "data");
+	assert!(said.contains("no steps"), "{said}");
+}
+
+/// The same where nobody heard yet what was found.
+#[test]
+fn what_a_step_found_that_the_new_kind_lacks_is_told() {
+	let site = Site::new();
+	site.set(KINDS);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a1", "A hole.\nfailed");
+	piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+		.expect("it is stopped");
+	becomes(&site, "chore");
+	let said = goes_on(&site, None).expect("it goes on");
+	assert!(
+		said.contains("look (") && said.contains("A hole."),
+		"{said}"
+	);
+	until(&site, "✓ build  ✓ quick  ▶ review");
+	ends(&site, "a2", "passed");
+	assert!(!until(&site, "ready to merge").contains("A hole."));
+}
+
+/// The view asks by the steps of the new kind too.
+#[test]
+fn the_view_goes_on_by_the_new_kind() {
+	let site = Site::new();
+	site.set(KINDS);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+		.expect("it is stopped");
+	becomes(&site, "chore");
+	let mut shown = Shown::of(&site.ground, (128, 44), None);
+	shown.see("stopped");
+	shown.click("Retry it");
+	shown.click("stopped: taken over");
+	shown.press_for("\r", "Have W-01 go on by itself, with quick?");
+	shown.press_for("y", "✓ build  ✓ quick  ▶ review");
+	shown.quit();
+}
+
+/// A step that only mends is begun on what the last step found, though the
+/// settings name none for that one on purpose. Then that is judged again. It
+/// waits for a limit as any other does.
+#[test]
+fn a_step_that_only_mends_can_be_gone_on_with() {
+	let site = Site::new();
+	site.set(KINDS);
+	becomes(&site, "chore");
+	go(&site).expect("it goes");
+	commit(&site.tree, "retry.txt", "once");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ review");
+	ends(&site, "a1", "A hole.\nfailed");
+	until(&site, "stopped: review failed");
+	let why = goes_on(&site, Some("look")).expect_err("it is another kind's");
+	assert!(why.contains("build, quick, review"), "{why}");
+	assert!(why.contains("fix"), "{why}");
+	let near = json!([{"kind": "seven_day", "percentUsed": 95,
+		"resetsAt": "2099-01-01T00:00:00Z"}]);
+	ask(&site, "tick", &json!({"limits": near})).expect("it is heard");
+	let said = goes_on(&site, Some("fix")).expect("it goes on");
+	assert!(said.contains("with fix"), "{said}");
+	until(&site, "waits: no worker is started");
+	assert_eq!(site.file("args.a2"), "");
+	let far = json!([{"kind": "seven_day", "percentUsed": 5,
+		"resetsAt": "2099-02-01T00:00:00Z"}]);
+	ask(&site, "tick", &json!({"limits": far})).expect("it is heard");
+	until(&site, "fix mends what review found");
+	let args = site.file("args.a2");
+	assert!(args.contains("A hole."), "{args}");
+	commit(&site.tree, "retry.txt", "twice");
+	ends(&site, "a2", "passed");
+	// The check saw other code, and comes first.
+	until(&site, "✓ quick  ▶ review");
+	ends(&site, "a3", "passed");
+	until(&site, "ready to merge");
+}
+
+/// Also where nothing failed: what is to be mended is in the task then. One that
+/// did not mend it ends there, and is not gone past.
+#[test]
+fn a_step_that_mends_may_come_where_nothing_failed() {
+	for passes in [true, false] {
+		let site = Site::new();
+		site.set(KINDS);
+		becomes(&site, "chore");
+		go(&site).expect("it goes");
+		ends(&site, "a0", "passed");
+		until(&site, "▶ review");
+		piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+			.expect("it is stopped");
+		let input = json!({"action": "go_on", "piece": "W-01", "step": "fix",
+			"task": "UNIQUE trifle."});
+		piece(&site, &input).expect("it goes on");
+		until(&site, "fix mends");
+		let args = site.file("args.a2");
+		assert!(args.contains("UNIQUE trifle."), "{args}");
+		ends(&site, "a2", if passes { "passed" } else { "failed" });
+		if passes {
+			until(&site, "✓ quick  ▶ review");
+		} else {
+			until(&site, "stopped: fix did not mend what review found");
+			goes_on(&site, None).expect("it goes on");
+			until(&site, "✓ quick  ▶ review");
+		}
+	}
+}
+
+/// It failed twice already, and the session has it mended once more all the
+/// same.
+#[test]
+fn what_failed_twice_can_be_mended_once_more() {
+	let site = Site::new();
+	site.set(LOOKED);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	site.set(&LOOKED.replace(
+		"if_failed = \"build\"\n",
+		"if_failed = \"fix\"\n[steps.fix]\nrun = \"worker-120k\"\n",
+	));
+	ends(&site, "a1", "One.\nfailed");
+	until(&site, "fix mends what look found");
+	ends(&site, "a2", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a3", "Two.\nfailed");
+	until(&site, "stopped: look failed twice");
+	goes_on(&site, Some("fix")).expect("it goes on");
+	until(&site, "fix mends what look found");
+	let args = site.file("args.a4");
+	assert!(args.contains("Two.") && !args.contains("One."), "{args}");
+	ends(&site, "a4", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a5", "passed");
+	until(&site, "ready to merge");
+}
+
+/// What a check found has no worker whose end would be told. It is in the answer
+/// to who goes on past it, once.
+#[test]
+fn what_a_check_found_is_told_where_it_is_passed_over() {
+	let site = Site::new();
+	site.set(
+		&STEPS
+			.replace("test -e done.txt", "echo UNIQUE-fault; test -e done.txt"),
+	);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	assert_eq!(until(&site, "build mends what quick found"), "");
+	let stop = json!({"action": "stop", "piece": "W-01"});
+	piece(&site, &stop).expect("it is stopped");
+	let said = goes_on(&site, Some("look")).expect("it goes on");
+	assert!(said.contains("\nUNIQUE-fault\n"), "{said}");
+	piece(&site, &stop).expect("it is stopped");
+	let said = goes_on(&site, Some("look")).expect("it goes on");
+	assert!(!said.contains("UNIQUE-fault"), "{said}");
+}
+
+/// What was found where the piece stopped goes to the step that mends, also where
+/// its new kind lacks the step that found it, and where the mend has to be tried
+/// again. That the next step was never done before is not said to be "again".
+#[test]
+fn a_step_that_mends_gets_what_a_step_of_the_old_kind_found() {
+	let site = Site::new();
+	site.set(KINDS);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a1", "A hole.\nfailed");
+	until(&site, "stopped: look failed");
+	becomes(&site, "chore");
+	let said = goes_on(&site, Some("fix")).expect("it goes on");
+	assert!(said.contains("with fix, and then quick is done"), "{said}");
+	assert!(!said.contains("done again"), "{said}");
+	until(&site, "fix mends what was found before quick");
+	assert!(site.file("args.a2").contains("A hole."));
+	ends(&site, "a2", "I could not.\nfailed");
+	until(
+		&site,
+		"stopped: fix did not mend what was found before quick",
+	);
+	goes_on(&site, Some("fix")).expect("it goes on");
+	until(&site, "fix mends");
+	let args = site.file("args.a3");
+	assert_eq!(args.matches("A hole.").count(), 1, "{args}");
+	ends(&site, "a3", "passed");
+	until(&site, "✓ build  ✓ quick  ▶ review");
+}
+
+/// Both kinds have the step that found it, and the new one has another before
+/// that, which was never done. What was found is mended all the same, and both
+/// are done then.
+#[test]
+fn a_step_that_mends_does_so_for_the_step_that_found_it() {
+	let site = Site::new();
+	site.set(KINDS);
+	go(&site).expect("it goes");
+	for (id, words) in [
+		("a0", "passed"),
+		("a1", "passed"),
+		("a2", "A hole.\nfailed"),
+	] {
+		news(&site);
+		ends(&site, id, words);
+	}
+	until(&site, "stopped: review failed");
+	becomes(&site, "chore");
+	let said = goes_on(&site, Some("fix")).expect("it goes on");
+	assert!(said.contains("then review is done again"), "{said}");
+	until(&site, "fix mends what review found");
+	assert!(site.file("args.a3").contains("A hole."));
+	ends(&site, "a3", "passed");
+	until(&site, "✓ build  ✓ quick  ▶ review");
+	ends(&site, "a4", "passed");
+	until(&site, "ready to merge");
+}
+
+/// What a review left open is told whole, whatever words its worker's report
+/// shares with it.
+#[test]
+fn a_short_report_cuts_nothing_of_what_a_review_left() {
+	let mends = "run = \"my-reviewer\"\nif_failed = \"build\"\n[steps.last]";
+	let settings = JUDGED.replace("run = \"my-reviewer\"\n[steps.last]", mends);
+	for (report, told_more) in
+		[("passed", false), ("", false), ("passed", true)]
+	{
+		let site = Site::new();
+		site.set(&settings);
+		go(&site).expect("it goes");
+		ends(&site, "a0", "passed");
+		until(&site, "▶ review");
+		let concluded = "not yet: what passed before may lose data";
+		has_review(&site, &review_of(&site, "complete", 3, concluded));
+		ends(&site, "a1", report);
+		until(&site, "build mends what review found");
+		piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+			.expect("it is stopped");
+		if told_more {
+			let more = json!({"action": "tell", "worker": 2, "task": "More."});
+			site.tool("one", "worker", &more).expect("it is told");
+			ends(&site, "a1", "Something else.");
+		}
+		let told = news(&site);
+		let whole = format!(
+			"Its step review: 3 findings to judge. The review r1 left 3 \
+			 findings open. Its reviewer concluded: {concluded}"
+		);
+		assert_eq!(told.contains(&whole), !told_more, "{report:?}: {told}");
+	}
+}
+
+/// A review that was made is no failure, whatever its agent's last word is: with
+/// nothing open and a yes it passed. Of one that saw only a part it is not known
+/// how the rest is.
+#[test]
+fn a_review_that_was_made_has_not_failed_by_its_agents_word() {
+	for is_part in [false, true] {
+		let site = Site::new();
+		site.set(JUDGED);
+		go(&site).expect("it goes");
+		commit(&site.tree, "retry.txt", "once");
+		ends(&site, "a0", "passed");
+		until(&site, "▶ review");
+		let mut review = review_of(&site, "complete", 0, "ready");
+		if is_part {
+			review["paths"] = json!(["retry.txt"]);
+		}
+		has_review(&site, &review);
+		ends(&site, "a1", "I found three, all settled.\nfailed");
+		if is_part {
+			let told = until(&site, "stopped: how review ended is not known");
+			assert!(!told.contains("✗ review"), "{told}");
+		} else {
+			until(&site, "✓ build  ✓ review  ▶ last");
+		}
+	}
+}
+
+/// Nothing was found by a step that was only stopped, whoever did that, and
+/// nothing is said of it to the one that mends, whether its kind has that step or
+/// not, nor to whoever has the piece go on past it.
+#[test]
+fn a_step_that_mends_is_told_of_no_step_that_was_only_stopped() {
+	for (stops, has_it) in [
+		("the piece", false),
+		("the session", false),
+		("the person", false),
+		("the session", true),
+	] {
+		let site = Site::new();
+		site.set(KINDS);
+		if has_it {
+			becomes(&site, "chore");
+		}
+		go(&site).expect("it goes");
+		ends(&site, "a0", "passed");
+		until(&site, if has_it { "▶ review" } else { "▶ look" });
+		if stops == "the piece" {
+			piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+				.expect("it is stopped");
+		} else {
+			let stop = json!({"action": "stop", "worker": 2});
+			site.tool("one", "worker", &stop).expect("it is stopped");
+			if stops == "the person" {
+				// As the view has it stopped.
+				site.sql(
+					"UPDATE workers SET said = 'the person stopped it'
+					 WHERE id = 2",
+				);
+			}
+			becomes(&site, "chore");
+			until(&site, "was stopped");
+		}
+		becomes(&site, "chore");
+		goes_on(&site, Some("fix")).expect("it goes on");
+		until(&site, "fix mends");
+		let args = site.file("args.a2");
+		let case = format!("{stops} {has_it}: {args}");
+		assert!(args.contains("the step fix of") || args.contains("is to be"));
+		assert!(!args.contains("Found by the step"), "{case}");
+		assert!(!args.contains("was stopped"), "{case}");
+		assert!(!args.contains("found something"), "{case}");
+	}
+}
+
+/// What foreman itself puts into the task takes nothing from what the session may
+/// say. Its own words are still counted, also those from before.
+#[test]
+fn what_was_found_takes_no_room_from_the_sessions_words() {
+	let site = Site::new();
+	site.set(KINDS);
+	let task = "x".repeat(7000);
+	piece(
+		&site,
+		&json!({"action": "go_on", "piece": "W-01", "task": task,
+			"prompt": "You do one piece."}),
+	)
+	.expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a1", &format!("{}\nfailed", "A hole. ".repeat(725)));
+	until(&site, "stopped: look failed");
+	becomes(&site, "chore");
+	goes_on(&site, Some("fix")).expect("it goes on");
+	until(&site, "fix mends");
+	ends(&site, "a2", "Which file?\nfailed");
+	until(&site, "stopped: fix did not mend");
+	let more = |text: &str| {
+		piece(
+			&site,
+			&json!({"action": "go_on", "piece": "W-01", "step": "fix",
+				"task": text}),
+		)
+	};
+	let why = more(&"y".repeat(5000)).expect_err("these are its own words");
+	assert!(why.contains("too long"), "{why}");
+	more("It is retry.rs.").expect("there is room for that");
+	until(&site, "fix mends");
+	let args = site.file("args.a3");
+	assert!(args.contains("It is retry.rs."), "{args}");
+	assert!(args.contains("A hole."), "{args}");
+}
+
+/// What the check finds that fails, as it stands in its log and nowhere else.
+const FAULT: &str = "\nUNIQUE-fault\n";
+
+/// The steps of [`STEPS`] with a check that says so. It fails until there is a
+/// `done.txt`, and where nobody mends it the piece stops there.
+fn faulty(is_mended: bool) -> String {
+	let steps = STEPS
+		.replace("test -e done.txt", "echo UNIQUE-fault; test -e done.txt");
+	if is_mended {
+		steps
+	} else {
+		steps.replacen("if_failed = \"build\"\n", "", 1)
+	}
+}
+
+/// Waits until no job is under way, which no look is needed for.
+fn jobs_end(site: &Site) {
+	let begun = Instant::now();
+	let count = || {
+		rusqlite::Connection::open(site.ground.record())
+			.expect("it opens")
+			.query_row(
+				"SELECT COUNT(*) FROM jobs WHERE ended_at IS NULL",
+				[],
+				|row| row.get::<_, i64>(0),
+			)
+			.expect("it counts")
+	};
+	while count() > 0 {
+		assert!(begun.elapsed() < Duration::from_secs(40), "never over");
+		thread::sleep(Duration::from_millis(50));
+	}
+}
+
+/// W-01 with such steps, whose check runs by now.
+fn checked(settings: &str) -> Site {
+	let site = Site::new();
+	site.set(settings);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	assert_eq!(news(&site), "");
+	site
+}
+
+/// What foreman's view does at a look: it reads how the step went, and the
+/// session hears nothing by that.
+fn views(site: &Site) {
+	let mut store = site.ground.store();
+	let (home, root) = (site.home(), site.ground.root.display().to_string());
+	let at = (&*home, &*root);
+	let now = foreman::text::Moment::now();
+	foreman::worker::look(&mut store, at, now).expect("it looks");
+	foreman::flow::tend(&mut store, at, now).expect("it tends");
+}
+
+/// Has the session do that with W-01.
+fn does(site: &Site, action: &str) -> String {
+	let input = json!({"action": action, "piece": "W-01", "why": "enough",
+		"commit": "HEAD"});
+	piece(site, &input).expect("it is done")
+}
+
+/// A check has no worker whose end would be told. So where the steps end before
+/// the session heard that it failed, it hears that by itself, once: whether the
+/// view had read it or nobody, and whether it was being mended.
+#[test]
+fn a_check_that_failed_is_told_where_the_steps_end_before_that() {
+	for (is_mended, is_read, action) in [
+		(true, true, "landed"),
+		(true, true, "drop"),
+		(true, true, "stop"),
+		(true, false, "stop"),
+		(false, true, "landed"),
+		(false, true, "drop"),
+		(false, false, "landed"),
+		(false, false, "drop"),
+	] {
+		let site = checked(&faulty(is_mended));
+		jobs_end(&site);
+		if is_read {
+			views(&site);
+		}
+		let case = format!("{is_mended} {is_read} {action}");
+		assert_eq!(!site.file("args.a1").is_empty(), is_mended && is_read);
+		does(&site, action);
+		if is_mended && is_read && action != "stop" {
+			ends(&site, "a1", "passed");
+		}
+		let all = messages(&site, 4).join("\n");
+		assert_eq!(all.matches(FAULT).count(), 1, "{case}: {all}");
+		assert!(all.contains("The step quick of W-01"), "{case}: {all}");
+		assert!(all.contains("exit 1"), "{case}: {all}");
+	}
+}
+
+/// What still runs as the piece lands ends by itself, and no step says how. The
+/// session hears that it failed, though it has no other work by then; that it
+/// passed, or was stopped by itself, is no news.
+#[test]
+fn a_check_that_ends_after_the_landing_is_told_where_it_failed() {
+	for how in ["fails", "passes", "stopped by the person", "taken back"] {
+		let site = checked(&faulty(false).replace(
+			"echo UNIQUE-fault;",
+			"until test -e ../end; do sleep 0.1; done; echo UNIQUE-fault;",
+		));
+		does(&site, "landed");
+		let before = messages(&site, 3).join("\n");
+		assert!(!before.contains("quick of"), "{how}: {before}");
+		match how {
+			"stopped by the person" => {
+				site.sql("UPDATE jobs SET stop_asked_at = 1");
+			}
+			"taken back" => {
+				let mut store = site.ground.store();
+				let write = store.write().expect("it is its turn");
+				let now = foreman::text::Moment::now();
+				foreman::stop::ask(&write, 1, Some("one"), now)
+					.expect("it is its own");
+				write.commit().expect("it is kept");
+			}
+			_ => {
+				if how == "passes" {
+					fs::write(site.tree.join("done.txt"), "").expect("it is");
+				}
+				let end = site.tree.parent().expect("it has one").join("end");
+				fs::write(end, "").expect("it is written");
+			}
+		}
+		jobs_end(&site);
+		let all = messages(&site, 4);
+		let text = all.join("\n");
+		let is_told = how == "fails";
+		let count = usize::from(is_told || how == "stopped by the person");
+		assert_eq!(all.len(), count, "{how}: {text}");
+		assert_eq!(text.contains(FAULT), is_told, "{how}: {text}");
+		let by_person = text.contains("The person stopped a job");
+		assert_eq!(by_person, count == 1 && !is_told, "{how}: {text}");
+	}
+}
+
+/// A check that is done again after a stop. That it failed before is heard only
+/// where the piece goes on past it, in the answer: else the later try says how it
+/// stands, and of that one the steps tell, once, should it fail too.
+#[test]
+fn a_check_that_is_done_again_speaks_for_the_time_before() {
+	for (from, is_mended, is_done) in [
+		("quick", true, true),
+		("quick", false, false),
+		("look", true, true),
+	] {
+		let site = checked(&faulty(is_mended));
+		jobs_end(&site);
+		does(&site, "stop");
+		if is_done {
+			commit(&site.tree, "done.txt", "done");
+		}
+		let said = goes_on(&site, Some(from)).expect("it goes on");
+		let answered = said.matches(FAULT).count();
+		assert_eq!(answered, usize::from(from == "look"), "{from}: {said}");
+		jobs_end(&site);
+		let all = messages(&site, 4).join("\n");
+		let told = all.matches(FAULT).count();
+		assert_eq!(told, usize::from(!is_done), "{from}: {all}");
+		assert!(!all.contains("The step quick"), "{from}: {all}");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert_eq!(page.contains("▶ look"), is_done, "{from}: {page}");
+	}
+}
+
+/// The person passes over a failed check in the view, where no answer reaches the
+/// session.
+#[test]
+fn a_check_that_the_person_passes_over_is_told() {
+	let site = checked(&faulty(false));
+	jobs_end(&site);
+	views(&site);
+	let mut store = site.ground.store();
+	let (home, root) = (site.home(), site.ground.root.display().to_string());
+	let (at, id) = ((&*home, &*root), foreman::piece::PieceId(1));
+	let seen = foreman::flow::look(store.read(), at, id).expect("it looks");
+	let now = foreman::text::Moment::now();
+	let write = store.write().expect("it is its turn");
+	let (from, seen) = ((Some("look"), None), (&seen, true));
+	foreman::flow::go_on(&write, at, id, from, seen, now).expect("it goes on");
+	write.commit().expect("it is kept");
+	drop(store);
+	let all = messages(&site, 4).join("\n");
+	assert_eq!(all.matches(FAULT).count(), 1, "{all}");
+}
+
+/// What was mended and passed since is nobody's to hear, whatever becomes of the
+/// piece after that.
+#[test]
+fn a_check_that_passed_since_is_not_told_of() {
+	for then in ["done", "landed", "stop", "anew"] {
+		let site = checked(&faulty(true));
+		assert_eq!(until(&site, "build mends what quick found"), "");
+		assert_eq!(news(&site), "", "it is being mended");
+		commit(&site.tree, "done.txt", "done");
+		ends(&site, "a1", "passed");
+		assert_eq!(until(&site, "▶ look"), "");
+		match then {
+			"done" => ends(&site, "a2", "passed"),
+			"anew" => {
+				does(&site, "stop");
+				goes_on(&site, Some("build")).expect("it goes on");
+			}
+			_ => {
+				does(&site, then);
+			}
+		}
+		let all = messages(&site, 4).join("\n");
+		assert!(!all.contains(FAULT), "{then}: {all}");
+		assert!(!all.contains("The step quick"), "{then}: {all}");
+	}
+}
+
+/// What a check says of itself is told only where no later try of it says more.
+/// So one that passed since is the end of it, whether the piece ended after that
+/// or before it, and though no step read it; one that fails is told in place of
+/// the first. One that the session stopped says nothing of the code.
+#[test]
+fn of_a_check_done_again_only_the_last_try_is_told() {
+	for (action, is_over, how) in [
+		("landed", true, "passes"),
+		("landed", false, "passes"),
+		("stop", true, "passes"),
+		("drop", true, "passes"),
+		("landed", true, "fails"),
+		("landed", false, "fails"),
+		("landed", false, "taken back"),
+	] {
+		let case = format!("{action} {is_over} {how}");
+		let site = checked(&faulty(true).replace(
+			"echo UNIQUE-fault;",
+			"echo UNIQUE-fault; cat ../try; \
+			 until test -e ../end; do sleep 0.1; done;",
+		));
+		let beside = site.tree.parent().expect("it has one").to_owned();
+		let end = beside.join("end");
+		fs::write(beside.join("try"), "try-one\n").expect("it is written");
+		fs::write(&end, "").expect("it is written");
+		// The first may have looked for its words before they were there.
+		assert_eq!(until(&site, "build mends what quick found"), "", "{case}");
+		fs::remove_file(&end).expect("it was there");
+		fs::write(beside.join("try"), "try-two\n").expect("it is written");
+		if how == "passes" {
+			commit(&site.tree, "done.txt", "done");
+		}
+		ends(&site, "a1", "passed");
+		assert_eq!(until(&site, "▶ quick"), "", "{case}");
+		if is_over {
+			fs::write(&end, "").expect("it is written");
+			jobs_end(&site);
+		}
+		does(&site, action);
+		if !is_over {
+			let before = messages(&site, 3).join("\n");
+			assert!(!before.contains(FAULT), "{case}: {before}");
+			if how == "taken back" {
+				let mut store = site.ground.store();
+				let write = store.write().expect("it is its turn");
+				let now = foreman::text::Moment::now();
+				foreman::stop::ask(&write, 2, Some("one"), now)
+					.expect("it is its own");
+				write.commit().expect("it is kept");
+			} else {
+				fs::write(&end, "").expect("it is written");
+			}
+			jobs_end(&site);
+		}
+		let all = messages(&site, 4).join("\n");
+		let told = usize::from(how != "passes");
+		assert_eq!(all.matches(FAULT).count(), told, "{case}: {all}");
+		assert_eq!(all.matches("The step quick").count(), told, "{case}");
+		let is_second = all.contains("\ntry-two\n");
+		assert_eq!(is_second, how == "fails", "{case}: {all}");
+	}
+}
+
+/// A command that was to mend a check and failed is old news too, once the check
+/// itself has passed.
+#[test]
+fn a_command_that_did_not_mend_is_no_news_once_the_check_passed() {
+	let steps = faulty(true).replacen(
+		"if_failed = \"build\"",
+		"if_failed = \"fix\"",
+		1,
+	) + "[steps.fix]\ncommand = \"echo NO-fix; false\"\n";
+	for is_passed in [true, false] {
+		let site = checked(&steps);
+		jobs_end(&site);
+		// This look reads the check and starts what is to mend it.
+		assert_eq!(news(&site), "");
+		jobs_end(&site);
+		if is_passed {
+			// It stops there, and the session has not heard that yet.
+			views(&site);
+			commit(&site.tree, "done.txt", "done");
+			goes_on(&site, Some("quick")).expect("it goes on");
+			jobs_end(&site);
+		} else {
+			does(&site, "landed");
+		}
+		let all = messages(&site, 4).join("\n");
+		assert_eq!(all.contains("\nNO-fix\n"), !is_passed, "{all}");
+		assert_eq!(all.contains(FAULT), !is_passed, "{all}");
+	}
+}
+
+/// Which runs count as a later try of a check that failed, by what the record
+/// says of them: also one whose job is not noted yet, and one that an agent did
+/// since the settings changed. What mends is a try of its own.
+#[test]
+fn what_counts_as_a_later_try_of_a_check() {
+	for (step, later, is_told) in [
+		// It is just beginning.
+		("'quick', NULL", "'quick', NULL, NULL, NULL", false),
+		// It was stopped as it began, or passed over.
+		("'quick', NULL", "'quick', NULL, 9, 'unknown'", true),
+		("'quick', NULL", "'quick', NULL, 9, 'left out'", true),
+		// An agent did it.
+		("'quick', NULL", "'quick', NULL, 9, 'passed'", false),
+		// What is to mend it says nothing of the check itself.
+		("'quick', NULL", "'fix', 'quick', 9, 'passed'", true),
+		// A command that mends, done again for the same step or another.
+		("'fix', 'quick'", "'fix', 'quick', 9, 'passed'", false),
+		("'fix', 'quick'", "'fix', 'look', 9, 'passed'", true),
+	] {
+		let site = checked(&faulty(false));
+		jobs_end(&site);
+		does(&site, "landed");
+		site.sql(&format!(
+			"UPDATE flow_runs SET (step, mends) = (SELECT {step})
+				WHERE job IS NOT NULL;
+			 INSERT INTO flow_runs (project, piece, began_at, step, mends,
+				ended_at, result)
+				SELECT project, number, 1, {later} FROM pieces;"
+		));
+		let all = messages(&site, 2).join("\n");
+		let count = all.matches(FAULT).count();
+		assert_eq!(count, usize::from(is_told), "{step} {later}: {all}");
+	}
+}
+
+/// Where the steps stop at a failed check they say so themselves, and nothing
+/// says it again, whatever becomes of the piece.
+#[test]
+fn a_check_at_which_the_steps_stopped_is_told_once() {
+	for then in ["landed", "drop", "go_on"] {
+		let site = checked(&faulty(false));
+		jobs_end(&site);
+		let first = messages(&site, 2);
+		assert_eq!(first.len(), 1, "{first:?}");
+		assert!(first[0].contains("does not go on by itself"), "{first:?}");
+		assert_eq!(first[0].matches(FAULT).count(), 1, "{first:?}");
+		commit(&site.tree, "done.txt", "done");
+		does(&site, then);
+		jobs_end(&site);
+		let all = messages(&site, 4).join("\n");
+		assert!(!all.contains(FAULT), "{then}: {all}");
+	}
+}
+
+/// The person stops the job of a step in the view. The piece stops with that, and
+/// the one message on it says who it was.
+#[test]
+fn a_check_that_the_person_stopped_is_told_once() {
+	let site = checked(&faulty(true).replace("echo UNIQUE-fault", "sleep 60"));
+	site.sql("UPDATE jobs SET stop_asked_at = 1");
+	jobs_end(&site);
+	// Another look is at it just now, and the steps have not read it yet.
+	let now = foreman::text::Moment::now().0;
+	site.sql(&format!("UPDATE flows SET busy_at = {now}"));
+	assert_eq!(messages(&site, 1), Vec::<String>::new());
+	site.sql("UPDATE flows SET busy_at = NULL");
+	let all = messages(&site, 4);
+	assert_eq!(all.len(), 1, "{all:?}");
+	assert!(all[0].contains("does not go on by itself"), "{all:?}");
+	assert!(all[0].contains("stopped by the person"), "{all:?}");
 }

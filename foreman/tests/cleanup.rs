@@ -476,6 +476,38 @@ fn a_chat_that_coordinates_goes_on_after_an_import() {
 	assert!(has("mine") && has("s") && !has("gone"));
 }
 
+/// As of workers and of what was handed over, nobody is told here of a check that
+/// failed on the other computer. A file of an older foreman does not say whether
+/// somebody was.
+#[test]
+fn a_check_that_failed_elsewhere_counts_as_told() {
+	let (here, there) = (Yard::new(), Yard::new());
+	here.sql(
+		"INSERT INTO flow_runs (project, piece, step, job, began_at, ended_at,
+			result) SELECT project, 1, 'quick', 10, 1, 2, 'failed'
+			FROM pieces WHERE number = 1",
+	);
+	let file = here.ground.folder.join("copy.zip");
+	export(&here, &file, false).expect("it is written");
+	there.sql(
+		"UPDATE agents SET id = 'there-' || id, session = 't';
+		 UPDATE sessions SET id = 't'; UPDATE costs SET session = 't';",
+	);
+	import(&there, "/new/place", &file).expect("it comes");
+	let (all, told): (i64, i64) = there
+		.ground
+		.store()
+		.read()
+		.query_row(
+			"SELECT COUNT(*), COUNT(told_at) FROM flow_runs
+			 WHERE project = '/new/place' AND step = 'quick'",
+			[],
+			|row| Ok((row.get(0)?, row.get(1)?)),
+		)
+		.expect("it counts");
+	assert_eq!((all, told), (1, 1));
+}
+
 /// Writes a project into a file.
 fn export(yard: &Yard, file: &Path, has_logs: bool) -> Result<Moved, String> {
 	let mut store = yard.ground.store();

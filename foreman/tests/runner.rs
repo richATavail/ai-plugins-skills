@@ -987,6 +987,28 @@ fn a_fault_is_told_of_until_all_checks_pass_with_the_same_files() {
 	assert!(tells());
 }
 
+/// A reason may be given with any job. Only one that breaks something is noted
+/// as a fault that was put in.
+#[test]
+fn a_reason_makes_no_job_a_fault() {
+	let yard = Yard::new();
+	let noted = || {
+		rusqlite::Connection::open(yard.ground.record())
+			.expect("it opens")
+			.query_row(
+				"SELECT COUNT(*) FROM happened WHERE what = 'broke'",
+				[],
+				|row| row.get::<_, i64>(0),
+			)
+			.expect("it counts")
+	};
+	done(&mut yard.act("fail 0", &["--as", "quick", "--why", "once more"]));
+	assert_eq!(noted(), 0);
+	assert_eq!(yard.jobs()[0].why.as_deref(), Some("once more"));
+	done(&mut yard.act("fail 1", &["--as", "break", "--why", "a fault"]));
+	assert_eq!(noted(), 1);
+}
+
 /// Whether a fault was caught, the command may say itself, whatever its exit
 /// code.
 #[test]
@@ -1839,17 +1861,27 @@ fn the_end_of_a_job_that_was_let_go_is_heard_by_somebody() {
 		yard.until("is over", |jobs| jobs[over].ended_at.is_some());
 	};
 	run(0);
-	assert!(!yard.news().contains("nobody waited"), "its agent may ask");
+	assert!(!yard.news().contains("job 1"), "its agent may ask");
 	let (code, said) = yard.by_agent(&["wait", "1"]);
 	assert!(code == 0 && said.contains("quick checks of W-01 passed"));
 	run(1);
-	assert!(!yard.news().contains("nobody waited"), "its agent may ask");
-	yard.sql("UPDATE agents SET ended_at = 9999999999999");
+	// It ended just before that.
+	yard.sql(
+		"UPDATE agents SET ended_at =
+			(SELECT ended_at - 1 FROM jobs WHERE id = 2)",
+	);
 	let news = yard.news();
-	assert!(news.contains("nobody waited for"), "{news}");
-	assert!(news.contains("no notes on job 2: Mend it"), "{news}");
+	assert!(news.contains("or an agent of it started is over"), "{news}");
+	assert!(
+		news.contains("no notes on job 2: this session, or an"),
+		"{news}"
+	);
+	assert!(news.contains("On the piece then: Mend it."), "{news}");
 	assert!(!news.contains("job 1"), "somebody had its result: {news}");
-	assert!(!yard.news().contains("nobody waited"), "it is told once");
+	assert!(
+		!yard.news().contains("or an agent of it"),
+		"it is told once"
+	);
 }
 
 /// What a reviewer left running is not the writer's, and went into its findings;

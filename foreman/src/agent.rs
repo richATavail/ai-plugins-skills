@@ -8,12 +8,14 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
-	happened,
+	agent_notes, happened,
 	piece::{self, PieceId, Which},
 	session::Context,
 	settings::Settings,
 	text::{Moment, line, tokens},
 	trouble::Result,
+	watcher,
+	worker::{self, Transcripts},
 };
 
 /// An agent.
@@ -825,6 +827,87 @@ pub fn was_on(
 			AND piece = ?2 AND began_at <= ?3
 			AND (ended_at IS NULL OR ended_at >= ?3))",
 		params![project, piece.0, at.0],
+		|row| row.get(0),
+	)?)
+}
+
+/// Whether an agent is over that ran this job, was at work at the moment that
+/// this ended, and has handed in since: its session heard from it what it made
+/// of that. Its transcript has to tell that it ran it and was at work, for
+/// another may have been on the piece, and one that is woken began long before.
+///
+/// # Errors
+/// That the record could not be read.
+pub(crate) fn has_reported_since(
+	read: &Connection,
+	(home, transcripts): (&Path, &mut Transcripts),
+	id: &str,
+	(job, at): (i64, Moment),
+) -> Result<bool> {
+	let has_handed_in: bool = read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM agents WHERE id = ?1
+			AND ended_at IS NOT NULL AND ended_how = 'completed'
+			AND reported_at >= ?2)",
+		params![id, at.0],
+		|row| row.get(0),
+	)?;
+	if !has_handed_in {
+		return Ok(false);
+	}
+	let text = said_by(read, (home, transcripts), id)?;
+	Ok(text.is_some_and(|it| {
+		watcher::has_let_go(it, job) && worker::went_on(it, at, true)
+	}))
+}
+
+/// Whether it is certain that an agent ran this job: its transcript says so.
+///
+/// # Errors
+/// That the record could not be read.
+pub(crate) fn has_run(
+	read: &Connection,
+	at: (&Path, &mut Transcripts),
+	id: &str,
+	job: i64,
+) -> Result<bool> {
+	let text = said_by(read, at, id)?;
+	Ok(text.is_some_and(|it| watcher::has_let_go(it, job)))
+}
+
+/// All that an agent said and did, where that can be read.
+fn said_by<'a>(
+	read: &Connection,
+	(home, transcripts): (&Path, &'a mut Transcripts),
+	id: &str,
+) -> Result<Option<&'a str>> {
+	let known: Option<(String, Option<String>)> = read
+		.query_row(
+			"SELECT session, transcript FROM agents WHERE id = ?1",
+			[id],
+			|row| Ok((row.get(0)?, row.get(1)?)),
+		)
+		.optional()?;
+	let file = known.and_then(|(session, told)| {
+		told.map(PathBuf::from)
+			.or_else(|| agent_notes::transcript_of(home, &session, id))
+	});
+	Ok(file.and_then(|it| transcripts.read(it)))
+}
+
+/// Whether any agent of a session was at work at some time between two moments,
+/// as far as is known.
+///
+/// # Errors
+/// That it could not be read.
+pub(crate) fn was_any_of(
+	read: &Connection,
+	session: &str,
+	(from, to): (Moment, Moment),
+) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM agents WHERE session = ?1
+			AND began_at <= ?3 AND (ended_at IS NULL OR ended_at >= ?2))",
+		params![session, from.0, to.0],
 		|row| row.get(0),
 	)?)
 }

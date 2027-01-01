@@ -1135,12 +1135,14 @@ impl Running {
 				let at = (&*self.home, &*self.wanted.project);
 				let now = Moment::now();
 				Store::open(&self.record).and_then(|mut store| {
-					let old = flow::outdated(store.read(), at, id)?;
+					flow::end_stop(&mut store, at, id, now)?;
+					let seen = flow::look(store.read(), at, id)?;
 					let write = store.write()?;
 					let from = (None, None);
-					let said = flow::go_on(&write, at, id, from, &old, now)?;
+					let seen = (&seen, true);
+					let it = flow::go_on(&write, at, id, from, seen, now)?;
 					write.commit()?;
-					Ok(said)
+					Ok(it.said)
 				})
 			}
 			Act::End(id) => self.change(|write, project, now| {
@@ -1263,14 +1265,10 @@ impl Running {
 			}
 			Act::AskGoOn(id) => {
 				let at = (&*self.home, &*self.wanted.project);
-				let step = Store::open(&self.record)
-					.and_then(|it| flow::goes_on_with(it.read(), at, id));
-				match step {
-					Ok(Some(step)) => {
-						let question = format!(
-							"Have {id} go on by itself, with {}?",
-							line(&step)
-						);
+				let question = Store::open(&self.record)
+					.and_then(|it| flow::asks_to_go_on(it.read(), at, id));
+				match question {
+					Ok(Some(question)) => {
 						self.control.ask(question, Act::GoOn(id));
 					}
 					Ok(None) => {}

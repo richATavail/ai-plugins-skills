@@ -329,6 +329,7 @@ pub fn other_work(read: &Connection, id: &str) -> Result<Vec<String>> {
 				))
 			},
 		)?;
+	let checks = crate::flow::untold_checks(read, id)?;
 	let plans = crate::plan::all_open(read)?;
 	let plans = plans.into_iter().filter(|it| it.owner == id);
 	let mut all: Vec<String> =
@@ -337,6 +338,7 @@ pub fn other_work(read: &Connection, id: &str) -> Result<Vec<String>> {
 		(flags, "flag"),
 		(workers, "worker outside a chat"),
 		(results, "result it was not told of"),
+		(checks, "check of a step it was not told of"),
 		(landings, "landing without a reason for what it lacked"),
 	] {
 		match count {
@@ -356,8 +358,9 @@ pub fn other_work(read: &Connection, id: &str) -> Result<Vec<String>> {
 
 /// Whether a session coordinates work: it has open work, or an open flag or
 /// follow-up of work that is finished, or a worker outside a chat that is
-/// watched or whose end it was not told of, or is still to be asked or told something
-/// of it, or the person turned it on.
+/// watched or whose end it was not told of, or a check of its steps that may
+/// still fail or did so unheard, or is still to be asked or told something of it,
+/// or the person turned it on.
 ///
 /// # Errors
 /// That it could not be read.
@@ -393,7 +396,9 @@ pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
 		[id],
 		|row| row.get(0),
 	)?;
-	Ok(has_work || crate::plan::is_open_in(read, id)?)
+	Ok(has_work
+		|| crate::flow::untold_checks(read, id)? > 0
+		|| crate::plan::is_open_in(read, id)?)
 }
 
 /// The sessions whose work a session has by now: those that gave it theirs, and
