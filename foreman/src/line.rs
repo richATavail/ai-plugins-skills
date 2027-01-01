@@ -366,7 +366,24 @@ pub(crate) fn is_waited_at(job: &Job, alive: &HashSet<String>) -> bool {
 		&& job.watcher.as_ref().is_none_or(|it| alive.contains(it))
 }
 
-/// What a waiting job waits for, in words: `for 3 cores, 1 is free`.
+/// What a job lacks because of others than foreman's jobs, as a session reads
+/// it, from the word that the record has: that they use it, and never who or how
+/// much, which is the person's to see.
+pub(crate) fn used_by_others(lack: &str) -> &str {
+	match lack {
+		"memory" => "memory that other programs hold",
+		"cores" => "cores that other programs use",
+		"memory and cores" => "memory and cores that other programs use",
+		_ => lack,
+	}
+}
+
+/// What a waiting job waits for, in words: `for 2 cores, 1 free`.
+///
+/// Where others than foreman's jobs use it, the line has what the job needs and
+/// what is kept for foreman's jobs at work, by which the wait can be judged.
+/// Whatever else the rule goes by would tell how much the others hold: what is
+/// free, what stays in reserve, and what a job really had of the cores.
 #[must_use]
 pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 	let room = room(settings);
@@ -374,19 +391,58 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 		.iter()
 		.filter(|it| it.began_at.is_some() && it.host == job.host)
 		.collect();
+	let held: u64 = there
+		.iter()
+		.map(|it| it.expects.min(room.memory).max(it.held))
+		.fold(0, u64::saturating_add);
+	let cores: u64 = there
+		.iter()
+		.map(|it| it.cores.min(room.cores))
+		.fold(0, u64::saturating_add);
+	let (needs, wants) =
+		(job.expects.min(room.memory), job.cores.min(room.cores));
+	let in_cores = |count: u64| {
+		crate::text::counted(usize::try_from(count).unwrap_or(0), "core")
+	};
 	if let Some(lack) = &job.busy {
 		if lack == LOW {
 			return format!("for {lack}: macOS says that it is short");
 		}
-		// Not by whom: that is the person's to see.
-		let needs = if lack.starts_with("memory") {
-			let needs = job.expects.min(room.memory).div_ceil(1 << 30);
-			format!(" (needs {needs} GB)")
-		} else {
+		let (mut need, mut kept) = (Vec::new(), Vec::new());
+		if lack.starts_with("memory") {
+			// A limit is no guess. Of a `--gb` of just this much the record does
+			// not tell, so the words are true of that as well.
+			let is_guess =
+				job.expects == runner::USUAL_BYTES && job.most_bytes.is_none();
+			need.push(format!(
+				"{} GB{}",
+				needs.div_ceil(1 << 30),
+				if is_guess {
+					" (foreman's guess unless --gb said so; --gb tells better)"
+				} else {
+					""
+				}
+			));
+			if held > 0 {
+				kept.push(format!("{} GB", held.div_ceil(1 << 30)));
+			}
+		}
+		if lack.ends_with("cores") {
+			need.push(in_cores(wants));
+			if cores > 0 {
+				kept.push(in_cores(cores));
+			}
+		}
+		let beside = if kept.is_empty() {
 			String::new()
+		} else {
+			let kept = kept.join(" and ");
+			format!(", beside {kept} kept for foreman's jobs at work")
 		};
 		return format!(
-			"for {lack}: the computer is busy with something else{needs}"
+			"for {}: needs {}{beside}",
+			used_by_others(lack),
+			need.join(" and ")
 		);
 	}
 	if there.is_empty() {
@@ -407,16 +463,6 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 		let count = crate::text::counted(there.len(), "job");
 		return format!("to be alone, for {count} to end");
 	}
-	let held: u64 = there
-		.iter()
-		.map(|it| it.expects.min(room.memory).max(it.held))
-		.fold(0, u64::saturating_add);
-	let cores: u64 = there
-		.iter()
-		.map(|it| it.cores.min(room.cores))
-		.fold(0, u64::saturating_add);
-	let (needs, wants) =
-		(job.expects.min(room.memory), job.cores.min(room.cores));
 	let mut short = Vec::new();
 	if held.saturating_add(needs) > room.memory {
 		short.push(format!(
@@ -426,10 +472,9 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 		));
 	}
 	if wants > 0 && cores.saturating_add(wants) > room.cores {
-		let count = usize::try_from(wants).unwrap_or(0);
 		short.push(format!(
 			"{}, {} free",
-			crate::text::counted(count, "core"),
+			in_cores(wants),
 			room.cores.saturating_sub(cores)
 		));
 	}

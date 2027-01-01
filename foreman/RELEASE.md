@@ -2,6 +2,11 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.4**
+
+- **A job that waits for other programs says what it needs:** whether it waits for memory, cores or both, how much, and how much is kept for foreman's own jobs. Where the need may be only foreman's guess of 8 GB, it says so; `--gb` tells better. What other programs hold is still for you alone, under `m` in the view.
+- **"Its folder may still hold a fault from a `break` job" does not come back with new work** once foreman saw the files as they are committed. Where it cannot be sure, the note stays.
+
 **New in 0.14.3**
 
 - **On a Mac with a sixth or more of its memory free, no job is stopped any more because the computer is short of it.** macOS may go on warning for minutes after a large program has ended, and that alone stopped jobs. Now one is stopped only when less than a sixth is free, and macOS has also warned for ten seconds or calls it critical. While it is so short no other job begins, whatever `wait_minutes` says. The limit of each job, and that of all together, are the same as before.

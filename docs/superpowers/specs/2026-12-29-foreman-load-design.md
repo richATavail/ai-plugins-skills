@@ -54,7 +54,8 @@ Nothing of the page. No tool, state page, task of an agent or command of
 foreman's prints it, and it is not written to the record. A session whose job
 waits reads:
 
-> waits for memory: the computer is busy with something else (needs 6 GB)
+> waits for memory that other programs hold: needs 6 GB, beside 12 GB kept for
+> foreman's jobs at work
 
 No project, session, program or command is named, and not how much others use.
 

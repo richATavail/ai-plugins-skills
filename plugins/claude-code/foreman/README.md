@@ -457,12 +457,15 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   names what held the most of that job's own memory.
 - **A job also waits while something else fills the computer,** such as a build that was started without foreman: until the memory it needs is
   really free, with a twelfth of all to spare, and the cores that others leave are enough. While macOS warns that memory is short, or calls
-  it critical, a sixth is to spare. The session hears only that the computer is busy. After 10 minutes the job begins anyway, so that a
-  program that always runs cannot hold it up for good; `wait_minutes` under `[machine]` sets another time, and 0 has it not wait.
+  it critical, a sixth is to spare. The session hears whether it waits for memory or cores, how much its job needs,
+  how much is kept for foreman's own jobs, and where the 8 GB may be only foreman's guess. What other programs hold it is never told.
+  After 10 minutes the job begins anyway, so that a program that always runs cannot hold it up for good; `wait_minutes` under `[machine]`
+  sets another time, and 0 has it not wait.
   On a Mac no job begins while memory is [so short that it would be stopped for it](#what-it-cannot-do), whatever `wait_minutes` says. It
   then waits "for memory to come free", and that time does not count toward the 10 minutes. `m` in the view shows you what is in the way.
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
-  you see while they run. With any other job a `--why` is only kept with it. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
+  you see while they run. With any other job a `--why` is only kept with it. Until all is checked again, or its
+  files were seen as they are committed, the folder is said to perhaps still hold the fault. Where a test breaks things only
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
   The 6 GB hold for all that the command starts, so also for a build before the test. When a job is stopped at this limit, the message
   names the programs that held the most. Where those were mostly compilers and linkers, it says that it was the build and no test, as it

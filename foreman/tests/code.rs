@@ -562,6 +562,102 @@ fn a_waiting_job_says_for_what() {
 	assert!(words(&small, &[job(true, 1, 1, false)]).contains("behind"));
 }
 
+/// A job that others hold up says what it waits for, what it needs and what is
+/// kept for foreman's own jobs: by that a session can judge the wait. What
+/// others hold is the person's to see, so the whole line is compared.
+#[test]
+fn a_job_that_others_hold_up_says_what_it_needs() {
+	let code = Code::default();
+	let settings = foreman::settings::Settings {
+		share: Some(64 << 30),
+		cores: Some(12),
+		..foreman::settings::Settings::default()
+	};
+	let job = |busy: Option<&str>, gb: u64, cores: u64| Job {
+		began_at: busy.is_none().then_some(Moment(1)),
+		ended_at: None,
+		busy: busy.map(str::to_owned),
+		expects: gb << 30,
+		cores,
+		..passed(JobKind::Build, None, &code)
+	};
+	let words = |waits: &Job, runs: &[Job]| {
+		foreman::line::waits_for(waits, runs, &settings)
+	};
+	let runs = [job(None, 7, 3), job(None, 5, 1)];
+	let both = job(Some("memory and cores"), 5, 6);
+	for (busy, alone, beside) in [
+		(
+			"memory",
+			"for memory that other programs hold: needs 5 GB",
+			", beside 12 GB kept for foreman's jobs at work",
+		),
+		(
+			"cores",
+			"for cores that other programs use: needs 6 cores",
+			", beside 4 cores kept for foreman's jobs at work",
+		),
+		(
+			"memory and cores",
+			"for memory and cores that other programs use: needs 5 GB and \
+			 6 cores",
+			", beside 12 GB and 4 cores kept for foreman's jobs at work",
+		),
+	] {
+		let waits = job(Some(busy), 5, 6);
+		assert_eq!(words(&waits, &runs), format!("{alone}{beside}"));
+		assert_eq!(words(&waits, &[]), alone);
+	}
+	// Nobody knows the cores of what runs, so none are kept.
+	assert_eq!(
+		words(&both, &[job(None, 7, 0)]),
+		"for memory and cores that other programs use: needs 5 GB and \
+		 6 cores, beside 7 GB kept for foreman's jobs at work"
+	);
+	// What a job really had of the cores would tell of the others' use.
+	let busy = Job {
+		ran_ms: 1000,
+		cpu_ms: 9000,
+		..job(None, 7, 3)
+	};
+	let before = words(&both, &[job(None, 7, 3)]);
+	assert_eq!(words(&both, &[busy]), before);
+}
+
+/// The 8 GB that are taken where nothing is known may be far off, so the line
+/// says it and how to mend it. The record cannot tell them from a `--gb 8`.
+#[test]
+fn a_need_that_is_only_guessed_is_said_to_be() {
+	let code = Code::default();
+	let settings = foreman::settings::Settings {
+		share: Some(64 << 30),
+		cores: Some(12),
+		..foreman::settings::Settings::default()
+	};
+	let needs = |busy: &str, gb: u64, most_bytes: Option<u64>| {
+		let waits = Job {
+			began_at: None,
+			ended_at: None,
+			busy: Some(busy.into()),
+			expects: gb << 30,
+			cores: 6,
+			most_bytes,
+			..passed(JobKind::Build, None, &code)
+		};
+		let said = foreman::line::waits_for(&waits, &[], &settings);
+		said.split_once(": ").expect("it has both").1.to_owned()
+	};
+	let guess = "needs 8 GB (foreman's guess unless --gb said so; --gb tells \
+	             better)";
+	assert_eq!(needs("memory", 8, None), guess);
+	let both = needs("memory and cores", 8, None);
+	assert_eq!(both, format!("{guess} and 6 cores"));
+	assert_eq!(needs("memory", 5, None), "needs 5 GB");
+	assert_eq!(needs("cores", 8, None), "needs 6 cores");
+	// A `break` job is held to its 8 GB.
+	assert_eq!(needs("memory", 8, Some(8 << 30)), "needs 8 GB");
+}
+
 /// What held the memory stands at the end of the log, where nothing but
 /// foreman writes last. A program's words elsewhere in it are not believed, and
 /// where the line is missing the plain words do.
