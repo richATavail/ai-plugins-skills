@@ -269,9 +269,10 @@ person's own words.
 ## 4. How items are captured
 
 Items are written to the ledger session linked to the Claude Code
-session that captured them. Every capture hook calls `next(e)`
-unconditionally and swallows its own failures into the debug log: a
-broken ledger must never block, alter or fail a tool call.
+session that captured them. Every capture hook passes the call on
+unconditionally, as it came but for the one field of §4.2, and swallows
+its own failures into the debug log: a broken ledger must never block,
+alter or fail a tool call.
 
 ### 4.1 Beads, from the shell
 
@@ -314,6 +315,17 @@ picked (or the "Other" text). A question dismissed unanswered becomes an
 `open` decision. The topic question (§6.2) is the one exception: it is
 recognized by its header and text, acted on, and never recorded as a
 decision.
+
+The tool's input has a field `answers` as well, meant for the dialog to
+fill. Claude can fill it in itself, and with some hooks of the person's
+Claude Code then shows no dialog and returns those answers as the result
+(§13). The result does not say whose they are, so the hook leaves
+`answers` out of the call before it goes on, also while the ledger cannot
+be opened. It changes nothing else in a call, and one without `answers`
+goes on as it is. Comparing the result with what Claude filled in would
+not do: the person may pick the same. An answer that another hook or a
+program gives of its own counts as the person's, since it may have asked
+them in a window of its own.
 
 ### 4.3 Decisions, from Claude
 
@@ -1793,6 +1805,15 @@ was written.
   the result's `answers` maps question text to the option picked or the
   "Other" text. A result carrying `afkTimeoutMs` was resolved by the
   idle timeout, not the person (§6.2).
+- **Answers that Claude fills in.** Seen on Claude Code 2.1.358, with
+  `answers` in the call's input: by itself Claude Code drops them and asks,
+  in a terminal, under `claude --bg` and where a program answers
+  permissions. With a `PreToolUse` hook that allows the call and returns
+  its `tool_input` as `updatedInput`, no dialog came and the result had
+  Claude's answers; a hook that only allows did not do that. Once the
+  ledger's hook passed the call on without them, the result's `answers` was
+  empty. A plain `claude -p` is not offered the tool. §4.2 follows from
+  this.
 - **Pressing a selected row.** From the `Button` element's
   documentation: every press raises `onPress`; which row is selected is
   the plugin's own state, so a press handler decides between selecting,

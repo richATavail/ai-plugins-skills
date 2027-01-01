@@ -45,7 +45,9 @@ The install may say two things that need nothing of you:
   [The pane](#the-pane)) and `~/.claude/ledger-pane/trackers.json` (see
   [Asking your trackers](#asking-your-trackers)).
 - **"A hook may approve or rewrite every tool call before you're asked."** Claude Code
-  says so of any plugin whose code it cannot check. This one does neither. It lets
+  says so of any plugin whose code it cannot check. This one approves none, and changes
+  one thing only: where Claude puts a question to you and has filled in the answer
+  itself, that answer is left out, so that it is never recorded as yours. Otherwise it lets
   Claude's shell commands and question dialogs run as they are, with the permissions you
   gave, and reads what came of them, to record beads and your answers. Only its own three
   tools are answered by it.

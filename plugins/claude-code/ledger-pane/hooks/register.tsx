@@ -4235,8 +4235,11 @@ export const register: Register = (on, options) => {
   })
 
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
-    const result = await next(e)
-    if (e.tool !== 'AskUserQuestion') return result
+    if (e.tool !== 'AskUserQuestion') return next(e)
+    // The input has `answers` too, for the dialog to fill. Claude may fill it itself, and where a hook of the person's hands
+    // the input back, Claude Code asks nobody and gives that as the result, in which it cannot be told from an answer.
+    const { answers: filledIn, ...asked } = e
+    const result = await next(filledIn === undefined ? e : asked)
     const answered = 'deny' in result ? undefined : (result.result as DialogResult)
     const isIdleTimeout = answered?.afkTimeoutMs !== undefined
     // A terminal that is attached to a chat in the background raises nothing, and a dialog's answer does not show in the prompt box.
