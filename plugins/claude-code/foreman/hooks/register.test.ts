@@ -854,6 +854,24 @@ test('a compaction that worked is not called failed when there is no page', asyn
   expect(it.prompts[0]).toContain('Call foreman')
 })
 
+test('has the first look of a session that the process changed to meanwhile', async ($, on) => {
+  const it = world({
+    compact: () => {
+      it.session = 'chat-2'
+      return { messages: [SUMMARY] }
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  const end = await turn($)
+  await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'my rules' } as never)
+  await end()
+  // Not as far as the clock's next beat, which would notice the change too.
+  await clock.advance(1000)
+  expect(it.compacted).toEqual(['my rules'])
+  expect(it.asks.filter(({ what, given }) => what === 'tick' && given['session'] === 'chat-2').map(({ given }) => given['is_start'])).toEqual([true])
+})
+
 test('a session resumed in the same process is known again', async ($, on) => {
   const it = world({ answer: (_what, given) => ({ orchestrates: given['session'] === 'chat-2', news: [] }) })
   const clock = stand(on, it)
@@ -1371,5 +1389,86 @@ describe('a chat whose first look fails', () => {
     letGo(nothing)
     await clock.advance(13 * TICK_MS)
     expect(looks(it).map(({ given }) => [given['session'], given['is_start']])).toEqual([['chat-1', true], ['chat-2', true]])
+  })
+
+  test('asks no more as at a start once it was answered, though a later step of that look fails', async ($, on) => {
+    const it = world({
+      answer: what => {
+        if (what === 'landed') throw new Error('git is gone')
+        return { orchestrates: true, has_plan: true, news: [] }
+      },
+    })
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(6 * TICK_MS)
+    const [first, ...later] = looks(it).map(({ given }) => given['is_start'])
+    expect(first).toBe(true)
+    expect(later.length).toBeGreaterThan(4)
+    expect(later).toEqual(Array(later.length).fill(false))
+  })
+})
+
+describe('a look that is owed after a command', () => {
+  /**
+   * A chat that coordinates nothing until a command says it does. `first` is how
+   * its first look ends, and `after` every look from then on.
+   */
+  const owing = (first: () => unknown = () => ({ orchestrates: false, news: [] })) => {
+    let count = 0
+    const it = world()
+    it.answer = what => {
+      if (what === 'take') return { text: 'It is yours.', prompt: 'You coordinate now' }
+      if (what !== 'tick') return { orchestrates: true, text: 'done' }
+      count += 1
+      return count === 1 ? first() : { orchestrates: true, news: [] }
+    }
+    return it
+  }
+  const looks = (it: World) => it.asks.filter(({ what }) => what === 'tick').length
+  /** Looks twice as often as the slow pace at most, and then at the usual one. */
+  const goOn = async (it: World, clock: ReturnType<typeof stand>) => {
+    await clock.advance(2 * TICK_MS)
+    expect(looks(it)).toBeGreaterThan(1)
+    const before = looks(it)
+    await clock.advance(12 * TICK_MS)
+    expect(looks(it) - before).toBe(12)
+  }
+
+  for (const [typing, args] of [['on', 'on'], ['take', 'take 1 yes']]) {
+    test(`is made once the one under way is over, after /foreman ${typing}`, async ($, on) => {
+      let letGo: (value: unknown) => void = () => {}
+      const it = owing(() => new Promise(resolve => (letGo = resolve)))
+      const clock = stand(on, it)
+      await start($)
+      await clock.advance(1)
+      await typed($, 'foreman', args)
+      expect(looks(it)).toBe(1)
+      letGo({ orchestrates: false, news: [] })
+      await goOn(it, clock)
+    })
+  }
+
+  test('is made again where it failed', async ($, on) => {
+    let isBusy = false
+    const it = owing()
+    const { answer } = it
+    it.answer = (what, given) => {
+      if (what === 'tick' && isBusy) {
+        isBusy = false
+        throw new Error('busy')
+      }
+      return answer(what, given)
+    }
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(1)
+    isBusy = true
+    await typed($, 'foreman', 'on')
+    expect(looks(it)).toBe(2)
+    await clock.advance(2 * TICK_MS)
+    expect(looks(it)).toBeGreaterThan(2)
+    const before = looks(it)
+    await clock.advance(12 * TICK_MS)
+    expect(looks(it) - before).toBe(12)
   })
 })

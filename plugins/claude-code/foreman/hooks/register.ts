@@ -93,9 +93,12 @@ let mine = ''
 let isTooOld = false
 // Whether a look has gone through since this was loaded: until then nobody knows whether it coordinates.
 let hasLooked = false
-// Whether the look of a start failed, or could not begin beside another, so that one is still to be made. Another
-// session keeps it: its own is owed just the same.
+// Whether the look of a start is still to be answered: from when it is asked for, whether it fails or waits for
+// another to end, until an answer for that session is in. Another session keeps it: its own is owed just the same.
 let isStartOwed = false
+// Whether a command changed whether this session coordinates, and no look that began after it has been answered: one
+// under way then answers from before.
+let isLookOwed = false
 // Whether the person was told of a record that is too new. Like isTooOld and hasLooked, this is of no session, but
 // of the program that was loaded with this.
 let isToldTooOld = false
@@ -120,6 +123,8 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   mine = id
   isOn = false
   isKnown = false
+  // The look of the new session's start settles it.
+  isLookOwed = false
   isTurnRunning = false
   doing = undefined
   began = undefined
@@ -412,13 +417,12 @@ const atWork = async ($: EngineInterface): Promise<string[]> =>
 
 /** Asks what is new, for a session that coordinates work. */
 async function tick($: EngineInterface, isNew = false): Promise<void> {
-  if (isTicking) {
-    // Nobody else asks for the start of a new session.
-    if (isNew) isStartOwed = true
-    return
-  }
+  // Owed until it is answered: nobody else asks for the start of a new session.
+  if (isNew) isStartOwed = true
+  if (isTicking) return
   isTicking = true
-  const isStart = isNew || isStartOwed
+  const isStart = isStartOwed
+  const isSettling = isLookOwed
   compactedSince = new Set()
   const whose = mine
   try {
@@ -436,6 +440,7 @@ async function tick($: EngineInterface, isNew = false): Promise<void> {
     if (whose !== mine) return
     // Not before: the look of an earlier session settles nothing for this one.
     isStartOwed = false
+    if (isSettling) isLookOwed = false
     isOn = orchestrates
     isKnown = is_known === true
     if (Array.isArray(workers)) void haveWorkers($, workers)
@@ -455,8 +460,6 @@ async function tick($: EngineInterface, isNew = false): Promise<void> {
     if (isStart && isOn) await followThose($)
     if (has_plan === true) await askPlan($, whose)
   } catch (error) {
-    // Only its answer says whether the session coordinates: without it, nothing else would be asked again.
-    if (isStart) isStartOwed = true
     note($, 'looking for what is new', error)
   } finally {
     isTicking = false
@@ -631,7 +634,7 @@ async function compactNow($: EngineInterface): Promise<void> {
       skip = byCommand.skip
     }
     toKeep = null
-    if (await isAnother($)) return
+    if (await isAnother($)) return void tick($, true)
     if (skip !== undefined) {
       untold.push(`You were not compacted: ${skip}. Your context is as it was.`)
     } else if (byCommand !== null) {
@@ -659,6 +662,7 @@ async function command($: EngineInterface, args: string): Promise<string> {
   const [what = '', ...rest] = args.trim().split(/\s+/)
   if (what === 'on' || what === 'off') {
     const { text } = (await ask($, 'turn', { is_on: what === 'on' })) as { text: string }
+    if (what === 'on') isLookOwed = true
     await tick($)
 
     return text
@@ -667,6 +671,7 @@ async function command($: EngineInterface, args: string): Promise<string> {
     const { text, prompt } = (await ask($, 'take', { which: rest.join(' ') })) as { text: string; prompt?: string }
     if (prompt !== undefined) {
       isOn = true
+      isLookOwed = true
       untold.push(prompt)
       void deliver($)
     }
@@ -701,8 +706,8 @@ export const register: Register = on => {
     }
     $.clock.every(TICK_MS, async () => {
       if (await isAnother($)) return tick($, true)
-      const isUsual = (isOn || hasNews()) && !isTooOld
-      if (isUsual || ((isKnown || isTooOld || isStartOwed) && ++ticks % SLOWLY === 0)) void tick($)
+      const isUsual = (isOn || isLookOwed || hasNews()) && !isTooOld
+      if (isUsual || ((isKnown || isTooOld || isStartOwed || isLookOwed) && ++ticks % SLOWLY === 0)) void tick($)
     })
 
     return next(e)
