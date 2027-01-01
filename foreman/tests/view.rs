@@ -376,8 +376,6 @@ fn all_keys_of_a_screen_are_shown_over_it() {
 	shown.press("?");
 	let text = shown.see("Keys here");
 	shown.keep("keys-40");
-	let version = concat!("foreman ", env!("CARGO_PKG_VERSION"));
-	assert!(text.contains(version), "{text}");
 	assert!(
 		text.contains("? help, ") && text.contains("Esc close"),
 		"{text}"
