@@ -364,7 +364,7 @@ for Claude and no part of the answer. If the decision was reworded after it was 
 nothing is recorded by itself: Claude looks at what you were shown, and asks you again where that is not clear.
 
 `/ledger decisions all` prints those of the whole project. Claude reads nothing of what is printed, so it costs no usage; your answer
-is a message like any other. What a script or an agent starts a session with (`claude -p`) is never taken for your answer. While Claude works, the command waits for the end of its turn. It works in the terminal too.
+is a message like any other. What a script or an agent starts `claude -p` with is not taken for your answer. A line like that after a plain `claude` in a terminal is, whoever started it. While Claude works, the command waits for the end of its turn. It works in the terminal too.
 
 #### Being told on your phone
 
