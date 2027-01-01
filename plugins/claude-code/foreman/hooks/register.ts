@@ -91,7 +91,7 @@ let windowAskedAt = 0
 let mine = ''
 // Whether the record was too new for this program when it was last asked for, until a look goes through.
 let isTooOld = false
-// Whether a look has gone through since this was loaded: until then, to load it again alone may mend nothing.
+// Whether a look has gone through since this was loaded: until then nobody knows whether it coordinates.
 let hasLooked = false
 // Whether the look of a start was refused for that, so that the next one is to be that of a start.
 let isStartOwed = false
@@ -170,11 +170,9 @@ async function ask($: EngineInterface, what: Ask, more: Record<string, unknown>)
   } catch (error) {
     if (error instanceof TooOld) {
       isTooOld = true
-      const refusal = new TooOld(!hasLooked)
       // Who typed one of these gets the same words as its answer.
       if (what === 'turn' || what === 'take') isToldTooOld = true
-      else if (isOn || (what === 'tick' && !hasLooked)) tellTooOld($, refusal)
-      throw refusal
+      else if (isOn || (what === 'tick' && !hasLooked)) tellTooOld($, error)
     }
     throw error
   }

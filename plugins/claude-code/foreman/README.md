@@ -70,8 +70,8 @@ What is in the record is not lost. You are told what to do:
   `/reload-plugins` in any open chat, and give the command again.
 - **A view that is open** keeps what it last showed, and asks you to close it and open it anew.
 
-If a chat says after `/reload-plugins`, or as it starts, that foreman is to be updated first, the update is not installed yet: run the
-four commands above, and then type `/reload-plugins` there.
+A chat that starts before the update is installed says so too. Where `/reload-plugins` changes nothing, run the four commands above, and
+then type it again.
 
 To see what it looks like, take [the tour](../../../docs/tour/README.md). To try the view first, with made-up work and without touching anything of yours, run `foreman/demo.sh` in a checkout of the
 repository; it takes Rust. `foreman/demo.sh --colors` shows it in other colors.

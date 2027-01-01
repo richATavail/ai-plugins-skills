@@ -1129,6 +1129,7 @@ describe('a chat whose foreman is too old for the record', () => {
     await clock.advance(30 * TICK_MS)
     expect(it.toasts.length).toBe(1)
     expect(it.toasts[0]).toContain('until you type /reload-plugins')
+    expect(it.toasts[0]).toContain('update the plugin foreman first')
     // Whoever comes back to the chat later finds it there.
     expect(it.lines).toEqual(it.toasts)
     // It may be used for a while, as where the newer one was taken back.
@@ -1233,7 +1234,7 @@ describe('a chat whose foreman is too old for the record', () => {
       expect(deny).toContain('Only the person can')
       expect(deny).toContain('/reload-plugins')
       expect(deny).toContain('do not call its tools')
-      expect(deny).not.toContain('updating')
+      expect(deny).toContain('update the plugin foreman first')
     }
     const page = (await $.session.compact({ messages: [SUMMARY], trigger: 'auto' } as never)).messages?.at(-1)?.text
     expect(page).toContain('Only the person can')
@@ -1255,18 +1256,18 @@ describe('a chat whose foreman is too old for the record', () => {
     })
   }
 
-  // What was just loaded is the newest that is installed: to load it again alone mends nothing.
-  test('says at its very first look that the update comes first, whether or not it coordinates', async ($, on) => {
+  test('says it at its very first look too, whether or not it coordinates', async ($, on) => {
     const it = world({ answer: tooOld })
     const clock = stand(on, it)
     await start($)
     await clock.advance(1)
     expect(it.toasts.length).toBe(1)
-    expect(it.toasts[0]).toContain('Update the plugin foreman first, and then type /reload-plugins')
+    expect(it.toasts[0]).toContain('until you type /reload-plugins')
+    expect(it.toasts[0]).toContain('update the plugin foreman first')
     expect(it.lines).toEqual(it.toasts)
     const { deny } = await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start' } as never)
     expect(deny).toContain('Only the person can')
-    expect(deny).toContain('by updating the plugin foreman first')
+    expect(deny).toContain('update the plugin foreman first')
     expect(deny).toContain('do not call its tools')
     expect(((await typed($, 'foreman', 'on')) as { text: string }).text).toContain(it.toasts[0])
     it.session = 'chat-2'
