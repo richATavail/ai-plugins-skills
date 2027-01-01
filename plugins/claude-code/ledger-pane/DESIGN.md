@@ -203,7 +203,7 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
   by which the terminal view says whose turn it is.
 - A chat in the background gets none until the person has come to it: they edited its prompt box
   (`prompt.edit`), wrote from the phone or from Slack, attached an app, or answered in its pane or a
-  dialog of Claude's (not one that ran out of time). A worker that another chat or a program
+  dialog of Claude's, also in their own words or by asking for other questions (not one that ran out of time). A worker that another chat or a program
   started is in the same topic, has had agents and is used last, so it would come first,
   and nobody reads what it says. Known by `CLAUDE_JOB_DIR` (§13), not by who started it, so it holds for
   any such session, and without foreman. Its sign says `attended: false`, and `used: null` too, by which
@@ -217,13 +217,19 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
   typed there it was given nothing at a pause. The terminal view says of a chat without a turn that a question
   comes with its next message.
   Whoever types `/clear` or resumes another chat there is there, so a process that they came to stays theirs until it
-  ends; started anew, it is unattended until they come again. An app that stays attached is not attached anew when the
+  ends; started anew, it is unattended until they come again, also under the same ID. foreman tells a worker more by stopping it
+  and starting it anew, where the sign of the earlier process may still lie and say that they had come, and the text it is
+  started with would count as theirs. So the sign names the process that wrote it in `process` (§13), and that they had come is taken
+  over only where that is this very one; where either is not known, they have not. The rest of the sign holds for the chat and
+  is taken over as it is.
+  An app that stays attached is not attached anew when the
   plugin is loaded again, so the surfaces are asked for then: any but the terminal, which a session in the background has
   too, shows the person. The sign says that they came at once and not at the next look: a reload before that forgot it.
   After a `/clear` or a resume the first key under the new ID has the new chat's sign say so. As the plugin loads,
   the old sign is read before the ledger is open, and none is written until it is, so a key pressed meanwhile undoes nothing of it.
-  Where `answer_question` is refused, a question that counts as told to this very chat waits again, and is given to it once the
-  person comes; one told to another chat is left to that.
+  Where `answer_question` is refused, a question that counts as told to this chat, under this ID or an earlier one, waits again, and is
+  given to it once the person comes; one told to another chat is left to that. Where the ledger cannot be read then or written, the
+  plugin keeps in mind that the chat has lost it, until it is loaded again.
   The program that gives questions for foreman (`telling.rs`) knows a chat by its sign alone, and gives one without a
   current sign nothing: it may be a worker that began a moment ago. The chat gets them from the plugin, at its next message
   or pause. Only where no chat ever signed, so where there is no folder of signs, does it give them without one: with
@@ -1869,6 +1875,10 @@ was written.
   prompt, also with `--resume`, came with the origin `composer`, as typed text does. `claude attach` raised
   no event, and `CLAUDE_CODE_SESSION_ATTENDED` stayed `0` while somebody was attached. `prompt.edit` fired
   once they typed, and never for the prompt it was started with. How a question finds its chat follows from this.
+- **Which process a session is in.** Tried on 2026-12-31 with Claude Code 2.1.358 and a probe plugin: a session of
+  `claude -p`, then resumed under the same ID. `CLAUDE_PID` in what `$.process.hookEnv()` gives was each time the
+  session's own process, another for each of the two. `$.env.get('CLAUDE_PID')` gave that of the Claude Code from whose
+  shell both were started, so it tells nothing.
 - **After the person stops Claude.** Tried on 2026-12-26 with Claude Code 2.1.358 in
   chats of their own: after Esc, `$.prompt.submit` is dropped, `the session was stopped and
   nobody has sent input since`, for an answer from the view given before or after it, three

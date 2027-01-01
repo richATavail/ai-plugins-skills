@@ -47,6 +47,7 @@ import { LONGEST_KEPT_DAYS, copyOfToday, deleteExpired, keepCopy, listCopies } f
 import type { BackupTools } from './backups.ts'
 import { BEADS } from './beads.ts'
 import { askedQuestions, isAnswered, topicAnswer } from './capture.ts'
+import type { DialogResult } from './capture.ts'
 import { runFailure } from './commands.ts'
 import {
   GONE,
@@ -289,6 +290,8 @@ let isInteractive = false
 // process ends, through a `/clear` and a resume too: whoever does that is there.
 let isBackground = false
 let hasCome = false
+// Which process this is, in a chat in the background (`processOf`).
+let ownProcess: string | null = null
 // Whether the pane lets the terminal's own background show through: the
 // `background` option's value at each load, which /ledger-background
 // switches until the session ends or the plugin is loaded again.
@@ -1176,6 +1179,20 @@ async function isAdapterChat($: EngineInterface): Promise<boolean> {
 const isInBackground = async ($: EngineInterface): Promise<boolean> => ((await $.env.get('CLAUDE_JOB_DIR')) ?? '') !== ''
 
 /**
+ * Which process of Claude Code this is; null where it does not say. Asked for as
+ * a hook's command is told it: the plain variable names the process that started this
+ * one. An older Claude Code may not have the call, and it is refused where the plugin's
+ * data folder cannot be made; the ledger starts all the same.
+ */
+async function processOf($: EngineInterface): Promise<string | null> {
+  try {
+    return (await $.process.hookEnv()).CLAUDE_PID || null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Whether nobody is known to use this chat: it works in the background, and the
  * person has not come to it. Its first prompt does not show that they did, as
  * Claude Code gives what `claude --bg` was started with the origin of typed text.
@@ -1567,14 +1584,21 @@ async function serveAnswer(
 
 /**
  * Has a question wait again whose answer was refused, where it counts as told to
- * this chat: else it would not be given to it once the person comes. One told to
- * another chat is that one's.
+ * this chat, or to one that went on as it: else it would not be given to it once
+ * the person comes. One told to another chat is that one's. Where that cannot be
+ * found out, it is noted as lost, which counts only for what this chat was told.
  */
 async function waitAgain($: EngineInterface, project: string, id: string): Promise<void> {
-  if (!(await reload($))) return
-  const { questions } = await ledgerOf($)
-  const isTold = questions.some(one => one.project === project && one.id === id && one.waits && one.isTold && one.toldTo === sessionId)
-  if (isTold) await putBackAsked($, project, [id], sessionId)
+  try {
+    if (!(await reload($))) throw new Error('the ledger could not be read')
+    const { questions } = await ledgerOf($)
+    const toldTo = questions.find(one => one.project === project && one.id === id && one.waits && one.isTold)?.toldTo ?? null
+    if (toldTo === null || (await ownAmong($, sessionId, [toldTo])).length === 0) return
+    await putBackAsked($, project, [id], toldTo)
+  } catch (error) {
+    lost.add(id)
+    throw error
+  }
 }
 
 /** What Claude is told when a decision it would change is settled. */
@@ -3142,7 +3166,7 @@ const signs = (path: string): string => `${path.slice(0, path.lastIndexOf('/'))}
  * the person when an answer would wait for one that is closed. Only a chat that
  * would be sent the answer says so. One that nobody uses also says that it has
  * had no turn, by which programs and plugins that do not know `attended` pass it over.
- * When its last one began it keeps in `lastTurn`, for itself: see {@link recallChat}.
+ * When its last one began it keeps in `lastTurn`, and its process in `process`, for itself: see {@link recallChat}.
  */
 async function giveSign($: EngineInterface): Promise<void> {
   if (dbPath === null || !isInteractive) return
@@ -3150,7 +3174,7 @@ async function giveSign($: EngineInterface): Promise<void> {
   const id = await $.session.id()
   const isNew = signed?.id !== id
   keepsSince ??= new Date(at).toISOString()
-  const about = { topic: ownTopic, used: isUnattended() ? null : usedAt, leads: hasLed, since: keepsSince, works: isTurnRunning, attended: !isUnattended(), lastTurn: usedAt }
+  const about = { topic: ownTopic, used: isUnattended() ? null : usedAt, leads: hasLed, since: keepsSince, works: isTurnRunning, attended: !isUnattended(), lastTurn: usedAt, process: ownProcess }
   const carries = carried?.id === id ? carried.from : []
   const more = JSON.stringify({ ...about, carries })
   if (!isNew && signed?.more === more && at - (signed?.at ?? 0) < SIGN_MS) return
@@ -3193,7 +3217,10 @@ function leaveChat(): void {
 
 /**
  * Goes on from the sign that the plugin gave of this very chat before it was
- * loaded again. An older plugin's does not say whether the person came to it,
+ * loaded again. That the person had come holds for the process that says so: a
+ * worker is told more by being stopped and started anew under its ID, and what it
+ * is then told would count as theirs. Where either process is not known, they have
+ * not come. An older plugin's does not say whether they did,
  * and has its last turn in `used` alone. `path` is where the ledger is, which is
  * not open yet: until it is, no new sign is given, which would undo this one.
  */
@@ -3203,7 +3230,7 @@ async function recallChat($: EngineInterface, path: string): Promise<void> {
   if (!(await $.fs.exists(file))) return
   const at = await $.clock.now()
   const sign = readSign(id, String(await $.fs.read(file)), at)
-  if (sign?.attended === true) hasCome = true
+  if (sign?.attended === true && ownProcess !== null && sign.process === ownProcess) hasCome = true
   const began = sign?.lastTurn ?? sign?.used ?? null
   if (sign === null || began === null) return
   usedAt ??= began
@@ -3224,6 +3251,7 @@ const ownSign = (id: string, project: string, at: number): ChatSign => ({
   since: keepsSince,
   attended: !isUnattended(),
   lastTurn: usedAt,
+  process: ownProcess,
 })
 
 /** The other chats that are open, by the signs they give. */
@@ -3272,7 +3300,7 @@ async function takeAsked($: EngineInterface, due: readonly Question[], me: ChatS
   return { ids: going.map(one => one.id), text: toldText(going, how, one => begins.get(one.id) ?? 0, names) }
 }
 
-/** Has questions wait again that were noted as told to this chat and did not reach it: in the ledger, as this process may end. */
+/** Has questions wait again that were noted as told to this chat, by the ID `id` that it had then, and did not reach it: in the ledger, as this process may end. */
 async function putBackAsked($: EngineInterface, project: string, ids: readonly string[], id: string): Promise<void> {
   asked = null
   try {
@@ -3926,6 +3954,7 @@ export const register: Register = (on, options) => {
     if (surfaces.some(surface => surface !== 'terminal')) hasCome = true
     isInteractive = e.isInteractive || surfaces.length > 0 || (await isAdapterChat($))
     isBackground = await isInBackground($)
+    if (isBackground) ownProcess = await processOf($)
     await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session, print the open decisions here (decisions, decisions all), be told on your phone when one waits (notifications on, off), or turn it off or on (off, on)' })
     await $.command.register({ name: 'ledger-background', description: 'Switch the ledger pane between an opaque and a transparent background for this session' })
     await $.command.register({ name: 'ledger-terminal', description: 'Put the ledger’s terminal view on this computer and show how to start it' })
@@ -4169,10 +4198,10 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const result = await next(e)
     if (e.tool !== 'AskUserQuestion') return result
-    const answered = 'deny' in result ? undefined : (result.result as { answers?: Readonly<Record<string, unknown>>; afkTimeoutMs?: number })
+    const answered = 'deny' in result ? undefined : (result.result as DialogResult)
     const isIdleTimeout = answered?.afkTimeoutMs !== undefined
     // A terminal that is attached to a chat in the background raises nothing, and a dialog's answer does not show in the prompt box.
-    if (isAnswered(answered?.answers, isIdleTimeout)) noteCome($)
+    if (isAnswered(answered)) noteCome($)
     if (dbPath === null) return result
     try {
       await captureQuestions($, e.questions, answered?.answers, isIdleTimeout)
