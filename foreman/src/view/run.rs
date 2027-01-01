@@ -1135,12 +1135,14 @@ impl Running {
 				let at = (&*self.home, &*self.wanted.project);
 				let now = Moment::now();
 				Store::open(&self.record).and_then(|mut store| {
+					flow::end_stop(&mut store, at, id, now)?;
 					let old = flow::outdated(store.read(), at, id)?;
 					let write = store.write()?;
 					let from = (None, None);
-					let said = flow::go_on(&write, at, id, from, &old, now)?;
+					let old = (&*old, true);
+					let it = flow::go_on(&write, at, id, from, old, now)?;
 					write.commit()?;
-					Ok(said)
+					Ok(it.said)
 				})
 			}
 			Act::End(id) => self.change(|write, project, now| {

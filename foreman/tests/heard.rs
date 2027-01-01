@@ -15,6 +15,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use common::commit;
 use serde_json::json;
 use standin::Site;
 
@@ -993,10 +994,11 @@ fn looked(settings: &str, words: &str) -> Site {
 	site
 }
 
-/// Has the session have W-01 go on from a step.
-fn goes_on_from(site: &Site, step: &str) {
+/// Has the session have W-01 go on from a step, and gives what it is told by
+/// that.
+fn goes_on_from(site: &Site, step: &str) -> String {
 	let input = json!({"action": "go_on", "piece": "W-01", "step": step});
-	site.tool("one", "piece", &input).expect("it goes on");
+	site.tool("one", "piece", &input).expect("it goes on")
 }
 
 /// Has each step that is begun from this worker on pass, and the piece land, and
@@ -1017,9 +1019,9 @@ fn passes_from(site: &Site, first: usize) -> String {
 }
 
 /// Once the piece goes on past a step, its steps say no more of it than that it
-/// was left out. What its worker found is told all the same, whether the steps
-/// had read it, were having it mended or had failed to, and from wherever else
-/// they go on.
+/// was left out. What it found stands in the answer to who had it go on, whether
+/// the steps had read it, were having it mended or had failed to. Where the step
+/// itself is done again, its worker's end is told as any other.
 #[test]
 fn what_a_step_found_is_told_where_the_piece_goes_on_past_it() {
 	let no_word = "I found a hole in it.";
@@ -1036,9 +1038,10 @@ fn what_a_step_found_is_told_where_the_piece_goes_on_past_it() {
 		} else {
 			does(&site, "stop");
 		}
-		goes_on_from(&site, from);
-		let all = passes_from(&site, 2);
+		let said = goes_on_from(&site, from);
+		let all = said.clone() + &passes_from(&site, 2);
 		let case = format!("{words:?} {from} {is_read}: {all}");
+		assert_eq!(holes(&said), usize::from(from == "last"), "{case}");
 		assert_eq!(holes(&all), 1, "{case}");
 		let mark = if from == "last" {
 			"– look"
@@ -1057,8 +1060,9 @@ fn what_a_step_found_is_told_where_the_piece_goes_on_past_it() {
 		} else {
 			does(&site, "stop");
 		}
-		goes_on_from(&site, "last");
-		let all = passes_from(&site, 3);
+		let said = goes_on_from(&site, "last");
+		assert_eq!(holes(&said), 1, "{is_over}: {said}");
+		let all = said + &passes_from(&site, 3);
 		assert_eq!(holes(&all), 1, "{is_over}: {all}");
 		let mends = all.matches("I could not mend it.").count();
 		assert_eq!(mends, usize::from(is_over), "{all}");
@@ -1072,9 +1076,174 @@ fn what_was_heard_is_not_told_again_where_the_piece_goes_on_past_it() {
 	let site = looked(&unmended(), HOLE);
 	let first = told(&site);
 	assert_eq!(holes(&first), 1, "{first}");
-	goes_on_from(&site, "last");
-	let all = passes_from(&site, 2);
+	let all = goes_on_from(&site, "last") + &passes_from(&site, 2);
 	assert_eq!(holes(&all), 0, "{all}");
+}
+
+/// Four steps by agents, where nobody mends anything.
+const REDONE: &str = "on = true
+[workflows.code]
+steps = [\"build\", \"look\", \"more\", \"final\"]
+[steps.build]
+run = \"worker-120k\"
+[steps.look]
+run = \"my-reviewer\"
+[steps.more]
+run = \"my-reviewer\"
+[steps.final]
+run = \"my-reviewer\"
+";
+
+/// A step that passed is done again, since the one after it changed the code.
+/// What it finds then is told where it is passed over, also where a limit cut it
+/// off; that it passed before says nothing.
+#[test]
+fn what_a_step_found_when_it_was_done_again_is_told_too() {
+	for (words, is_limit) in
+		[(HOLE, false), ("I found a hole in it. And the", true)]
+	{
+		let site = Site::new();
+		site.set(REDONE);
+		go(&site);
+		ends(&site, "a0", "passed");
+		told(&site);
+		ends(&site, "a1", "passed");
+		told(&site);
+		commit(&site.tree, "more.txt", "changed");
+		ends(&site, "a2", "passed");
+		told(&site);
+		assert!(site.file("args.a3").contains("the step look of it"));
+		if is_limit {
+			is_near_a_limit(&site);
+		}
+		ends(&site, "a3", words);
+		views(&site, |_, _| ());
+		if is_limit {
+			// It waits, and is not stopped yet.
+			does(&site, "stop");
+		}
+		let said = goes_on_from(&site, "final");
+		assert_eq!(holes(&said), 1, "{is_limit}: {said}");
+		let all = told(&site) + &told(&site);
+		assert_eq!(holes(&all), 0, "{is_limit}: {all}");
+	}
+}
+
+/// What was mended and passed since is nobody's to hear, though the step is
+/// passed over on other code.
+#[test]
+fn what_was_mended_is_not_told_where_it_is_passed_over() {
+	let site = Site::new();
+	site.set(
+		&REDONE
+			.replace("[steps.look]\n", "[steps.look]\nif_failed = \"build\"\n"),
+	);
+	go(&site);
+	for (id, words) in [
+		("a0", "passed"),
+		("a1", HOLE),
+		("a2", "passed"),
+		("a3", "passed"),
+	] {
+		ends(&site, id, words);
+		told(&site);
+	}
+	assert!(site.file("args.a4").contains("the step more of it"));
+	commit(&site.tree, "more.txt", "changed");
+	does(&site, "stop");
+	let said = goes_on_from(&site, "final");
+	assert!(!said.contains("look ("), "{said}");
+	let all = said + &passes_from(&site, 5);
+	assert_eq!(holes(&all), 0, "{all}");
+}
+
+/// A record of adversarial-review with one review of the piece's branch that
+/// began now.
+fn reviewed(site: &Site, open: usize, concluded: &str) {
+	let at = jiff::Timestamp::now().as_millisecond();
+	let findings =
+		json!({"open": open, "fixed": 0, "deferred": 0, "invalid": 0});
+	let review = json!({"id": "r1", "worktree": site.tree, "branch": "retry",
+		"tree": null, "since": null, "pair": null, "state": "complete",
+		"conclusion": concluded, "findings": findings, "model": null,
+		"cost_usd": null, "began_at": at});
+	let all = json!({"format": 1, "reviews": [review]});
+	site.plugin("adversarial-review", &all);
+}
+
+/// The worker of a review says that it passed, for it recorded the review. What
+/// that left open is told too, by whichever message comes: the answer to who
+/// goes on past it, or the one on the worker.
+#[test]
+fn what_a_review_left_open_is_told_with_its_workers_words() {
+	for is_mended in [false, true] {
+		let site = Site::new();
+		let settings = if is_mended {
+			PAST.to_owned()
+		} else {
+			unmended()
+		};
+		site.set(&settings.replace("look", "review"));
+		go(&site);
+		ends(&site, "a0", "passed");
+		told(&site);
+		reviewed(&site, 3, "not yet");
+		ends(&site, "a1", "The review is recorded.\npassed");
+		views(&site, |_, _| ());
+		let before = if is_mended {
+			// It is being mended, and nobody will judge that.
+			does(&site, "stop");
+			told(&site)
+		} else {
+			String::new()
+		};
+		let said = goes_on_from(&site, "last");
+		let found = "left 3 findings open";
+		assert_eq!(before.contains(found), is_mended, "{before}");
+		assert_eq!(said.contains(found), !is_mended, "{said}");
+		let all = told(&site) + &told(&site);
+		assert!(!all.contains(found), "{all}");
+	}
+}
+
+/// Somebody stopped the steps and was cut off before the step's worker was seen
+/// to: whoever has the piece go on ends that first, and hears what it found.
+#[test]
+fn a_stop_that_was_not_finished_loses_no_finding() {
+	for is_over in [true, false] {
+		let site = looked(&unmended(), HOLE);
+		if !is_over {
+			site.does("a1", "working");
+		}
+		let mut store = site.ground.store();
+		let root = site.ground.root.display().to_string();
+		let now = foreman::text::Moment::now();
+		let piece = foreman::piece::PieceId(1);
+		let write = store.write().expect("it is its turn");
+		foreman::flow::stop(&write, &root, piece, "enough", true, now)
+			.expect("they go");
+		write.commit().expect("it is kept");
+		drop(store);
+		let said = goes_on_from(&site, "last");
+		assert_eq!(holes(&said), usize::from(is_over), "{said}");
+		assert_eq!(site.file("calls").contains("stop a1"), !is_over);
+		let all = told(&site) + &told(&site);
+		assert_eq!(holes(&all), 0, "{all}");
+		assert!(site.file("args.a2").contains("the step last of it"));
+	}
+}
+
+/// The next step cannot begin, which is said in place of the answer: what was
+/// found is not to be lost with it.
+#[test]
+fn what_was_found_is_told_where_the_next_step_cannot_begin() {
+	let site = looked(&unmended(), HOLE);
+	views(&site, |_, _| ());
+	fs::write(site.claude().join("refuses"), "").expect("it is written");
+	let input = json!({"action": "go_on", "piece": "W-01", "step": "last"});
+	let why = site.tool("one", "piece", &input).expect_err("it cannot");
+	assert!(why.contains("last could not begin"), "{why}");
+	assert_eq!(holes(&why), 1, "{why}");
 }
 
 /// A step that a limit cut off is done anew, and nobody has to hear of it. Where
@@ -1095,9 +1264,9 @@ fn a_step_that_a_limit_cut_off_is_told_where_it_is_passed_over() {
 		does(&site, "stop");
 		let limits = json!([{"kind": "seven_day", "percentUsed": 5,
 			"resetsAt": "2099-02-01T00:00:00Z"}]);
-		goes_on_from(&site, from);
+		let said = goes_on_from(&site, from);
 		let first = site.ask("one", "tick", &json!({"limits": limits}));
-		let first = first.expect("it is heard").to_string();
+		let first = said + &first.expect("it is heard").to_string();
 		let all = first + &passes_from(&site, 2);
 		assert_eq!(all.matches("UNIQUE limit.").count(), count, "{all}");
 	}
@@ -1301,10 +1470,11 @@ fn a_telling_that_failed_keeps_who_stopped_it() {
 
 /// Whoever told it more after its step was cut off. It has new words since, so
 /// what it asks in them is the person's, whatever its last line is. Where the
-/// text never reached it, its old words still say how its step went.
+/// text never reached it, its old words still say how its step went. A status
+/// that it notes itself changes nothing of that.
 #[test]
 fn a_question_after_a_text_by_hand_is_no_end_of_a_step() {
-	for is_reached in [true, false] {
+	for (is_reached, notes) in [(true, false), (true, true), (false, false)] {
 		let site = Site::new();
 		site.set(STEPS);
 		go(&site);
@@ -1321,6 +1491,11 @@ fn a_question_after_a_text_by_hand_is_no_end_of_a_step() {
 		site.cut_off("tool", &json!({"tool": "worker", "input": input}));
 		if is_reached {
 			site.waits_for("told.a0");
+			if notes {
+				let words = ["worker", "says", "1", "reading the log"];
+				let (code, said) = foreman(&site, Some("a0-0000"), &words);
+				assert_eq!(code, 0, "{said}");
+			}
 			site.says("a0", "May I delete the old log?\npassed");
 		}
 		site.does("a0", "blocked");

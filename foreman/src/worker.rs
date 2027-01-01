@@ -635,9 +635,11 @@ pub fn say(
 			None => "say which worker, by its number: foreman worker".into(),
 		});
 	};
+	// While it is told something, what stands there says whether that reached
+	// it.
 	write.execute(
 		"UPDATE workers SET said = NULLIF(?2, ''), said_at = ?3, seen_at = ?3,
-			silence_told_at = NULL WHERE id = ?1",
+			silence_told_at = NULL WHERE id = ?1 AND state IS NOT 'begins'",
 		params![worker.id, words, now.0],
 	)?;
 	Ok(format!("worker {} \"{}\": {words}", worker.id, worker.name))
@@ -866,6 +868,9 @@ pub fn news(
 				own_news(write, (home, project), (&it, own), &who, now)?
 		{
 			news.push(words);
+			if it.ended_at.is_some() {
+				flow::has_heard(write, it.id, now)?;
+			}
 			write.execute(
 				"UPDATE workers SET waits_told_at = ?2,
 					told_at = CASE WHEN ended_at IS NULL THEN told_at ELSE ?2
@@ -955,7 +960,10 @@ fn own_news(
 	};
 	let said = it.said.as_ref();
 	let said = said.map_or_else(String::new, |it| format!(" Of it: {it}."));
-	let report = own::report(home, it).map_or_else(
+	let report = own::report(home, it);
+	let judged =
+		flow::judged_beyond(read, it.id, report.as_deref().unwrap_or(""))?;
+	let report = report.map_or_else(
 		|| " It said nothing.".to_owned(),
 		|it| {
 			format!(
@@ -965,6 +973,7 @@ fn own_news(
 			)
 		},
 	);
+	let judged = judged.map_or_else(String::new, |it| format!("\n\n{it}"));
 	let before = own::reported_before(read, project, it)?;
 	let before = before.map_or_else(String::new, |piece| {
 		format!(
@@ -973,7 +982,7 @@ fn own_news(
 	});
 	Ok(Some(format!(
 		"{who} {how}.{said} It takes more with foreman's tool worker, action \
-		 tell, and goes on where it was.{before}{report}"
+		 tell, and goes on where it was.{before}{report}{judged}"
 	)))
 }
 

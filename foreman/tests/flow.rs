@@ -1098,3 +1098,228 @@ fn a_run_of_steps_gives_one_message() {
 		assert!(all[0].contains("ready to merge"), "{all:?}");
 	}
 }
+
+/// Two kinds of work, where the second has a step of its own in place of one of
+/// the first, and one that only an `if_failed` names.
+const KINDS: &str = "on = true
+[workflows.code]
+steps = [\"build\", \"look\", \"review\"]
+[workflows.chore]
+steps = [\"build\", \"quick\", \"review\"]
+[steps.build]
+run = \"worker-120k\"
+[steps.look]
+run = \"my-reviewer\"
+[steps.review]
+run = \"my-reviewer\"
+[steps.quick]
+command = \"true\"
+if_failed = \"fix\"
+[steps.fix]
+run = \"worker-250k\"
+";
+
+/// Has W-01 be of another kind.
+fn becomes(site: &Site, kind: &str) -> String {
+	let input = json!({"action": "change", "piece": "W-01", "kind": kind});
+	piece(site, &input).expect("it is changed")
+}
+
+/// Has W-01 go on, with this step if one is named.
+fn goes_on(site: &Site, step: Option<&str>) -> Result<String, String> {
+	let mut input = json!({"action": "go_on", "piece": "W-01"});
+	if let Some(step) = step {
+		input["step"] = step.into();
+	}
+	piece(site, &input)
+}
+
+/// What was done of the steps that both kinds have stays. What a step found that
+/// the new kind does not have is said, for nothing is done about it.
+#[test]
+fn a_stopped_piece_goes_by_the_steps_of_its_new_kind() {
+	let site = Site::new();
+	site.set(KINDS);
+	assert!(!becomes(&site, "code").contains("steps"), "it has none");
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a1", "A hole.\nfailed");
+	until(&site, "stopped: look failed");
+	let said = becomes(&site, "chore");
+	assert!(said.contains("build, quick, review"), "{said}");
+	assert!(said.contains("go_on"), "{said}");
+	let said = goes_on(&site, None).expect("it goes on");
+	assert!(said.contains("with quick"), "{said}");
+	assert!(!said.contains("A hole."), "it was told: {said}");
+	until(&site, "✓ build  ✓ quick  ▶ review");
+	// One that goes keeps its steps until it is stopped.
+	let said = becomes(&site, "code");
+	assert!(said.contains("it began with"), "{said}");
+	until(&site, "✓ build  ✓ quick  ▶ review");
+	ends(&site, "a2", "passed");
+	until(&site, "ready to merge");
+	// And one whose new kind has none says so at once.
+	let said = becomes(&site, "data");
+	assert!(said.contains("no steps"), "{said}");
+}
+
+/// The same where nobody heard yet what was found.
+#[test]
+fn what_a_step_found_that_the_new_kind_lacks_is_told() {
+	let site = Site::new();
+	site.set(KINDS);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a1", "A hole.\nfailed");
+	piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+		.expect("it is stopped");
+	becomes(&site, "chore");
+	let said = goes_on(&site, None).expect("it goes on");
+	assert!(
+		said.contains("look (") && said.contains("A hole."),
+		"{said}"
+	);
+	until(&site, "✓ build  ✓ quick  ▶ review");
+	ends(&site, "a2", "passed");
+	assert!(!until(&site, "ready to merge").contains("A hole."));
+}
+
+/// The view asks by the steps of the new kind too.
+#[test]
+fn the_view_goes_on_by_the_new_kind() {
+	let site = Site::new();
+	site.set(KINDS);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+		.expect("it is stopped");
+	becomes(&site, "chore");
+	let mut shown = Shown::of(&site.ground, (128, 44), None);
+	shown.see("stopped");
+	shown.click("Retry it");
+	shown.click("stopped: taken over");
+	shown.press_for("\r", "Have W-01 go on by itself, with quick?");
+	shown.press_for("y", "✓ build  ✓ quick  ▶ review");
+	shown.quit();
+}
+
+/// A step that only mends is begun on what the last step found, though the
+/// settings name none for that one on purpose. Then that is judged again. It
+/// waits for a limit as any other does.
+#[test]
+fn a_step_that_only_mends_can_be_gone_on_with() {
+	let site = Site::new();
+	site.set(KINDS);
+	becomes(&site, "chore");
+	go(&site).expect("it goes");
+	commit(&site.tree, "retry.txt", "once");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ review");
+	ends(&site, "a1", "A hole.\nfailed");
+	until(&site, "stopped: review failed");
+	let why = goes_on(&site, Some("look")).expect_err("it is another kind's");
+	assert!(why.contains("build, quick, review"), "{why}");
+	assert!(why.contains("fix"), "{why}");
+	let near = json!([{"kind": "seven_day", "percentUsed": 95,
+		"resetsAt": "2099-01-01T00:00:00Z"}]);
+	ask(&site, "tick", &json!({"limits": near})).expect("it is heard");
+	let said = goes_on(&site, Some("fix")).expect("it goes on");
+	assert!(said.contains("with fix"), "{said}");
+	until(&site, "waits: no worker is started");
+	assert_eq!(site.file("args.a2"), "");
+	let far = json!([{"kind": "seven_day", "percentUsed": 5,
+		"resetsAt": "2099-02-01T00:00:00Z"}]);
+	ask(&site, "tick", &json!({"limits": far})).expect("it is heard");
+	until(&site, "fix mends what review found");
+	let args = site.file("args.a2");
+	assert!(args.contains("A hole."), "{args}");
+	commit(&site.tree, "retry.txt", "twice");
+	ends(&site, "a2", "passed");
+	// The check saw other code, and comes first.
+	until(&site, "✓ quick  ▶ review");
+	ends(&site, "a3", "passed");
+	until(&site, "ready to merge");
+}
+
+/// Also where nothing failed: what is to be mended is in the task then. One that
+/// did not mend it ends there, and is not gone past.
+#[test]
+fn a_step_that_mends_may_come_where_nothing_failed() {
+	for passes in [true, false] {
+		let site = Site::new();
+		site.set(KINDS);
+		becomes(&site, "chore");
+		go(&site).expect("it goes");
+		ends(&site, "a0", "passed");
+		until(&site, "▶ review");
+		piece(&site, &json!({"action": "stop", "piece": "W-01"}))
+			.expect("it is stopped");
+		let input = json!({"action": "go_on", "piece": "W-01", "step": "fix",
+			"task": "UNIQUE trifle."});
+		piece(&site, &input).expect("it goes on");
+		until(&site, "fix mends");
+		let args = site.file("args.a2");
+		assert!(args.contains("UNIQUE trifle."), "{args}");
+		ends(&site, "a2", if passes { "passed" } else { "failed" });
+		if passes {
+			until(&site, "✓ quick  ▶ review");
+		} else {
+			until(&site, "stopped: fix did not mend what review found");
+			goes_on(&site, None).expect("it goes on");
+			until(&site, "✓ quick  ▶ review");
+		}
+	}
+}
+
+/// It failed twice already, and the session has it mended once more all the
+/// same.
+#[test]
+fn what_failed_twice_can_be_mended_once_more() {
+	let site = Site::new();
+	site.set(LOOKED);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	site.set(&LOOKED.replace(
+		"if_failed = \"build\"\n",
+		"if_failed = \"fix\"\n[steps.fix]\nrun = \"worker-120k\"\n",
+	));
+	ends(&site, "a1", "One.\nfailed");
+	until(&site, "fix mends what look found");
+	ends(&site, "a2", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a3", "Two.\nfailed");
+	until(&site, "stopped: look failed twice");
+	goes_on(&site, Some("fix")).expect("it goes on");
+	until(&site, "fix mends what look found");
+	let args = site.file("args.a4");
+	assert!(args.contains("Two.") && !args.contains("One."), "{args}");
+	ends(&site, "a4", "passed");
+	until(&site, "▶ look");
+	ends(&site, "a5", "passed");
+	until(&site, "ready to merge");
+}
+
+/// What a check found has no worker whose end would be told. It is in the answer
+/// to who goes on past it, once.
+#[test]
+fn what_a_check_found_is_told_where_it_is_passed_over() {
+	let site = Site::new();
+	site.set(
+		&STEPS
+			.replace("test -e done.txt", "echo UNIQUE-fault; test -e done.txt"),
+	);
+	go(&site).expect("it goes");
+	ends(&site, "a0", "passed");
+	assert_eq!(until(&site, "build mends what quick found"), "");
+	let stop = json!({"action": "stop", "piece": "W-01"});
+	piece(&site, &stop).expect("it is stopped");
+	let said = goes_on(&site, Some("look")).expect("it goes on");
+	assert!(said.contains("\nUNIQUE-fault\n"), "{said}");
+	piece(&site, &stop).expect("it is stopped");
+	let said = goes_on(&site, Some("look")).expect("it goes on");
+	assert!(!said.contains("UNIQUE-fault"), "{said}");
+}

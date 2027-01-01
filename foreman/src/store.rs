@@ -278,7 +278,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 17] = [
+const UPGRADES: [&str; 18] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -610,6 +610,21 @@ WHERE ended_at IS NOT NULL AND told_at IS NULL
       AND landed_at IS NULL AND dropped_at IS NULL
       AND (flows.state = 'goes' OR flows.told_at IS NULL));
 PRAGMA user_version = 18;
+",
+	// The step that only mends with which a piece is to go on, and the one that it
+	// mends for, a line each. Whoever does not know this goes on with the steps
+	// alone.
+	//
+	// And when whoever coordinates heard what a run found. They did of those of a
+	// flow that they were told of.
+	"
+ALTER TABLE flows ADD COLUMN begins TEXT;
+ALTER TABLE flow_runs ADD COLUMN told_at INTEGER;
+UPDATE flow_runs SET told_at = ended_at
+WHERE ended_at IS NOT NULL AND EXISTS (SELECT 1 FROM flows
+  WHERE flows.project = flow_runs.project AND flows.piece = flow_runs.piece
+    AND flows.told_at >= flow_runs.ended_at);
+PRAGMA user_version = 19;
 ",
 ];
 

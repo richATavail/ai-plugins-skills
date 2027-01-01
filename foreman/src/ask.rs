@@ -921,27 +921,39 @@ impl Asking {
 				let id = id_of(&wanted(call.piece, "the piece")?)?;
 				let write = self.store.write()?;
 				piece::change(&write, &project, id, &given, now)?;
+				let steps = if given.kind.is_some() {
+					flow::after_change(&write, (&self.home, &project), id)?
+				} else {
+					String::new()
+				};
 				write.commit()?;
-				format!("{id} is changed{holding}")
+				format!("{id} is changed{steps}{holding}")
 			}
 			"go_on" => {
 				let id = id_of(&wanted(call.piece, "the piece")?)?;
 				let at = (&*self.home, &*project);
 				let task = call.task.as_deref();
 				let prompt = call.prompt.as_deref().unwrap_or_default();
+				flow::end_stop(&mut self.store, at, id, now)?;
 				let old = flow::outdated(self.store.read(), at, id)?;
 				let write = self.store.write()?;
-				let said = if let Some(task) = task
+				let (said, found) = if let Some(task) = task
 					&& flow::of(&write, &project, id)?.is_none()
 				{
-					flow::begin(&write, at, id, (task, prompt), now)?
+					let said =
+						flow::begin(&write, at, id, (task, prompt), now)?;
+					(said, String::new())
 				} else {
 					let from = (call.step.as_deref(), task);
-					flow::go_on(&write, at, id, from, &old, now)?
+					let old = (&*old, false);
+					let it = flow::go_on(&write, at, id, from, old, now)?;
+					(it.said, it.found)
 				};
 				write.commit()?;
-				self.first_step(id)?;
-				said
+				// What was found counts as heard, so it is said either way.
+				self.first_step(id)
+					.or_else(|why| refused(format!("{why}{found}")))?;
+				said + &found
 			}
 			"stop" => {
 				let id = id_of(&wanted(call.piece, "the piece")?)?;

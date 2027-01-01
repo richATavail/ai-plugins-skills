@@ -720,8 +720,13 @@ if_failed = "build"
   there. A worker still at one is not stopped.
 - **The session hears once how each worker of a step ended.** Mostly the one message at the end of the steps says it. Where that no longer
   comes, since the piece landed, was dropped or its steps were stopped by the session, it is told of each worker that ended without
-  `passed`, also of one whose finding was being mended or had been. So it is where the session has the piece go on past a step that did
-  not pass, before it heard of that.
+  `passed`, also of one whose finding was being mended or had been; of a review also what it left open. Where the session has the piece go
+  on past a step that did not pass, the answer to that says what was found there, unless the session has heard it. That goes for a check too.
+- **A stopped piece goes on by the steps that its kind has now.** So the session can give it another kind, or you can change the workflow:
+  what was done of the steps that stay counts. A piece that goes keeps the steps it began with until it is stopped.
+- **The session can have a stopped piece go on with any step,** also with one that only an `if_failed` names. That one gets what the step
+  found at which the piece stopped, and then the piece is judged again. So you can leave out the `if_failed` of a review where the session is
+  to see its findings first, and still have them mended by the step that is made for it.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
   what runs; Enter has it go on.
 - **It waits** while a usage limit is nearly used up or a budget is reached, and while a worker needs an answer from you. Then it goes on

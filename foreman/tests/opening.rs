@@ -157,6 +157,8 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		};
 		let seventeenth = "ALTER TABLE flow_runs DROP COLUMN began_tree;";
 		let eighteenth = "ALTER TABLE workers DROP COLUMN tasked_at;";
+		let nineteenth = "ALTER TABLE flow_runs DROP COLUMN told_at;
+			ALTER TABLE flows DROP COLUMN begins;";
 		let before = if version < 16 {
 			format!(
 				"{eighteenth} ALTER TABLE sessions DROP COLUMN waits_since; {own}
@@ -165,9 +167,9 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 				 {fifteenth} {fourteenth} {without}"
 			)
 		} else if version < 17 {
-			format!("{seventeenth} {eighteenth}")
+			format!("{seventeenth} {eighteenth} {nineteenth}")
 		} else {
-			eighteenth.to_owned()
+			format!("{eighteenth} {nineteenth}")
 		};
 		raw.execute_batch(&format!(
 			"{before}
@@ -324,7 +326,10 @@ fn old_workers_of_steps_count_as_told() {
 		// It was told more by hand after its step, and ended after that.
 		(7, None, "done", Some(8), Some(7), 1),
 	];
-	let mut script = "ALTER TABLE workers DROP COLUMN tasked_at;".to_owned();
+	let mut script = "ALTER TABLE workers DROP COLUMN tasked_at;
+		ALTER TABLE flow_runs DROP COLUMN told_at;
+		ALTER TABLE flows DROP COLUMN begins;"
+		.to_owned();
 	for (id, landed, state, told, ended, counts) in pieces {
 		let sql = |it: Option<i32>| {
 			it.map_or_else(|| "NULL".to_owned(), |it| it.to_string())
