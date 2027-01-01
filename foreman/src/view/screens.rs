@@ -3593,8 +3593,8 @@ pub(crate) fn names(screen: &Screen, code: KeyCode) -> bool {
 	every_key(screen).iter().any(is_it)
 }
 
-/// The window with all keys of a screen, in as many columns as it takes and
-/// there is room for. What is left out in a small window is counted.
+/// The window with all keys of a screen and this version, in as many columns as
+/// it takes and there is room for. What is left out in a small window is counted.
 fn keys_window(screen: &Screen, room: Room) -> Panel {
 	/// The columns between two keys.
 	const GAP: usize = 3;
@@ -3664,7 +3664,9 @@ fn keys_window(screen: &Screen, room: Room) -> Panel {
 			..bare("Esc close")
 		},
 	]));
-	panel("Keys here", Tag::Heading, "", rows)
+	// Whoever reports a fault looks for it here first.
+	let version = concat!("foreman ", env!("CARGO_PKG_VERSION"));
+	panel("Keys here", Tag::Heading, version, rows)
 }
 
 /// The columns between two keys of the foot.

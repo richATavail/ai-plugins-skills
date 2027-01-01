@@ -342,6 +342,7 @@ fn all_keys_of_a_screen_are_shown_over_it() {
 	let text = shown.see("Keys here");
 	shown.keep("keys-80");
 	for words in [
+		concat!("foreman ", env!("CARGO_PKG_VERSION")),
 		"m   ",
 		"next tab above",
 		"box beside",
