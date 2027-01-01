@@ -25,8 +25,8 @@ Whoever coordinates, and all words on who is at work, are as in the two parts be
 
 | Word | Meaning |
 | --- | --- |
-| **Event** | A fact that happened: something ended, stopped, landed, was answered. It stays true. |
-| **State** | A fact that holds for a time: silent, waits, stands still, a limit is nearly used up. Each time it begins anew it is another fact, and so is each further mark of something that grows. |
+| **Another fact** | Each time the same begins anew is a fact of its own: silent again, the next question of a worker, the next mark of something that grows. |
+| **Worker** | Here also a watched one. |
 | **Due** | A fact that somebody is to hear of, and has not received. |
 | **Received** | The host took the message over for that session, or the line stands in that chat. |
 | **To wake** | To begin a turn in a session that stands still. All that the session knows is read again for it, and is paid for. |
@@ -40,12 +40,14 @@ Whoever coordinates, and all words on who is at work, are as in the two parts be
 | --- | --- |
 | a piece, or a job, an agent or a worker for it | whoever coordinates that piece. Where no session does that hears, that is the person |
 | a job, an agent or a worker for no piece | the session that asked for it, or the one that took its work over. Where that one is over or unheard, the person |
-| a session itself: its context, its limit, its own timed note | that session |
-| the whole computer, the account, or foreman itself | the person, and each session that coordinates something where it says so below |
+| a plan, a release, a wave, or the main branch | the session that has the plan or the wave in hand. Where none that hears does, the person |
+| a session itself: its context, its limit | that session |
+| what a session had set itself for a time | that session, or the one that took its work over. Where that one is over or unheard, the person |
+| the whole computer, the account, or foreman itself | whom the table below names |
 
-A line for the person stands in the chat of that work. Is that one closed, it stands in the chat of the same project in which they wrote
-last; is none of that project open, in the next one that opens there. What is about the whole computer stands in the chat in which they
-wrote last, whatever its project. In the view each of these stands as waiting for the person from the beginning.
+A line for the person stands in the chat of that work. Is that one closed or unheard, it stands in the chat of the same project in which
+they wrote last; is none of that project open, in the next one that opens there. What is about the whole computer stands in the chat in
+which they wrote last, whatever its project. In the view each of these stands as waiting for the person from the beginning.
 
 ## The ways
 
@@ -68,9 +70,9 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | | Fact | How |
 | --- | --- | --- |
 | | **Work is over or stands still** | |
-| 1 | a piece is ready to merge | wakes |
+| 1 | all steps of a piece passed: it is ready to merge, or something of it is not committed (STP-8) | wakes |
 | 2 | a workflow stopped, with what was found; a check failed that no step of it speaks of; a result was put right later (STP-1) | wakes |
-| 3 | a step cannot begin or end, and nothing will change that by itself (FLD-6); somebody is at work in a folder that another holds (FLD-3) | wakes |
+| 3 | a step cannot begin or end, and nothing will change that by itself (FLD-6); somebody is at work in a folder that another holds (FLD-3), or for whose code a job still runs | wakes |
 | 4 | a workflow waits for what ends by itself: a usage limit, a budget, somebody at work in its folder | session: goes along. Person: a line, where it is a limit or a budget, with when it goes on |
 | 5 | jobs are over that were handed over, or that nobody waits for any more (TLD-5) | wakes |
 | 6 | a worker is over that no workflow speaks for, with what was kept for it and did not reach it (END-32) | wakes |
@@ -82,7 +84,7 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 11 | they wrote on a flag, or changed a release that is under way | wakes |
 | 12 | they answered what an earlier session had asked | wakes |
 | | **Time, limits, and the session itself** | |
-| 13 | the usage limit that cut the session off has started anew; or the time came that it had set itself | wakes |
+| 13 | the usage limit that cut the session off has started anew; or the time came for what it had set itself | wakes |
 | 14 | a usage limit is nearly used up | each session that coordinates: wakes where something of it is at work or not committed, else goes along |
 | 15 | the budget is reached | person: a line, with the amount and with what stands still for it. Each session that coordinates: goes along, without the amount |
 | 16 | the compaction that the session asked for is done, or was not done | wakes, with the state page where it was done. Could only the person do it: a line too |
@@ -93,15 +95,17 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 20 | a step was passed over, quick checks are missing, a job in the line is for old code | goes along, and not where the answer to a call said it already |
 | | **Only the person can do something** | |
 | 21 | a worker waits for their answer or permission | person: a line. Session: where the phone is switched on it is woken, to send it there; else goes along, as nothing to do for it |
-| 22 | a chat has to load foreman again, foreman has to be updated, or there is a mistake in the settings | person: a line |
-| 23 | foreman cannot look any more (TLD-12) | person: a line. Session: wakes |
+| 22 | a chat has to load foreman again | person: a line in that chat |
+| 23 | foreman has to be updated, there is a mistake in the settings, or the ledger or the reviews cannot be read | person: a line |
+| 24 | foreman cannot look any more (TLD-12) | person: a line. Session: wakes |
 
 ## Rules
 
 ### Facts and messages
 
-**TLD-1** A message is made when it can be given, from what holds at that moment. An event that is due is always said. A state that is due
-is said only while it holds: not of whom was silent and moves again, who waited and got an answer, or a job that waited and now runs.
+**TLD-1** A message is made when it can be given, from what holds at that moment. What no longer holds, or is settled since, whoever did it,
+is not said: who was silent and moves again, who waited and got an answer, a job that waited and now runs, a piece that was ready and has
+landed, a workflow that stopped and goes again.
 *Why:* a turn may last an hour. Words from its beginning are then false, and one of them may advise to stop what has begun since.
 
 **TLD-2** A fact stays due until the message with it was received. A chat that closes, is compacted or reloaded, or a program that breaks in
@@ -115,14 +119,15 @@ the one before had received, and besides it what is still due.
 
 **TLD-4** Of facts that belong together only the widest is told, and it holds what the narrower ones add: the workflow speaks for its steps,
 with their workers and jobs; the worker or agent for the jobs it ran and reported on. This is decided in one place for all of them. While a
-workflow goes, only it speaks of its piece, besides what the person did and numbers 3 and 7; all else on that piece stays due until the
-workflow is over or stops, and then goes by TLD-1.
+workflow goes, the numbers 5, 6 and 20 on its piece stay due until it is over or stops, whatever TLD-5 says, and then go by TLD-1.
+Everything else is told as ever: above all that a worker of a step waits for the person.
 *Why:* two messages on one thing ask for two things to be done, and whoever is told of a single result acts on it, which would be a second
 hand in the folder.
 
-**TLD-5** Jobs that were handed over for one piece are told of together, once none of them goes on; but one that did not pass, at once. Any
-other job is told of when nobody waits for it any more: whoever ran it is over and said nothing of it, or has not asked for the result for
-the time *asking*. Not told of are a job that a reviewer ran, and one that passed after its piece had landed.
+**TLD-5** Jobs that were handed over for one piece are told of together, once each is over or has been not known for the time *silence*; but
+one that did not pass, at once. Any other job is told of when nobody waits for it any more: whoever ran it is over and said nothing of it,
+or has not asked for the result for the time *asking*. Not told of are a job that a reviewer ran, and one that passed after its piece had
+landed.
 *Why:* three that passed need one answer and not three. But the failed quick check makes the two hours of the full one worthless, and who
 hears of it at once can stop that.
 
@@ -170,7 +175,8 @@ look anew just then, it says as of when it is so.
 
 **TLD-14** A message has a greatest length, and so has each part of it that is of others; such a part is shortened, and then says so and
 where the whole stands. What foreman itself says of a fact is not shortened. Facts that no longer fit stay due and come with the next
-message. Texts that stand whole in another of the same message are given once. The state page is no message, and has limits of its own.
+message. Does one fact alone not fit, its parts of others are shortened further, all alike, and in the end only named with where they stand.
+Texts that stand whole in another of the same message are given once. The state page is no message, and has limits of its own.
 *Why:* nobody asked for it, so it must not fill the context of the one who reads it. Two notes of 2,000 words that were nearly the same were
 once read in full, one after the other.
 
@@ -193,7 +199,7 @@ Times count only while the computer is awake.
 | --- | --- | --- |
 | **Cannot look**, before it is said | 1 minute | foreman |
 | **Asking:** whoever ran a job may still ask for its result | 5 minutes | foreman |
-| **One message**, all together | 16,000 characters, about 2,500 words | the person |
+| **One message**, all together | 16,000 characters, about 2,500 words | the person, not below 4,000 |
 | **One part of others** in it | 4,000 characters | the person |
 
 ## Not proven yet
