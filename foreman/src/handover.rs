@@ -484,7 +484,7 @@ fn settle(write: &Connection, ids: &[i64], now: Moment) -> Result<()> {
 /// What a session is told of the jobs handed over in its work: that somebody
 /// works in a folder that such a job still reads; and one message for each
 /// piece or wave, once none of its handed jobs is under way, with one more on
-/// those that the session ordered itself.
+/// those that the session ordered itself. What it had stopped is in neither.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -515,14 +515,21 @@ pub fn news(
 	// All on a piece is told at once, so what waits for one that still runs is
 	// not looked into at each look: that may take long.
 	let mut held: Vec<Subject> = Vec::new();
+	let mut idle = Vec::new();
 	for it in all.iter().filter(|it| !it.notes.is_empty()) {
-		if job::find(write, it.job)?.ended_at.is_none() {
+		let job = job::find(write, it.job)?;
+		if job.ended_at.is_none() {
 			held.push(it.subject.clone());
+			continue;
+		}
+		let ran = it.worker(write, project)?;
+		let own = ran.as_ref().filter(|it| it.session == session);
+		if is_known_there(session, (it, &job), own) {
+			idle.push(it.id);
 		}
 	}
 	let mut transcripts = Transcripts::default();
 	let mut nobodys = Vec::new();
-	let mut idle = Vec::new();
 	for it in all.iter_mut().filter(|it| it.notes.is_empty()) {
 		let job = job::find(write, it.job)?;
 		let ran = it.worker(write, project)?;
@@ -547,7 +554,10 @@ pub fn news(
 		}
 	}
 	settle(write, &idle, now)?;
-	all.retain(|it| !it.notes.is_empty() || nobodys.contains(&it.id));
+	all.retain(|it| {
+		!idle.contains(&it.id)
+			&& (!it.notes.is_empty() || nobodys.contains(&it.id))
+	});
 	let mut news = Vec::new();
 	let mut over = Vec::new();
 	let mut done: Vec<&Subject> = Vec::new();
@@ -592,12 +602,28 @@ pub fn news(
 	Ok((news, over))
 }
 
+/// Whether this session or `own`, its worker that ran the job, had it stopped:
+/// then that is known there, and word of it would only wake the session for
+/// what it did itself, with notes or without. One that ended by itself before
+/// the stop reached it was not stopped, and what came of it is news: so this is
+/// to be asked once it is over, for who asked is written before that.
+fn is_known_there(
+	session: &str,
+	(it, job): (&Handed, &job::Job),
+	own: Option<&Worker>,
+) -> bool {
+	job.ended_by == Some(EndedBy::Session)
+		&& it.stopped_by.as_deref().is_some_and(|by| {
+			by == session || own.is_some() && it.session.as_deref() == Some(by)
+		})
+}
+
 /// Whether nothing can follow from a job that nobody left notes for, so that
 /// word of it would only have an agent started for nothing. What a reviewer ran
-/// went into its findings. What this session or `own`, its worker that ran the
-/// job, had stopped is known there, where it did not end by itself before that.
-/// And once the piece landed, only what did not go as it should still matters:
-/// also from before that, for it may have been held back until then.
+/// went into its findings. What the session or its worker stopped [is
+/// known there](is_known_there). And once the piece landed, only what did not go
+/// as it should still matters: also from before that, for it may have been held
+/// back until then.
 fn is_settled(
 	read: &Connection,
 	(project, session): (&str, &str),
@@ -607,12 +633,9 @@ fn is_settled(
 	if job.ended_at.is_none() {
 		return Ok(false);
 	}
-	let is_stopped = job.ended_by == Some(EndedBy::Session);
-	let is_known_there = is_stopped
-		&& it.stopped_by.as_deref().is_some_and(|by| {
-			by == session || own.is_some() && it.session.as_deref() == Some(by)
-		});
-	if reviews::is_in_copy(Path::new(&job.folder)) || is_known_there {
+	if reviews::is_in_copy(Path::new(&job.folder))
+		|| is_known_there(session, (it, job), own)
+	{
 		return Ok(true);
 	}
 	let landed = match &it.subject {
@@ -959,6 +982,21 @@ fn own_words(its: &[(&Handed, job::Job)]) -> String {
 	)
 }
 
+/// Whether the notes of one stand whole in those of another that is shown, so
+/// that they would only be read twice: a file of notes is often handed over
+/// again with lines added. Of equal ones the first is shown. Nothing is guessed:
+/// notes that differ in their middle stand in no others.
+fn stands_in_another(it: &Handed, shown: &[&Handed]) -> bool {
+	// The white space at their ends went as they were read.
+	shown.iter().any(|other| {
+		if other.notes == it.notes {
+			other.id < it.id
+		} else {
+			other.notes.contains(&it.notes)
+		}
+	})
+}
+
 /// The message on jobs that are over, with who is to go on.
 ///
 /// # Errors
@@ -1020,7 +1058,12 @@ fn words(
 	} else {
 		"\n"
 	};
-	let mut seen: Vec<&str> = Vec::new();
+	let shown: Vec<&Handed> = its
+		.iter()
+		.filter(|(it, _)| !it.notes.is_empty())
+		.filter(|(it, job)| !it.only_failed || wants_a_look(job))
+		.map(|(it, _)| *it)
+		.collect();
 	for (it, job) in its {
 		if it.notes.is_empty() {
 			text += &format!(
@@ -1030,11 +1073,11 @@ fn words(
 			);
 			continue;
 		}
-		if (it.only_failed && !wants_a_look(job)) || seen.contains(&&*it.notes)
+		if !shown.iter().any(|one| one.id == it.id)
+			|| stands_in_another(it, &shown)
 		{
 			continue;
 		}
-		seen.push(&it.notes);
 		text += &format!("\n{}.\nNotes:\n{}\n", it.code, it.notes);
 	}
 	Ok(text)

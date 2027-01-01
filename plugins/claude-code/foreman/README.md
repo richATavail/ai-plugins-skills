@@ -540,7 +540,9 @@ script and not into it: the script would take the 75 for a failure. `watch_secon
 wait to the end.
 
 foreman does a job that was handed over by itself, in the same line and with the same limits, also when Claude Code is closed. You can stop it in the view.
-The coordinating session gets one message once all that was handed over for a piece is done. It says too when the result counts for
+The coordinating session gets one message once all that was handed over for a piece is done. What it stopped itself, or what the worker that ran it
+stopped, is left out of that, as with jobs without notes, and its notes stay with the piece: `foreman notes W-12 --agents`. Notes that stand whole in
+others of the same message are shown only there. The message says too when the result counts for
 no code, as when files changed meanwhile, and comes again until the session has it. An agent in the middle of writing should
 rather wait: a fresh one would have to read everything again.
 
