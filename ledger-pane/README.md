@@ -143,7 +143,7 @@ until you close it.
   used last. With none open, the next one there. The field and each question say who gets it, and
   whether that chat works now; Tab in the field changes the topic.
 - **Not a session in the background** (`claude --bg`) that you have not come to, such as a worker that another chat started:
-  it gets questions only once you have typed something in it, written to it from your phone or from Slack, opened it in
+  it gets questions only once you have typed something in it or recalled an earlier message there, written to it from your phone or from Slack, opened it in
   an app, or answered a question that Claude put to you there, and cannot answer one before.
   The answer to a decision that such a session asked still goes to it.
 - **To write to one chat,** pick that chat in [foreman's view](../plugins/claude-code/foreman/README.md#several-chats-in-one-project)

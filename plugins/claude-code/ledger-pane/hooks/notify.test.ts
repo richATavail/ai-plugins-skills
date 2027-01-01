@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { DecisionItem } from '../types'
-import { GAP_MS, WAIT_MS, askText, isDue, isFromPerson, answerWords, isOurs, isWaiting, notificationsIn, notificationsWords, pushText, readSteps, sentBy, stepsWords, wakeText } from './notify.ts'
+import { GAP_MS, WAIT_MS, askText, isDue, isFromPerson, answerWords, isOurs, isSendableBy, isWaiting, notificationsIn, notificationsWords, pushText, readSteps, sentBy, stepsWords, wakeText } from './notify.ts'
 
 /** An open decision with this question. */
 const decision = (title: string, overrides: Partial<DecisionItem> = {}): DecisionItem =>
@@ -89,4 +89,11 @@ test('it is tried again only where the person is at the terminal', () => {
   expect(sentBy({ result: { pushSent: false, localSent: true } })).toBe('sent')
   expect(sentBy({ result: { pushSent: false, disabledReason: 'user_present' } })).toBe('later')
   for (const other of [{ result: { disabledReason: 'config_off' } }, { result: { disabledReason: 'no_transport' } }, { deny: 'no' }, null]) expect(sentBy(other)).toBe('never')
+})
+
+// A rule or a single refusal says nothing of the next call.
+test('whether one can be sent here is taken only from an answer that shows it', () => {
+  expect(isSendableBy({ result: { pushSent: true } })).toBe(true)
+  for (const disabledReason of ['config_off', 'no_transport']) expect(isSendableBy({ result: { pushSent: false, disabledReason } })).toBe(false)
+  for (const other of [{ result: { pushSent: false, disabledReason: 'user_present' } }, { result: { pushSent: false } }, { deny: 'no' }, null]) expect(isSendableBy(other)).toBeNull()
 })

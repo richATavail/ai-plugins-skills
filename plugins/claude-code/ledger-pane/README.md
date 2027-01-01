@@ -364,7 +364,7 @@ for Claude and no part of the answer. If the decision was reworded after it was 
 nothing is recorded by itself: Claude looks at what you were shown, and asks you again where that is not clear.
 
 `/ledger decisions all` prints those of the whole project. Claude reads nothing of what is printed, so it costs no usage; your answer
-is a message like any other. While Claude works, the command waits for the end of its turn. It works in the terminal too.
+is a message like any other. What a script or an agent starts a session with (`claude -p`) is never taken for your answer. While Claude works, the command waits for the end of its turn. It works in the terminal too.
 
 #### Being told on your phone
 
@@ -374,6 +374,8 @@ and, in Claude Code's `/config`, "Push when Claude decides". Without Remote Cont
 - Claude is asked to send it as it records the decision. If it did not, and a minute later the decision still waits and you wrote nothing
   in the chat since, Claude is woken for it, once, also in the middle of its work. If it does not send it then either, it is let go.
   A session in the background (`claude --bg`) does the same, but `claude -p` tells you of nothing.
+- Once Claude Code has answered that it can send none, as with that setting off, Claude is not asked for the next ones. When one can go
+  out again, Claude is woken for it, and asked from then on.
 - While you are at the terminal none is sent, and Claude is not woken. If you leave without an answer, it is woken for it then. Claude
   Code goes by whether the chat's window has the focus, so click on another window before you go. If you come back after Claude was
   woken and before it sends the notification, none is sent, and you are not told of that decision again once you leave.
@@ -408,7 +410,7 @@ along with the next message in the chat, or once the chat has been idle for two 
 after a compaction and in another session too. A question that begins with `!` goes to it at once, also while it works.
 
 A session in the background (`claude --bg`, or one you sent there with `/bg`) gets no question until you have come to it: typed
-something in its prompt, written to it from your phone or from Slack, opened it in an app, or answered in its pane or a question that
+something in its prompt or recalled an earlier message there, written to it from your phone or from Slack, opened it in an app, or answered in its pane or a question that
 Claude put to you there. Until then it cannot answer one either, and nothing it is told counts as your answer to a decision.
 So what you write reaches a chat that you use, and not a worker that another chat or program
 started; where none is open, it waits. A session you have typed in counts as yours until it ends, also after a `/clear`, and may then
