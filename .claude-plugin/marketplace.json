@@ -33,8 +33,8 @@
       "description": "Keeps the decisions Claude asks you for, and your tickets from any tracker, across sessions: in a pane beside the chat and in any terminal.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.15.2/ledger-pane.zip",
-        "sha256": "0d6e7ed76c5e69c66a3404318137aec419663d80b0192a55064d56a93afb2c2c"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.15.3/ledger-pane.zip",
+        "sha256": "07009b6f492965a6d46f71150952f15c7441dd8d8d6a77ade166f98ff84c7ebe"
       }
     }
   ]
