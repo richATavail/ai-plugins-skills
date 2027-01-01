@@ -903,6 +903,77 @@ fn the_cores_that_a_job_had_are_measured() {
 	assert_eq!(jobs[1].cores, foreman::line::cores_of(cpu, ran));
 }
 
+/// A shell line that starts 200 programs one after another, each busy for some
+/// milliseconds and so mostly gone between two looks, and then prints what the
+/// shell knows of their time.
+#[cfg(unix)]
+const MANY_SHORT: &str = "i=0; while [ $i -lt 200 ]; do sh -c 'n=0; \
+	while [ $n -lt 8000 ]; do n=$((n+1)); done'; i=$((i+1)); done; times";
+
+/// What each `times` in a log said, in milliseconds: the time of the shell's
+/// own, and that of its children.
+#[cfg(unix)]
+fn times_in(log: &Path) -> Vec<(u64, u64)> {
+	let both = |line: &str| {
+		let mut words = line.split(' ').map(|word| {
+			let (minutes, seconds) = word.strip_suffix('s')?.split_once('m')?;
+			let minutes: f64 = minutes.parse().ok()?;
+			let seconds: f64 = seconds.parse().ok()?;
+			Some(Duration::from_secs_f64(minutes * 60.0 + seconds))
+		});
+		let (user, system) = (words.next()??, words.next()??);
+		u64::try_from((user + system).as_millis()).ok()
+	};
+	let text = fs::read_to_string(log).expect("it is there");
+	let lines: Vec<u64> = text.lines().filter_map(both).collect();
+	let pairs = lines.as_chunks::<2>().0.iter();
+	pairs.map(|&[own, children]| (own, children)).collect()
+}
+
+/// A program that comes and goes between two looks is in none of them, and a
+/// job of many such, such as a test suite, would count with hardly a core.
+#[cfg(unix)]
+#[test]
+fn programs_too_short_to_be_seen_count_with_the_cores_they_had() {
+	let yard = Yard::new();
+	let words = [
+		"--piece", "W-01", "--as", "build", "--", "sh", "-c", MANY_SHORT,
+	];
+	let (code, text) = done(&mut yard.runner(&yard.tree, "", &words));
+	assert_eq!(code, 0, "{text}");
+	let jobs = yard.jobs();
+	let said = times_in(Path::new(jobs[0].log.as_deref().expect("it has one")));
+	let [(_, children)] = said[..] else {
+		panic!("`times` was said once: {said:?}");
+	};
+	// Less would prove nothing. The shell's figure and not the time that
+	// passed, since a busy computer gives a job less.
+	assert!(children >= 500, "only {children} ms");
+	let cpu = jobs[0].cpu_ms;
+	assert!(cpu >= children * 9 / 10, "{cpu} ms of {children} ms");
+}
+
+/// Each command of a job has its time once: none is lost when the next begins,
+/// and none counts twice.
+#[cfg(unix)]
+#[test]
+fn two_commands_of_a_job_are_added_up_once() {
+	let yard = Yard::new();
+	let lines = format!("{MANY_SHORT}\n{MANY_SHORT}\n");
+	fs::write(yard.ground.folder.join("two.txt"), lines).expect("written");
+	let words = ["--piece", "W-01", "--as", "build", "--each", "../two.txt"];
+	let (code, text) = done(&mut yard.runner(&yard.tree, "", &words));
+	assert_eq!(code, 0, "{text}");
+	let jobs = yard.jobs();
+	let said = times_in(Path::new(jobs[0].log.as_deref().expect("it has one")));
+	assert_eq!(said.len(), 2, "{said:?}");
+	let children: u64 = said.iter().map(|it| it.1).sum();
+	let all: u64 = said.iter().map(|it| it.0 + it.1).sum();
+	let cpu = jobs[0].cpu_ms;
+	assert!(cpu >= children * 9 / 10, "{cpu} ms of {children} ms");
+	assert!(cpu <= all * 11 / 10, "{cpu} ms of {all} ms");
+}
+
 /// Writes the person's share of memory.
 fn share(yard: &Yard, gb: u32) {
 	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
