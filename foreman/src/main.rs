@@ -101,9 +101,10 @@ its exit code; 124 at its time limit, and 137 at its memory limit. An agent gets
 75 after 4 minutes where the job is not over: it goes on by itself, and the agent
 hands it over or waits on. That is no result; for a command that itself ends with
 75 it gives 1. Without
---piece and --wave it is for the open piece whose code is in the folder that
-foreman is started in, or, in a reviewer's copy, for what the review is of. That
-the command itself changes into another folder does not count.
+--piece and --wave it is for the open piece whose worktree foreman is started in,
+or, in a reviewer's copy, for what the review is of. That the command itself
+changes into another folder does not count. Anywhere else it is for no piece, and
+says so: it runs, counts for no step, and cannot be handed over.
   --as build|quick|full|system|break|measure
                     or a step of your own from the settings that a job does
   --part <name>     which part of the quick or the full checks it is, by the

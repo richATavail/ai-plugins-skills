@@ -2,6 +2,10 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.4**
+
+- **A job that names no piece is for a piece only in that piece's worktree.** Anywhere else, such as in the main checkout, it runs for no piece and says so. Until now foreman took a piece whose code looked the same, so that a job could be refused for a piece that nobody named, or be counted for it. If you run jobs for a piece in a clone or another folder, give `--piece`. `foreman note` goes by the same rule.
+
 **New in 0.14.3**
 
 - **On a Mac with a sixth or more of its memory free, no job is stopped any more because the computer is short of it.** macOS may go on warning for minutes after a large program has ended, and that alone stopped jobs. Now one is stopped only when less than a sixth is free, and macOS has also warned for ten seconds or calls it critical. While it is so short no other job begins, whatever `wait_minutes` says. The limit of each job, and that of all together, are the same as before.

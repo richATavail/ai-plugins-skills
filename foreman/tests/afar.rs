@@ -1142,6 +1142,49 @@ fn a_computer_is_tried_without_a_piece() {
 	}
 }
 
+/// A job for no piece goes there and comes back too, also where its runner here
+/// was gone meanwhile.
+#[test]
+fn a_job_for_no_piece_runs_there_and_is_found_again() {
+	let yard = Yard::new();
+	let root = yard.ground.root.clone();
+	let line = format!(
+		"touch {}; while [ ! -e {} ]; do sleep 0.1; done; cat first.txt",
+		yard.mark("began").display(),
+		yard.mark("go").display()
+	);
+	let words = [
+		"run", "--as", "build", "--on", "pc", "--", "sh", "-c", &line,
+	];
+	let mut child = yard.foreman(&root, &words).spawn().expect("it starts");
+	until("it began", || yard.mark("began").exists());
+	let runner = yard.jobs()[0].runner.clone().expect("it has one");
+	let watcher = child.id().to_string();
+	let pid = runner.split(':').next().expect("it is a number");
+	for words in [["-STOP", &watcher], ["-9", pid], ["-9", &watcher]] {
+		let sent = Command::new("kill").args(words).status();
+		assert!(sent.is_ok_and(|it| it.success()));
+	}
+	child.wait().expect("it ends");
+	let wait = yard.foreman(&root, &["wait", "1"]).spawn().expect("starts");
+	until("another runner has it", || {
+		yard.jobs()[0].runner.as_ref() != Some(&runner)
+	});
+	fs::write(yard.mark("go"), "").expect("it is written");
+	let (code, text) = ends(wait);
+	assert_eq!(code, 0, "{text}");
+	assert!(text.contains("foreman: build on pc passed"), "{text}");
+	let job = &yard.jobs()[0];
+	assert_eq!((&job.subject, job.exit), (&None, Some(0)), "{job:?}");
+	assert!(yard.log(0).ends_with("1\n"), "{}", yard.log(0));
+	// What it is for is told there in words.
+	let of: String = yard
+		.far_record()
+		.query_row("SELECT wave FROM jobs", [], |row| row.get(0))
+		.expect("it reads");
+	assert_eq!(of, "no piece");
+}
+
 /// Several commands are one job there, and those that failed are named.
 #[test]
 fn a_list_of_commands_runs_there() {

@@ -440,28 +440,40 @@ fn not_yet(
 	} else {
 		", and still goes on by itself."
 	};
+	let title = line(&job.title());
+	let after = lasting(most.as_secs());
+	let head = format!(
+		"foreman: job {id}, {title}, {how}{goes_on} This is no result, and the \
+		 exit code {NOT_OVER} says so. Do not run it again."
+	);
+	// Nobody coordinates it, so nobody would be given notes or its end.
+	if job.subject.is_none() {
+		return Ok(format!(
+			"{head}\nIt is for no piece, and nobody else hears of its end: \
+			 foreman wait {id} gives the result, or comes back like this after \
+			 {after}. Call it again then. Take the result from there and not \
+			 from its log: foreman cannot see who reads a log."
+		));
+	}
 	Ok(format!(
-		"foreman: job {id}, {}, {how}{goes_on} This is no \
-		 result, and the exit code {NOT_OVER} says so. Do not run it again.\n\
+		"{head}\n\
 		 - An agent that can end now does: write what the job is for, what \
 		 counts as passed and what comes next into a file, run foreman hand \
 		 {id} --then <file>, or --if-failed <file> where nothing follows if it \
 		 passes, and end with your report.\n\
 		 - Whoever needs the result to go on, as a reviewer does: foreman wait \
-		 {id}, which gives it, or comes back like this after {}. Call it \
+		 {id}, which gives it, or comes back like this after {after}. Call it \
 		 again then. Take the result from there and not from its log: foreman \
 		 cannot see who reads a log.\n\
 		 - Who coordinates goes on with other work or ends the turn, and is \
 		 told once job {id} is over, unless somebody has asked for the result \
-		 by then.",
-		line(&job.title()),
-		lasting(most.as_secs())
+		 by then."
 	))
 }
 
-/// Lets go of a job that is not over: it goes on by itself, and who coordinates
-/// is told of its end unless somebody asks for the result. Says whether it is
-/// let go: it may be over by now.
+/// Lets go of a job that is not over: it goes on by itself, and whoever
+/// coordinates what it is for is told of its end unless somebody asks for the
+/// result. Says whether it is let go: it may be over by now.
 fn let_go(store: &mut Store, id: i64, is_own: bool) -> Result<bool> {
 	let write = store.write()?;
 	let job = job::find(&write, id)?;

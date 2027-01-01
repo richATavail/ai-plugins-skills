@@ -540,8 +540,12 @@ The coordinating session gets one message once all that was handed over for a pi
 no code, as when files changed meanwhile, and comes again until the session has it. An agent in the middle of writing should
 rather wait: a fresh one would have to read everything again.
 
+**Without `--piece` and `--wave`** a job is for the open piece whose worktree it is started in. Anywhere else, such as in the main checkout, in a
+clone or in a second folder with the same commit, it is for no piece, and one line says so. It runs and has its result like any other, but it
+counts for no step and cannot be handed over, since nobody coordinates it.
+
 **Reviewers** build in a copy and don't know the piece. Without `--piece` and `--wave`, a job there is for what the
-review is of, and elsewhere for the open piece whose code is in the folder. Among the piece's jobs it is
+review is of, as adversarial-review has it, or else for no piece. Among the piece's jobs it is
 named `review's build`. The reviewer has to be in the copy when it starts foreman; a script that goes there by itself is not enough. So one
 line does for all in the `[[building]]` settings of adversarial-review:
 
@@ -1219,7 +1223,7 @@ thinks. Their reports are not kept as notes either, so a second reviewer does no
 
 | Command | |
 |---|---|
-| `foreman note <text>`, `foreman note --file <file>` | Keeps a status on the piece whose code is in this folder, or with `--piece W-12` on that one. At most 24 KB |
+| `foreman note <text>`, `foreman note --file <file>` | Keeps a status on the piece whose worktree this is, or with `--piece W-12` on that one. Anywhere else it is refused without `--piece` or `--wave`. At most 24 KB |
 | `foreman notes W-12 --agents` | Prints all notes on a piece or a wave, the newest last |
 
 So that agents are not refused, you can allow both in Claude Code's permissions. Neither runs another program:

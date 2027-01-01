@@ -1226,42 +1226,123 @@ fn a_fresh_agent_is_asked_for_only_if_it_failed() {
 	assert_eq!(yard.jobs().len(), 2);
 }
 
-/// A reviewer builds in a copy, and does not know for which piece.
+/// What a job is for where nobody says so: the piece whose worktree the folder
+/// is, and no other, however alike the code is.
 #[test]
-fn a_job_that_names_no_piece_is_for_the_one_whose_code_it_has() {
+fn a_job_that_names_no_piece_is_for_that_of_its_worktree() {
 	let yard = Yard::new();
 	let run = |folder: &Path| {
 		let words = ["--as", "build", "--", "git", "status"];
-		let ran = yard.runner(folder, "", &words).output().expect("it runs");
-		let said = String::from_utf8_lossy(&ran.stderr).into_owned()
-			+ &String::from_utf8_lossy(&ran.stdout);
-		(ran.status.code(), said)
+		let (code, said) = done(&mut yard.runner(folder, "", &words));
+		assert_eq!(code, 0, "{said}");
+		let last = yard.jobs().pop().expect("it is there");
+		(last.subject.map(|it| it.to_string()), said)
 	};
-	common::commit(&yard.tree, "own.txt", "1");
-	assert_eq!(run(&yard.tree).0, Some(0));
-	// A clone at its commit, as adversarial-review makes one.
+	let within = yard.tree.join("within");
+	fs::create_dir(&within).expect("it is made");
+	for folder in [&yard.tree, &within] {
+		let (of, said) = run(folder);
+		assert_eq!(of.as_deref(), Some("W-01"), "{said}");
+		assert!(!said.contains("is for no piece"), "{said}");
+	}
+	// A clone at its commit has its code, and is not where it is worked on.
 	let copy = yard.ground.folder.join("a copy");
 	let copy_words = copy.to_str().expect("it is text");
 	let root = yard.ground.project();
-	common::git(&yard.ground.folder, &["clone", "-q", &root, copy_words]);
-	common::git(&copy, &["checkout", "-q", "origin/side"]);
-	assert_eq!(run(&copy).0, Some(0), "{}", run(&copy).1);
-	assert!(yard.jobs().iter().all(|job| {
-		job.subject.as_ref().map(ToString::to_string).as_deref() == Some("W-01")
-	}));
-	// The main branch's code is no piece's.
-	let (code, said) = run(&yard.ground.root);
-	assert_eq!(code, Some(2), "{said}");
-	assert!(said.contains("no open piece has the code"), "{said}");
-	// Whoever gave it learns where that was, and that a command which changes
-	// into the right folder does not help.
-	let main = foreman::project::real(&yard.ground.root).expect("it is there");
-	assert!(said.contains(&main), "{said}");
-	assert!(said.contains("a reviewer in the review's copy"), "{said}");
-	assert!(
-		said.contains("goes there by itself is not enough"),
-		"{said}"
+	git(&yard.ground.folder, &["clone", "-q", &root, copy_words]);
+	git(&copy, &["checkout", "-q", "origin/side"]);
+	for folder in [&copy, &yard.ground.root] {
+		let (of, said) = run(folder);
+		assert_eq!(of, None, "{said}");
+		assert!(said.contains("is for no piece"), "{said}");
+		assert!(said.contains("--piece"), "{said}");
+		assert!(said.contains("build passed"), "{said}");
+	}
+	let own = foreman::project::of(&copy).expect("it is a project");
+	assert_eq!(yard.jobs()[2].project, own);
+	// Two pieces of one folder: the one whose branch is checked out there.
+	let second = ["switch", "-q", "-c", "second"];
+	git(&yard.tree, &second);
+	yard.tool(
+		"piece",
+		json!({"action": "start", "name": "Second", "worktree": yard.tree}),
 	);
+	let pieces = "SELECT COUNT(DISTINCT worktree) FROM pieces";
+	let store = yard.ground.store();
+	let folders: i64 = store
+		.read()
+		.query_row(pieces, [], |row| row.get(0))
+		.expect("it counts");
+	assert_eq!(folders, 1, "both have this folder");
+	assert_eq!(run(&yard.tree).0.as_deref(), Some("W-02"));
+	git(&yard.tree, &["switch", "-q", "side"]);
+	assert_eq!(run(&yard.tree).0.as_deref(), Some("W-01"));
+	git(&yard.tree, &["switch", "-q", "--detach"]);
+	assert_eq!(run(&yard.tree).0, None);
+	// That of one that is finished is nobody's.
+	yard.sql("UPDATE pieces SET dropped_at = 1, dropped_why = 'x'");
+	git(&yard.tree, &["switch", "-q", "side"]);
+	assert_eq!(run(&yard.tree).0, None);
+}
+
+/// A piece without a commit has the code of the main branch: a job there is not
+/// its, and is not refused for it. However many such pieces there are.
+#[test]
+fn a_job_in_the_main_checkout_is_not_for_a_piece_without_a_commit() {
+	let yard = Yard::new();
+	for name in ["fresh", "other"] {
+		let tree = yard.ground.worktree(name);
+		yard.tool(
+			"piece",
+			json!({"action": "start", "name": name, "worktree": tree}),
+		);
+		fs::write(tree.join("new.txt"), name).expect("it is written");
+		for kind in ["quick", "measure"] {
+			let words = ["--as", kind, "--", "git", "--version"];
+			let root = &yard.ground.root;
+			let (code, said) = done(&mut yard.runner(root, "", &words));
+			assert_eq!(code, 0, "{said}");
+			assert!(!said.contains("W-0"), "{said}");
+		}
+	}
+	let jobs = yard.jobs();
+	assert_eq!(jobs.len(), 4);
+	assert!(jobs.iter().all(|it| it.subject.is_none()));
+	let page = yard.tool("state", json!({"piece": "W-02"}));
+	assert!(!page.contains("quick checks: passed"), "{page}");
+	assert!(!page.contains("measurement:"), "{page}");
+}
+
+/// Nobody coordinates a job for no piece: its notes would reach nobody, so they
+/// are refused, and who is let go of it is not told that somebody is.
+#[test]
+fn a_job_for_no_piece_is_handed_to_nobody() {
+	let yard = Yard::new();
+	watch_for(&yard, 1);
+	let root = yard.ground.root.clone();
+	fs::write(yard.ground.folder.join("notes.md"), "Judge it.").expect("so");
+	for how in ["--then", "--if-failed"] {
+		let words = ["--as", "build", how, "../notes.md", "--", "git", "log"];
+		let (code, said) = done(&mut yard.runner(&root, "", &words));
+		assert_eq!(code, 2, "{said}");
+		assert!(said.contains("--piece"), "{said}");
+	}
+	assert!(yard.jobs().is_empty(), "nothing ran");
+	let act = "stay for none";
+	let naughty = naughty_words();
+	let mut words = vec!["--as", "measure", "--"];
+	words.extend(naughty.iter().map(String::as_str));
+	let mut run = yard.runner(&root, act, &words);
+	let (code, said) = done(run.env("CLAUDECODE", "1"));
+	assert!(code == 75 && said.contains("foreman wait 1"), "{said}");
+	assert!(!said.contains("foreman hand"), "{said}");
+	assert!(!said.contains("is told"), "{said}");
+	let (code, said) = yard.by_agent(&["hand", "1", "--then", "../notes.md"]);
+	assert_eq!(code, 2, "{said}");
+	assert!(said.contains("no piece"), "{said}");
+	assert!(still_there(act) > 0, "it goes on");
+	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 1");
+	assert!(is_gone(act));
 }
 
 /// adversarial-review's copies are plain folders in no repository, with the
@@ -1332,13 +1413,12 @@ fn a_job_in_a_reviewers_copy_is_for_what_is_reviewed() {
 	assert_eq!(run(&yard.tree, &["--piece", "W-1"]).0, Some(0));
 	let last = yard.jobs().pop().expect("it is there");
 	assert_eq!(last.title(), "build, W-01");
-	// One of something else is for no piece, and it says of which review.
+	// One of something else is for no piece, and runs all the same.
 	let (code, said) = run(&copy("r-else"), &[]);
-	assert_eq!(code, Some(2));
-	assert!(
-		said.contains("r-else") && said.contains("--piece"),
-		"{said}"
-	);
+	assert_eq!(code, Some(0), "{said}");
+	assert!(said.contains("is for no piece"), "{said}");
+	let last = yard.jobs().pop().expect("it is there");
+	assert_eq!((last.subject, last.project), (None, root));
 }
 
 #[test]
@@ -2409,6 +2489,15 @@ fn an_agent_keeps_a_note_on_its_piece() {
 	fs::write(yard.ground.folder.join("n.md"), "From a file.").expect("made");
 	let file = ["--piece", "W-01", "--file", "../n.md"];
 	assert!(note(&yard.ground.root, &file, "").0);
+	// The main checkout is no piece's, whatever has the same code: there it has
+	// to be named.
+	yard.tool(
+		"piece",
+		json!({"action": "start", "name": "Fresh",
+			"worktree": yard.ground.worktree("fresh")}),
+	);
+	let (is_kept, text) = note(&yard.ground.root, &["On", "what?"], "");
+	assert!(!is_kept && text.contains("--piece"), "{text}");
 	for (words, comes_in, why) in [
 		(&[][..], " \n", "is empty"),
 		(&["--file", "gone.md"], "", "cannot be read"),

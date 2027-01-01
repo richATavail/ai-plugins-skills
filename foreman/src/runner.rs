@@ -274,8 +274,9 @@ struct Running {
 struct Plan {
 	/// The project.
 	project: String,
-	/// What it is for.
-	subject: Subject,
+	/// What it is for; `None` where nobody named a piece or a wave, and it runs in
+	/// the worktree of none.
+	subject: Option<Subject>,
 	/// Which kind of job.
 	kind: JobKind,
 	/// Which part of the checks it is, or the own step that it is.
@@ -300,29 +301,24 @@ impl Plan {
 	}
 }
 
-/// The piece or the wave that a review is of, for a job in its reviewer's copy.
+/// The piece or the wave that a review is of, for a job in its reviewer's copy:
+/// the record of the review names its branch. `None` where that is not known, or
+/// is that of no open work.
 fn by_review(
 	home: &Path,
 	store: &Store,
 	project: &str,
 	run: &str,
-) -> Result<Subject> {
-	let unknown = |why: &str| {
-		refused(format!(
-			"this is the copy of the review {}, and {why}: give --piece, such \
-			 as W-12, or --wave",
-			crate::text::line(run)
-		))
-	};
+) -> Result<Option<Subject>> {
 	if !Settings::of(home, Path::new(project)).reads_reviews {
-		return unknown("the link to the reviews is off");
+		return Ok(None);
 	}
 	let read = crate::link::reviews::read(home, project);
 	let Some(review) = read
 		.read()
 		.and_then(|all| all.iter().find(|review| review.id == run))
 	else {
-		return unknown("adversarial-review does not tell of it");
+		return Ok(None);
 	};
 	let open = piece::all(store.read(), project, piece::Which::Open)?;
 	let folder = |it: &&piece::Piece| {
@@ -336,7 +332,7 @@ fn by_review(
 		None => open.iter().find(folder),
 	};
 	if let Some(it) = found {
-		return Ok(Subject::Piece(it.id));
+		return Ok(Some(Subject::Piece(it.id)));
 	}
 	let waves = piece::waves(store.read(), project)?;
 	let wave = waves.into_iter().find(|it| {
@@ -344,76 +340,32 @@ fn by_review(
 			&& it.dropped.is_none()
 			&& Some(&it.branch) == review.branch.as_ref()
 	});
-	match wave {
-		Some(it) => Ok(Subject::Wave(it.name)),
-		None => unknown("no open piece or wave has its branch"),
-	}
+	Ok(wave.map(|it| Subject::Wave(it.name)))
 }
 
-/// The piece whose code is in a folder, for a job that names none, such as that
-/// of a reviewer, who builds in a copy and does not know the piece: the one
-/// whose worktree it is, or the only one that has this code or was reviewed
-/// with it.
-fn by_code(
-	home: &Path,
+/// The open piece whose worktree a folder is, for a job that names none. That
+/// other folders have the same code says nothing: a piece without a commit has
+/// that of the main branch. Where several have this folder, it is the one whose
+/// branch is checked out.
+fn by_worktree(
 	store: &Store,
 	project: &str,
 	here: &Path,
-) -> Result<Subject> {
-	let open = piece::all(store.read(), project, piece::Which::Open)?;
-	let top = git::text(here, &["rev-parse", "--show-toplevel"])
-		.and_then(|top| project::real(Path::new(&top)));
-	if let Ok(top) = top
-		&& let Some(it) =
-			open.iter().find(|it| it.worktree.as_ref() == Some(&top))
-	{
-		return Ok(Subject::Piece(it.id));
-	}
-	let head = git::text(here, &["rev-parse", "HEAD^{tree}"]).ok();
-	let now = code::tree(here).ok().map(|code| code.tree);
-	let is_here = |tree: &str| {
-		head.as_deref() == Some(tree) || now.as_deref() == Some(tree)
+) -> Result<Option<Subject>> {
+	let Ok(top) = git::text(here, &["rev-parse", "--show-toplevel"]) else {
+		return Ok(None);
 	};
-	let root = Path::new(project);
-	let settings = Settings::of(home, root);
-	let read = settings
-		.reads_reviews
-		.then(|| crate::link::reviews::read(home, project));
-	let reviews = read.as_ref().and_then(|it| it.read());
-	let has_code = |it: &&piece::Piece| {
-		let tip = format!("refs/heads/{}^{{tree}}", it.branch);
-		let folder = it.worktree.as_ref().map(Path::new);
-		git::text(root, &["rev-parse", "--verify", "--quiet", &tip])
-			.is_ok_and(|tree| is_here(&tree))
-			|| folder
-				.and_then(|folder| code::tree(folder).ok())
-				.is_some_and(|code| is_here(&code.tree))
-			|| reviews.is_some_and(|all| {
-				all.iter().any(|review| {
-					review.branch.as_ref() == Some(&it.branch)
-						&& review.tree.as_deref().is_some_and(is_here)
-				})
-			})
-	};
-	let found: Vec<_> = open.iter().filter(has_code).collect();
-	match found.as_slice() {
-		[it] => Ok(Subject::Piece(it.id)),
-		[] => refused(format!(
-			"no open piece has the code of this folder, {}. Run foreman in the \
-			 folder that has it, a reviewer in the review's copy: that its \
-			 command goes there by itself is not enough. Or give --piece, such \
-			 as W-12, or --wave",
-			project::real(here)?
-		)),
-		several => {
-			let names: Vec<String> =
-				several.iter().map(|it| it.id.to_string()).collect();
-			refused(format!(
-				"{} have the code of this folder: say which with --piece",
-				names.join(" and ")
-			))
-		}
+	let top = project::real(Path::new(&top))?;
+	let mut its = piece::all(store.read(), project, piece::Which::Open)?;
+	its.retain(|it| it.worktree.as_ref() == Some(&top));
+	if its.len() > 1 {
+		let on = git::text(here, &["rev-parse", "--abbrev-ref", "HEAD"]);
+		its.retain(|it| on.as_ref().is_ok_and(|on| *on == it.branch));
 	}
+	Ok(match its.as_slice() {
+		[it] => Some(Subject::Piece(it.id)),
+		_ => None,
+	})
 }
 
 /// The piece or wave that an order names, where it is written as one.
@@ -495,15 +447,29 @@ pub fn assert_of_here(home: &Path, here: &Path, job: &job::Job) -> Result<()> {
 }
 
 /// The project that has the piece or wave: that of the folder, or, in a clone,
-/// that of the folder it was cloned from.
+/// that of the folder it was cloned from. Where nobody named one and the folder
+/// is that of none, it is the folder's own project, and no piece: whatever were
+/// taken then would be a guess.
 fn find_subject(
 	home: &Path,
 	store: &Store,
 	here: &Path,
 	order: &Order,
-) -> Result<(String, Subject)> {
+) -> Result<(String, Option<Subject>)> {
 	let copy = crate::link::reviews::copy_of(home, here);
 	let projects = projects_of(here, copy.as_ref())?;
+	if order.piece.is_none() && order.wave.is_none() {
+		for project in &projects {
+			let found = match &copy {
+				Some((_, run)) => by_review(home, store, project, run),
+				None => by_worktree(store, project, here),
+			}?;
+			if found.is_some() {
+				return Ok((project.clone(), found));
+			}
+		}
+		return Ok((projects[0].clone(), None));
+	}
 	let mut why = None;
 	for project in projects.clone() {
 		let found = match (&order.piece, &order.wave) {
@@ -519,11 +485,6 @@ fn find_subject(
 				piece::find_wave(store.read(), &project, name)
 					.map(|it| (Subject::Wave(it.name), None))
 			}
-			(None, None) => match &copy {
-				Some((_, run)) => by_review(home, store, &project, run),
-				None => by_code(home, store, &project, here),
-			}
-			.map(|it| (it, None)),
 			_ => refused("give --piece or --wave, not both"),
 		};
 		match found {
@@ -533,7 +494,7 @@ fn find_subject(
 					each::quoted(&wave)
 				));
 			}
-			Ok((subject, _)) => return Ok((project, subject)),
+			Ok((subject, _)) => return Ok((project, Some(subject))),
 			Err(error) => why = why.or(Some(error)),
 		}
 	}
@@ -546,10 +507,10 @@ fn find_subject(
 }
 
 /// The project and the piece or wave that a note is on, found as for a job: the
-/// one that is named, or whose code is in this folder.
+/// one that is named, or whose worktree this folder is.
 ///
 /// # Errors
-/// That there is none, or that several may be meant.
+/// That there is none: a note on nothing would be read by nobody.
 pub fn subject_here(
 	home: &Path,
 	store: &Store,
@@ -561,7 +522,15 @@ pub fn subject_here(
 		wave: wave.map(str::to_owned),
 		..Order::default()
 	};
-	find_subject(home, store, here, &order)
+	let (project, subject) = find_subject(home, store, here, &order)?;
+	match subject {
+		Some(subject) => Ok((project, subject)),
+		None => refused(format!(
+			"{} is the worktree of no open piece, or of several: give \
+			 --piece, such as W-12, or --wave",
+			project::real(here)?
+		)),
+	}
 }
 
 /// Refuses a job in a folder that does not have the code of the piece or wave it
@@ -657,7 +626,7 @@ fn lacks_quick(store: &Store, plan: &Plan) -> Option<String> {
 	let read = store.read();
 	let folder = Path::new(&plan.folder);
 	let code = code::tree(folder).ok()?;
-	let subject = &plan.subject;
+	let subject = plan.subject.as_ref()?;
 	let open: Vec<_> = job::open(read)
 		.ok()?
 		.into_iter()
@@ -685,27 +654,27 @@ fn lacks_quick(store: &Store, plan: &Plan) -> Option<String> {
 	crate::page::step_words(&line)
 }
 
-/// What an order is for: that of the job it is to do, or what it names.
+/// What an order is for: that of the job it is to do, or what it names; `None`
+/// where that is no piece and no wave.
 fn subject_of(
 	home: &Path,
 	store: &Store,
 	here: &Path,
 	order: &Order,
-) -> Result<(String, Subject)> {
+) -> Result<(String, Option<Subject>)> {
 	let Some(id) = order.job else {
 		if order.is_try {
-			return Ok((project::of(here)?, Subject::Wave(TRY.to_owned())));
+			let subject = Subject::Wave(TRY.to_owned());
+			return Ok((project::of(here)?, Some(subject)));
 		}
 		if let Some(name) = &order.there {
-			return Ok((project::of(here)?, Subject::Wave(name.clone())));
+			let subject = Subject::Wave(name.clone());
+			return Ok((project::of(here)?, Some(subject)));
 		}
 		return find_subject(home, store, here, order);
 	};
 	let job = job::find(store.read(), id)?;
-	match job.subject {
-		Some(subject) => Ok((job.project, subject)),
-		None => refused(format!("job {id} is for no piece and no wave")),
-	}
+	Ok((job.project, job.subject))
 }
 
 /// The commands in the list of an order. A runner has a list of its own, which it
@@ -762,7 +731,7 @@ fn no_kind(settings: &Settings) -> String {
 /// The step of the settings that a job is to be run as.
 fn own_step(
 	settings: &Settings,
-	subject: &Subject,
+	subject: Option<&Subject>,
 	order: &Order,
 ) -> Result<(JobKind, Option<String>)> {
 	let name = order.kind.clone();
@@ -776,7 +745,7 @@ fn own_step(
 	if how.is_none() {
 		return refused(no_kind(settings));
 	}
-	if matches!(subject, Subject::Wave(_)) {
+	if matches!(subject, Some(Subject::Wave(_))) {
 		return refused(format!(
 			"{name} is a step of a piece, and would count for none in a wave: \
 			 give --piece"
@@ -822,10 +791,21 @@ fn plan(
 		return refused(no_kind(&Settings::default()));
 	}
 	let (project, subject) = subject_of(home, store, here, order)?;
+	// Before anything runs: nobody would be given these notes.
+	if subject.is_none() && (order.then.is_some() || order.if_failed.is_some())
+	{
+		return refused(format!(
+			"notes go to who coordinates a piece or a wave, and this job is for \
+			 none: {} is the worktree of no open piece, or of several. Give \
+			 --piece, such as W-12, or --wave, or run it without --then and \
+			 --if-failed",
+			project::real(here)?
+		));
+	}
 	let settings = Settings::of(home, Path::new(&project));
 	let (kind, part) = match known {
 		Some(kind) => (kind, order.part.clone()),
-		None => own_step(&settings, &subject, order)?,
+		None => own_step(&settings, subject.as_ref(), order)?,
 	};
 	match (&order.part, kind) {
 		// Whoever asks for it looked.
@@ -945,8 +925,9 @@ fn plan(
 		&& (order.host.is_none() || computer.is_some())
 		&& order.job.is_none()
 		&& order.there.is_none()
+		&& let Some(subject) = &subject
 	{
-		assert_has_code(home, store, here, (&project, &subject), &folder)?;
+		assert_has_code(home, store, here, (&project, subject), &folder)?;
 	}
 	Ok(Plan {
 		project,
@@ -982,9 +963,23 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	done
 }
 
+/// Says that a job is for no piece, where nobody named one: it counts for no
+/// step, which whoever meant a piece would else find out late.
+fn say_for_none(here: &Path, plan: &Plan) {
+	if plan.subject.is_none() {
+		let here = project::real(here).unwrap_or_else(|_| plan.folder.clone());
+		eprintln!(
+			"foreman: this job is for no piece, and counts for no step: none was \
+			 named, and {here} is the worktree of no open piece, or of several. \
+			 If it is for one, give --piece, such as W-12, or --wave."
+		);
+	}
+}
+
 /// Says what whoever orders a job may want to know before it takes its minutes.
 fn advise(store: &Store, plan: &Plan, order: &Order) {
 	if matches!(plan.kind, JobKind::Full | JobKind::System)
+		&& let Some(subject) = &plan.subject
 		&& let Some(lacks) = lacks_quick(store, plan)
 	{
 		eprintln!(
@@ -996,7 +991,7 @@ fn advise(store: &Store, plan: &Plan, order: &Order) {
 			} else {
 				"these checks on another system"
 			},
-			plan.subject
+			subject
 		);
 	}
 	let parts = &plan.settings.quick_parts;
@@ -1016,6 +1011,7 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let mut store = Store::open(&ask::record(home))?;
 	line::tidy(&mut store, Moment::now())?;
 	let plan = plan(home, &store, here, order)?;
+	say_for_none(here, &plan);
 	if order.host.is_none() || plan.kind == JobKind::System {
 		advise(&store, &plan, order);
 	}
@@ -1039,10 +1035,15 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 		eprintln!(
 			"foreman: this took {} the last time. An agent watches a job for \
 			 {} at a time, since after 5 minutes all it knows is loaded again: \
-			 hand it over with --then <notes>, or have other checks run in \
-			 this same job.",
+			 {}have other checks run in this same job.",
 			lasting(it.seconds),
-			lasting(most.as_secs())
+			lasting(most.as_secs()),
+			// Of one for no piece nobody would get the notes.
+			if plan.subject.is_some() {
+				"hand it over with --then <notes>, or "
+			} else {
+				""
+			}
 		);
 	}
 	let session = env::var("CLAUDE_CODE_SESSION_ID").ok();
@@ -1284,7 +1285,8 @@ fn join(
 		return refused("this system does not tell of its processes");
 	};
 	let now = Moment::now();
-	let (piece, wave) = plan.subject.parts();
+	let parts = plan.subject.as_ref().map(Subject::parts);
+	let (piece, wave) = parts.unwrap_or((None, None));
 	let piece = piece.map(|it| it.0);
 	let write = store.write()?;
 	let mut asked = write.prepare(
@@ -2474,6 +2476,8 @@ impl Running {
 		};
 		let brought: String =
 			self.brought.iter().map(|it| format!(" · {it}")).collect();
+		let of = plan.subject.as_ref();
+		let of = of.map_or_else(String::new, |it| format!(" of {it}"));
 		let on = self.elsewhere.as_ref();
 		let on = on.map_or_else(String::new, |it| format!(" on {it}"));
 		let ran = u64::try_from(self.ran.as_millis()).unwrap_or(u64::MAX);
@@ -2482,9 +2486,8 @@ impl Running {
 			cores => format!(" · used {cores} cores on average"),
 		};
 		format!(
-			"{failures}foreman: {} of {}{on} {how} · {} · at most {}{cores} · log {}{left}{brought}{code}",
+			"{failures}foreman: {}{of}{on} {how} · {} · at most {}{cores} · log {}{left}{brought}{code}",
 			plan.kind.title_with(plan.part.as_deref(), &plan.folder),
-			plan.subject,
 			lasting(self.ran.as_secs()),
 			each::size(self.peak),
 			log.display()
