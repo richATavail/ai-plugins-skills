@@ -15,7 +15,7 @@ use super::{
 use crate::{
 	git,
 	listing::{lines_of, named},
-	text::line,
+	text::{counted, line},
 };
 
 /// How many of the lines that go and come in a file are shown.
@@ -199,7 +199,8 @@ pub(crate) fn question(changes: &[Change], home: &Path, root: &Path) -> String {
 		let own = lines_of(change);
 		lines.extend(own.iter().take(LINES).cloned());
 		if own.len() > LINES {
-			lines.push(format!("… and {} more lines", own.len() - LINES));
+			let more = counted(own.len() - LINES, "more line");
+			lines.push(format!("… and {more}"));
 		}
 		if let Some((value, origin)) = &change.instead {
 			lines.push(format!(
@@ -226,4 +227,31 @@ pub(crate) fn question(changes: &[Change], home: &Path, root: &Path) -> String {
 		);
 	}
 	lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// What is asked is a sentence for a person, also where a single line is
+	/// left out of it.
+	#[test]
+	fn the_question_counts_what_it_leaves_out() {
+		let asked = |count: usize| {
+			let change = Change {
+				path: Vec::new(),
+				file: PathBuf::from("/home/foreman.toml"),
+				origin: Origin::Own,
+				before: None,
+				after: "a = 1\n".repeat(count),
+				instead: None,
+			};
+			question(&[change], Path::new("/home"), Path::new("/root"))
+		};
+		assert!(!asked(LINES).contains("more line"));
+		let one = asked(LINES + 1);
+		assert!(one.ends_with("… and 1 more line"), "{one}");
+		let two = asked(LINES + 2);
+		assert!(two.ends_with("… and 2 more lines"), "{two}");
+	}
 }

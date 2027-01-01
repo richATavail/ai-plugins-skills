@@ -2,6 +2,12 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.3**
+
+- **No "no sign of life" any more of an agent that handed in** and was given nothing since. It came once a shell of such an agent ended later.
+- **A standing approval is marked as done also where it names an epic that its work is no part of,** as in "Start ab-1.2 (outside ab-9)?", or a closed `bd` ticket that is on no row of the plan.
+- **Counts read right:** `2 processes`, and `1 more line`.
+
 **New in 0.14.2**
 
 - **It comes with ledger-pane 3.15.2.** Claude now sends the notification that a decision waits, since those that the plugin sent did not reach the phone. Your questions in the ledger go only to a session that you use, and no longer to a worker in the background. What such a worker is told to do is no longer recorded as your answer to a decision. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#being-told-on-your-phone).

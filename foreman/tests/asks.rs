@@ -1309,3 +1309,69 @@ fn the_next_agent_is_given_what_the_last_one_left() {
 	assert!(text.contains("left out here"), "{text}");
 	assert!(text.contains("notes W-01 --agents"), "{text}");
 }
+
+/// An agent that handed in is woken by Claude Code once a shell of its ends. It
+/// was given nothing by that, and its silence is no news. One that only waited
+/// for its shell has still to hand in, and one that is sent a message has a
+/// task again.
+#[test]
+fn one_that_handed_in_is_not_at_work_again_by_its_own_shells() {
+	/// What an agent is woken with as something of its own ends.
+	const NOTICE: &str =
+		"<task-notification>\n<task-id>b1</task-id>\n</task-notification>";
+	let desk = Desk::new();
+	desk.start("side");
+	let tell = |told: Value| {
+		desk.ask("agents", &json!({"told": told}))
+			.expect("it is told");
+	};
+	let woken = |id: &str, by: &str| json!({"what": "began", "id": id, "title": id, "task": by});
+	let ended = |id: &str, how: &str, has_reported: bool| json!({"what": "ended", "id": id, "how": how, "has_reported": has_reported});
+	let ago = |minutes: i64| {
+		desk.sql(&format!(
+			"UPDATE agents SET seen_at = seen_at - {}",
+			minutes * 60_000
+		));
+	};
+	let news = || desk.ask("tick", &json!({})).expect("so")["news"].to_string();
+	let still_runs = || desk.page().contains("something of its still runs");
+	tell(json!([
+		woken("done", "W-01"),
+		ended("done", "completed", true),
+		{"what": "left", "id": "done", "is_running": true},
+		woken("done", NOTICE),
+		{"what": "waits", "id": "done"},
+		woken("busy", "W-01"),
+		{"what": "waits", "id": "busy"},
+		woken("busy", NOTICE),
+		// It handed in, and was stopped at what it was given after that.
+		woken("cut", "W-01"),
+		ended("cut", "completed", true),
+		woken("cut", "Now mend line 7."),
+		ended("cut", "stopped", false),
+		woken("cut", NOTICE),
+	]));
+	assert!(still_runs(), "{}", desk.page());
+	ago(50);
+	let said = news();
+	assert!(!said.contains("(done)"), "{said}");
+	assert!(said.contains("(busy)"), "{said}");
+	assert!(said.contains("(cut)"), "{said}");
+	// The shell was the last of it, and no second report comes.
+	tell(json!([ended("done", "completed", false)]));
+	assert!(!still_runs(), "{}", desk.page());
+	// Two shells may end at once, and a message may come between them.
+	tell(json!([woken("done", &format!("{NOTICE}\n{NOTICE}"))]));
+	ago(50);
+	assert!(!news().contains("(done)"));
+	for task in [
+		"Now mend line 7.".to_owned(),
+		format!("{NOTICE}\nNow mend line 7.\n{NOTICE}"),
+	] {
+		tell(json!([woken("done", &task)]));
+		ago(21);
+		let said = news();
+		assert!(said.contains("(done)"), "{task}: {said}");
+		tell(json!([ended("done", "completed", true)]));
+	}
+}

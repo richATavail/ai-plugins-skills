@@ -534,7 +534,32 @@ pub fn piece_for(
 	Ok(parent.and_then(|(piece, _)| piece).map(PieceId))
 }
 
-/// Records that an agent began.
+/// Whether an agent was woken by nothing but the notice of Claude Code that
+/// something ended which it had started in the background. Several may come at
+/// once; with any other word between them somebody gave it something.
+fn is_own_notice(task: &str) -> bool {
+	const END: &str = "</task-notification>";
+	task.trim().strip_suffix(END).is_some_and(|notices| {
+		notices
+			.split(END)
+			.all(|it| it.trim_start().starts_with("<task-notification>"))
+	})
+}
+
+/// Whether an agent is over that handed in, and was given nothing since.
+fn has_handed_in(read: &Connection, id: &str) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM agents WHERE id = ?1
+			AND ended_at IS NOT NULL AND ended_how = 'completed'
+			AND reported_at IS NOT NULL)",
+		[id],
+		|row| row.get(0),
+	)?)
+}
+
+/// Records that an agent began. One that had handed in stays over where only
+/// its own background work wakes it: nothing more has to come of it then, and
+/// without an end that is told it would count as at work for good.
 ///
 /// # Errors
 /// That it could not be written.
@@ -544,6 +569,9 @@ pub fn began(
 	began: &Began,
 	now: Moment,
 ) -> Result<()> {
+	if is_own_notice(&began.task) && has_handed_in(write, &began.id)? {
+		return Ok(());
+	}
 	let piece = piece_for(write, project, began)?;
 	let title = line(&began.title);
 	let is_known = find(write, &began.id)?.is_some();
@@ -713,7 +741,9 @@ pub fn with_left(read: &Connection, project: &str) -> Result<Vec<Agent>> {
 }
 
 /// Records that an agent ended. `has_left_work` says that its piece has
-/// changes nobody committed, or a job of its was cut off.
+/// changes nobody committed, or a job of its was cut off. What was left
+/// running is forgotten: the plugin does so at each wake, and says it anew
+/// where something does still run.
 ///
 /// # Errors
 /// That it could not be written.
@@ -730,7 +760,7 @@ pub fn ended(
 	};
 	write.execute(
 		"UPDATE agents SET seen_at = ?2, ended_at = ?2, ended_how = ?3,
-			waits_since = NULL, is_unfinished = ?5,
+			waits_since = NULL, left_since = NULL, is_unfinished = ?5,
 			reported_at = CASE WHEN ?4 THEN ?2 ELSE reported_at END
 		 WHERE id = ?1",
 		params![id, now.0, how, has_reported, has_left_work],

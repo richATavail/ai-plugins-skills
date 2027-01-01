@@ -51,6 +51,10 @@ After a change to the program, `./check.sh` in `foreman/`.
 - After a compaction, Claude Code gives the old size until the next answer comes.
 - After `/clear`, or a resume within the process, no `session.start` comes. `isAnother` sees it by the session's ID.
 - `agent.report` comes when an agent stops, also when it only waits. Its text is the fixed notice or its own words.
+- `agent.spawn` comes for a new agent and, with `resume`, each time that one is woken. Where something ended that the agent had
+  started in the background, its `prompt` is that notice alone, `<task-notification>…</task-notification>`; after a message it
+  is the message. An agent that had handed in may say nothing more after such a notice, so `agent::began` does not count it as
+  at work again.
 
 - An agent compacts about 33,000 tokens before its `autoCompactWindow`: with 100,000 at about 67k, with 120,000 at about 87k, tried
   with real agents. For the session, `$.session.usage({ breakdown: 'summary' })` gives the threshold itself, and `reserveOf` takes the

@@ -1970,3 +1970,88 @@ fn what_the_person_changes_of_a_release_is_told() {
 	assert!(!news.contains('D'), "{news}");
 	assert!(!it.news().contains("release"), "{}", it.news());
 }
+
+/// A question may name an epic only to say what its work is no part of, and a
+/// ticket that is on no row. The tracker knows both. What may still be open
+/// keeps the mark away, and no approval leaves the page by any of it.
+#[cfg(unix)]
+#[test]
+fn an_approval_is_marked_though_it_names_an_epic_of_other_work() {
+	let it = Planned::new(&json!([
+		{"label": "W0", "title": "Fixtures", "tickets": ["u-1.1"],
+			"waits_for": ["D-1", "D-3", "D-8"]},
+		{"label": "W1", "title": "Stack", "tickets": ["e-9.1"],
+			"waits_for": ["D-2"]},
+	]));
+	let beads = |last: &str| {
+		it.beads(Some(&[
+			("u-1", "", "open"),
+			("u-1.1", "u-1", "closed"),
+			("e-9", "", "open"),
+			("e-9.1", "e-9", "closed"),
+			("e-9.2", "e-9", "open"),
+			("x-3", "", last),
+			("t-5", "", "open"),
+			("t-5.1", "t-5", "open"),
+		]));
+		// A task with others below it is no epic.
+		let bd = it.ground.folder.join("bin/bd");
+		let all = fs::read_to_string(&bd).expect("it reads");
+		let task = r#""id":"t-5","issue_type":"task","#;
+		assert!(all.contains(r#""id":"t-5","#), "{all}");
+		let all = all.replace(r#""id":"t-5","#, task);
+		fs::write(&bd, all).expect("it is written");
+	};
+	beads("open");
+	it.piece("one", &json!({"tickets": ["u-1"], "waits_for": ["D-6"]}));
+	it.piece("two", &json!({"tickets": ["q-7"], "waits_for": ["D-7"]}));
+	let project = it.ground.project();
+	for (id, question) in [
+		("D-1", "Start u-1.1 (outside e-9)?"),
+		("D-2", "Build e-9, first e-9.1?"),
+		("D-3", "Mend u-1.1 and x-3?"),
+		("D-4", "Mend u-1.1 and x-4?"),
+		// Nothing waited for it, so the epic may be what it is about.
+		("D-5", "Mend u-1.1 outside e-9?"),
+		("D-6", "Try it outside e-9?"),
+		// Where q-7 lies nobody knows, so it may lie below the epic.
+		("D-7", "Try it outside e-9?"),
+		("D-8", "Start u-1.1 (outside t-5)?"),
+	] {
+		it.sql(&format!(
+			"INSERT INTO approvals (project, decision, session, question,
+				answer, given_at, marked_at)
+			 VALUES ('{project}', '{id}', 'one', '{question}', 'Yes', 1, 1)"
+		));
+	}
+	let marked = || -> Vec<&str> {
+		let given = json!({"tool": "state", "input": {}});
+		let page = it.built("tool", &given);
+		let page = page["text"].as_str().expect("it is text");
+		let is_marked = |id: &&str| {
+			let line = page.lines().find(|it| it.contains(&format!(": {id} ")));
+			line.expect("it stands")
+				.contains("all that it names is done")
+		};
+		["D-1", "D-2", "D-3", "D-4", "D-5", "D-6", "D-7", "D-8"]
+			.into_iter()
+			.filter(is_marked)
+			.collect()
+	};
+	assert_eq!(marked(), [""; 0]);
+	for row in ["W0", "W1"] {
+		let input = json!({"action": "done", "row": row});
+		it.built("tool", &json!({"tool": "plan", "input": input}));
+	}
+	for piece in ["W-01", "W-02"] {
+		let input =
+			json!({"action": "drop", "piece": piece, "why": "not needed"});
+		it.built("tool", &json!({"tool": "piece", "input": input}));
+	}
+	assert_eq!(marked(), ["D-1", "D-6"]);
+	beads("closed");
+	assert_eq!(marked(), ["D-1", "D-3", "D-6"]);
+	// Whether the epic is another's is not known without the tracker.
+	it.beads(None);
+	assert_eq!(marked(), [""; 0]);
+}

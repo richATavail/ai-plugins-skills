@@ -204,10 +204,14 @@ pub fn tokens(count: u64) -> String {
 	}
 }
 
-/// A count with its noun, `1 file` or `3 files`.
+/// A count with its noun, `1 file`, `3 files` or `3 processes`.
 #[must_use]
 pub fn counted(count: usize, noun: &str) -> String {
-	let ending = if count == 1 { "" } else { "s" };
+	let ending = match count {
+		1 => "",
+		_ if noun.ends_with('s') => "es",
+		_ => "s",
+	};
 	format!("{count} {noun}{ending}")
 }
 
@@ -220,6 +224,15 @@ mod tests {
 		let hostile =
 			"a\nb\r\n\x1b[31mc\x1b]0;title\x07 \u{202e}d\u{2028}e\t f";
 		assert_eq!(line(hostile), "a b c d e f");
+	}
+
+	/// A count stands in many sentences, so its noun has to be a word.
+	#[test]
+	fn a_count_has_its_noun() {
+		let said = ["file", "process"]
+			.map(|noun| [0, 1, 2].map(|count| counted(count, noun)));
+		assert_eq!(said[0], ["0 files", "1 file", "2 files"]);
+		assert_eq!(said[1], ["0 processes", "1 process", "2 processes"]);
 	}
 
 	#[test]
