@@ -1391,6 +1391,28 @@ describe('a chat whose first look fails', () => {
     expect(looks(it).map(({ given }) => [given['session'], given['is_start']])).toEqual([['chat-1', true], ['chat-2', true]])
   })
 
+  test('is not settled by an ordinary look, which was under way when the chat was left and resumed', async ($, on) => {
+    let letGo: (value: unknown) => void = () => {}
+    const fine = { orchestrates: true, news: [] }
+    let isSlow = false
+    const it = world({ answer: what => (what === 'tick' && isSlow ? new Promise(resolve => (letGo = resolve)) : fine) })
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(TICK_MS)
+    isSlow = true
+    await clock.advance(TICK_MS)
+    isSlow = false
+    const before = looks(it)
+    expect(before.at(-1)?.given['is_start']).toBe(false)
+    for (const session of ['chat-2', 'chat-1']) {
+      it.session = session
+      await clock.advance(TICK_MS)
+    }
+    letGo(fine)
+    await clock.advance(13 * TICK_MS)
+    expect(looks(it).slice(before.length).map(({ given }) => given['is_start'])[0]).toBe(true)
+  })
+
   test('asks no more as at a start once it was answered, though a later step of that look fails', async ($, on) => {
     const it = world({
       answer: what => {
@@ -1470,5 +1492,21 @@ describe('a look that is owed after a command', () => {
     const before = looks(it)
     await clock.advance(12 * TICK_MS)
     expect(looks(it) - before).toBe(12)
+  })
+
+  test('is owed no more once it was answered', async ($, on) => {
+    let isOn = true
+    const it = owing()
+    const { answer } = it
+    it.answer = (what, given) => (what === 'tick' && !isOn ? { orchestrates: false, news: [] } : answer(what, given))
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(1)
+    await typed($, 'foreman', 'on')
+    isOn = false
+    await typed($, 'foreman', 'off')
+    const before = looks(it)
+    await clock.advance(30 * TICK_MS)
+    expect(looks(it)).toBe(before)
   })
 })

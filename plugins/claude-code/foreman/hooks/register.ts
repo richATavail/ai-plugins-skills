@@ -438,8 +438,9 @@ async function tick($: EngineInterface, isNew = false): Promise<void> {
     hasLooked = true
     if (typeof toast === 'string') $.ui.toast(toast)
     if (whose !== mine) return
-    // Not before: the look of an earlier session settles nothing for this one.
-    isStartOwed = false
+    // Not before, and only by one that went out as that of a start: the look of an earlier session settles nothing for
+    // this one, nor does one that began before the start was owed.
+    if (isStart) isStartOwed = false
     if (isSettling) isLookOwed = false
     isOn = orchestrates
     isKnown = is_known === true
