@@ -1091,6 +1091,170 @@ fn a_blocked_worker_that_left_something_running_waits_for_the_person() {
 	}
 }
 
+/// What Claude Code keeps of one whose turn is over and of which a shell runs,
+/// begun so many minutes ago, beside one that is over.
+fn leaves_running(minutes: i64) -> Value {
+	let now = jiff::Timestamp::now().as_millisecond();
+	let began = now - minutes * 60 * 1000;
+	json!({"tempo": "idle", "inFlight": {"tasks": 1, "queued": 0},
+		"fan": [
+			{"id": "b1", "kind": "shell", "label": "cargo build",
+				"startedAt": began, "doneAt": now},
+			{"id": "b2", "kind": "shell", "label": "cat >\n notes.txt",
+				"startedAt": began}]})
+}
+
+/// A command that a worker forgot, such as one that waits for input, holds its
+/// step for ever. Whether it works nobody can tell, so the step goes on; but the
+/// session hears of it soon, and once for each time that the worker ends.
+#[test]
+fn a_worker_that_said_how_it_went_and_left_something_running_is_told_of() {
+	for state in ["done", "working"] {
+		let site = Site::new();
+		site.set(&STEPS.replace("test -e done.txt", "true"));
+		go(&site).expect("it goes");
+		site.does("a0", state);
+		site.keeps("a0", &leaves_running(16));
+		// It may end in a moment.
+		site.said("a0", "It is built.\n\npassed", 10);
+		assert_eq!(news(&site), "", "{state}");
+		site.said("a0", "It is built.\n\npassed", 90);
+		let told = news(&site);
+		for words in [
+			"The worker 1 \"build\" on W-01 ended with passed",
+			"still runs: \"cat > notes.txt\", for 16 min",
+			"Its step goes on until that has ended",
+		] {
+			assert!(told.contains(words), "{state}, {words}: {told}");
+		}
+		assert!(!told.contains("cargo build"), "that is over: {told}");
+		assert_eq!(news(&site) + &news(&site), "", "{state}: it is told once");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert!(page.contains("▶ build"), "{state}: {page}");
+		// It spoke again, and still something runs.
+		site.said("a0", "Still built.\n\n**failed**", 70);
+		let told = news(&site);
+		assert!(told.contains("ended with failed"), "{state}: {told}");
+		assert_eq!(news(&site), "", "{state}");
+		site.said("a0", "It is built after all.\n\npassed", 70);
+		site.is_idle("a0");
+		assert_eq!(until(&site, "✓ quick  ▶ look"), "", "{state}");
+	}
+}
+
+/// Of several that look at once, one tells it.
+#[test]
+fn what_a_worker_left_running_is_told_by_one_that_looks() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	site.does("a0", "done");
+	site.keeps("a0", &leaves_running(3));
+	site.said("a0", "passed", 90);
+	let told: usize = thread::scope(|scope| {
+		let all: Vec<_> = (0..6).map(|_| scope.spawn(|| news(&site))).collect();
+		let all = all.into_iter().map(|it| it.join().expect("it looks"));
+		all.map(|it| it.matches("ended with passed").count()).sum()
+	});
+	assert_eq!(told, 1);
+}
+
+/// Nothing is said of one that may still go on by itself, and no command is
+/// named where it is not certain which one runs.
+#[test]
+fn a_worker_is_said_to_have_left_something_only_where_that_is_known() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	let with = |key: &str, value: Value| {
+		let mut all = leaves_running(3);
+		all[key] = value;
+		all
+	};
+	let user = json!({"type": "user", "message":
+		{"content": [{"type": "text", "text": "And the log?"}]}});
+	for (what, kept, text, more) in [
+		("nothing is kept", Value::Null, "passed", None),
+		(
+			"it is to hear more",
+			with("inFlight", json!({"tasks": 1, "queued": 1})),
+			"passed",
+			None,
+		),
+		(
+			"in its turn",
+			with("tempo", json!("active")),
+			"passed",
+			None,
+		),
+		("told something", leaves_running(3), "passed", Some(user)),
+		("no last line", leaves_running(3), "I wait for it.", None),
+	] {
+		site.keeps("a0", &kept);
+		site.said("a0", text, 90);
+		if let Some(more) = more {
+			site.adds("a0", &[more]);
+		}
+		assert_eq!(news(&site), "", "{what}");
+	}
+	for (tasks, words) in [
+		(1, "something that it started still runs. "),
+		(3, "3 things that it started still run. "),
+	] {
+		let mut kept = leaves_running(3);
+		kept["inFlight"] = json!({"tasks": tasks});
+		kept["fan"] = json!([{"label": "one"}, {"label": "two"}]);
+		site.keeps("a0", &kept);
+		site.said("a0", "passed", 90 + tasks);
+		let told = news(&site);
+		assert!(told.contains(words), "{told}");
+		assert!(!told.contains("\"one\""), "{told}");
+	}
+}
+
+/// After a long silence the session is told the same facts, and not to look
+/// whether the worker still works.
+#[test]
+fn a_silent_worker_that_left_something_running_is_told_of_with_that() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	site.does("a0", "done");
+	site.keeps("a0", &leaves_running(30));
+	site.said("a0", "passed", 90);
+	assert!(news(&site).contains("ended with passed"));
+	// Its files were all written just now.
+	let file = site.home().join(".claude/projects/it/a0-0000.jsonl");
+	let at = std::time::SystemTime::now() - Duration::from_secs(25 * 60);
+	let file = fs::File::options().write(true).open(file);
+	file.expect("it opens").set_modified(at).expect("it is set");
+	site.sql("UPDATE workers SET seen_at = seen_at - 1500000");
+	let told = news(&site);
+	assert!(told.contains("has given no sign for 25 minutes"), "{told}");
+	assert!(told.contains("ended with passed"), "{told}");
+	assert!(told.contains("\"cat > notes.txt\", for 30 min"), "{told}");
+	assert!(!told.contains("whether it still works"), "{told}");
+	assert_eq!(news(&site), "");
+	// Where nobody looked until then, it is one message and not two.
+	site.sql("DELETE FROM told; UPDATE workers SET silence_told_at = NULL");
+	let told = news(&site);
+	assert_eq!(told.matches("ended with passed").count(), 1, "{told}");
+	assert_eq!(news(&site), "");
+}
+
+/// One that the session started by hand does no step, and none is spoken of.
+#[test]
+fn a_worker_without_a_step_that_left_something_is_told_of_without_one() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.does("a0", "done");
+	site.keeps("a0", &leaves_running(3));
+	site.said("a0", "passed", 90);
+	let told = news(&site);
+	assert!(told.contains("ended with passed"), "{told}");
+	assert!(!told.contains("step"), "{told}");
+}
+
 /// Claude Code goes by how the words sound, and calls one at work whose report
 /// says that something is still to come. Its last line ends the step at once.
 #[test]
@@ -1150,7 +1314,11 @@ fn a_worker_that_may_still_do_something_is_at_work() {
 		if let Some(more) = more {
 			site.adds("a0", &[more]);
 		}
-		assert_eq!(news(&site) + &news(&site), "", "{what}");
+		let told = news(&site) + &news(&site);
+		// That something runs on is said, and ends nothing.
+		let left = told.matches("still runs").count();
+		assert_eq!(left, usize::from(what == "an agent runs"), "{what}");
+		assert!(left == 1 || told.is_empty(), "{what}: {told}");
 		let page = site.tool("one", "state", &json!({})).expect("a page");
 		assert!(page.contains("▶ build"), "{what}: {page}");
 	}

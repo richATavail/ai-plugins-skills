@@ -734,6 +734,10 @@ if_failed = "build"
 - **That last line also ends a step whose report asks something,** such as what is to be decided, or says that something is still to
   come: it has passed or failed like any other, and you need not answer the worker. One that waits for a permission, whose last words are a
   question without that line, or that waits with something of it still running, waits for you.
+- **Where something that the worker started still runs after that line,** the step goes on until that has ended: it may be a build that still
+  works. foreman cannot tell that from a command that waits for input for ever, so it ends neither the step nor the command. A minute after the
+  worker's words the session is told once: whether it ended with `passed` or `failed`, what still runs and for how long, where Claude Code says so,
+  and what it can do. If the worker ends its turn again and something still runs, the session is told again.
 - **A worker that stopped without that line,** and that Claude Code still calls working, counts as over after five minutes with nothing of it
   running. They count from its last words, or from the end of the last thing it had running, whichever is later.
 - **foreman merges nothing.** After the last step the session is told that the piece is ready. If the piece lands before that, its steps end
