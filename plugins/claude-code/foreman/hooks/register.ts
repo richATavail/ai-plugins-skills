@@ -14,7 +14,7 @@ import { PROMPT, USUAL_RESERVE, workerOf } from './workers.ts'
 /** How often a session that coordinates work asks what is new. */
 const TICK_MS = 5000
 
-/** Every how many of these a session asks that is known and coordinates nothing now, or whose program is too old for the record. */
+/** Every how many of these a session asks that is known and coordinates nothing now, whose program is too old for the record, or whose first look did not go through. */
 const SLOWLY = 12
 
 /** How long the program may take: git is asked several times for each piece, and Windows looks a new program over. */
@@ -93,9 +93,11 @@ let mine = ''
 let isTooOld = false
 // Whether a look has gone through since this was loaded: until then nobody knows whether it coordinates.
 let hasLooked = false
-// Whether the look of a start was refused for that, so that the next one is to be that of a start.
+// Whether the look of a start failed, or could not begin beside another, so that one is still to be made. Another
+// session keeps it: its own is owed just the same.
 let isStartOwed = false
-// Whether the person was told of it. None of these four is of a session, but of the program that was loaded with this.
+// Whether the person was told of a record that is too new. Like isTooOld and hasLooked, this is of no session, but
+// of the program that was loaded with this.
 let isToldTooOld = false
 
 /** What is wrong, without the word `Error` before it. */
@@ -410,7 +412,11 @@ const atWork = async ($: EngineInterface): Promise<string[]> =>
 
 /** Asks what is new, for a session that coordinates work. */
 async function tick($: EngineInterface, isNew = false): Promise<void> {
-  if (isTicking) return
+  if (isTicking) {
+    // Nobody else asks for the start of a new session.
+    if (isNew) isStartOwed = true
+    return
+  }
   isTicking = true
   const isStart = isNew || isStartOwed
   compactedSince = new Set()
@@ -426,9 +432,10 @@ async function tick($: EngineInterface, isNew = false): Promise<void> {
     const { orchestrates, is_known, news, over: jobs, remind, has_plan, size: words, workers, toast } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; remind?: { id: string; text: string }[]; has_plan?: boolean; size?: string | null; workers?: number[] | null; toast?: string | null }
     isTooOld = false
     hasLooked = true
-    isStartOwed = false
     if (typeof toast === 'string') $.ui.toast(toast)
     if (whose !== mine) return
+    // Not before: the look of an earlier session settles nothing for this one.
+    isStartOwed = false
     isOn = orchestrates
     isKnown = is_known === true
     if (Array.isArray(workers)) void haveWorkers($, workers)
@@ -448,7 +455,8 @@ async function tick($: EngineInterface, isNew = false): Promise<void> {
     if (isStart && isOn) await followThose($)
     if (has_plan === true) await askPlan($, whose)
   } catch (error) {
-    if (isStart && error instanceof TooOld) isStartOwed = true
+    // Only its answer says whether the session coordinates: without it, nothing else would be asked again.
+    if (isStart) isStartOwed = true
     note($, 'looking for what is new', error)
   } finally {
     isTicking = false
@@ -694,7 +702,7 @@ export const register: Register = on => {
     $.clock.every(TICK_MS, async () => {
       if (await isAnother($)) return tick($, true)
       const isUsual = (isOn || hasNews()) && !isTooOld
-      if (isUsual || ((isKnown || isTooOld) && ++ticks % SLOWLY === 0)) void tick($)
+      if (isUsual || ((isKnown || isTooOld || isStartOwed) && ++ticks % SLOWLY === 0)) void tick($)
     })
 
     return next(e)

@@ -1311,3 +1311,65 @@ describe('a chat whose foreman is too old for the record', () => {
     expect(it.asks.length).toBe(3)
   })
 })
+
+describe('a chat whose first look fails', () => {
+  /** The program is busy until `it.isFree` is set; then the looks say whether the chat coordinates. */
+  const busy = (orchestrates: boolean) => {
+    const it = { isFree: false, ...world() }
+    it.answer = what => {
+      if (what !== 'tick') return { orchestrates, text: '' }
+      if (!it.isFree) throw new Error('busy')
+      return { orchestrates, news: [] }
+    }
+    return it
+  }
+  const looks = (it: World) => it.asks.filter(({ what }) => what === 'tick')
+
+  test('is looked at again until a look goes through', async ($, on) => {
+    const it = busy(true)
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(13 * TICK_MS)
+    const failed = looks(it).length
+    expect(failed).toBeGreaterThan(1)
+    expect(looks(it).map(({ given }) => given['is_start'])).toEqual(Array(failed).fill(true))
+    it.isFree = true
+    await clock.advance(13 * TICK_MS)
+    expect(looks(it)[failed]?.given['is_start']).toBe(true)
+    const before = looks(it).length
+    await clock.advance(12 * TICK_MS)
+    expect(looks(it).length - before).toBe(12)
+    expect(looks(it).at(-1)?.given['is_start']).toBe(false)
+    await report($, 'completed', 'REPORT')
+    expect(told(it)).toContainEqual(expect.objectContaining({ what: 'ended', id: 'a1' }))
+    expect([...it.toasts, ...it.lines]).toEqual([])
+  })
+
+  test('looks no more once one went through, where it coordinates nothing', async ($, on) => {
+    const it = busy(false)
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(12 * TICK_MS)
+    expect(looks(it).length).toBe(2)
+    it.isFree = true
+    await clock.advance(36 * TICK_MS)
+    expect(looks(it).length).toBe(3)
+    expect([...it.toasts, ...it.lines]).toEqual([])
+  })
+
+  test('is not settled by the look of the session before, which was under way when it began', async ($, on) => {
+    let letGo: (value: unknown) => void = () => {}
+    const nothing = { orchestrates: false, news: [] }
+    const it = world({
+      answer: (what, given) => (what === 'tick' && given['session'] === 'chat-1' ? new Promise(resolve => (letGo = resolve)) : nothing),
+    })
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(TICK_MS)
+    it.session = 'chat-2'
+    await clock.advance(TICK_MS)
+    letGo(nothing)
+    await clock.advance(13 * TICK_MS)
+    expect(looks(it).map(({ given }) => [given['session'], given['is_start']])).toEqual([['chat-1', true], ['chat-2', true]])
+  })
+})
