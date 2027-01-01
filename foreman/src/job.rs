@@ -9,7 +9,8 @@ use crate::{
 	kind::Step,
 	link::reviews,
 	piece::{PieceId, Subject},
-	text::Moment,
+	runner,
+	text::{Moment, line},
 	trouble::{Result, refused},
 };
 
@@ -311,12 +312,28 @@ impl Job {
 			&& self.ran_ms < 10_000
 	}
 
-	/// How it ended, in words. One that breaks something is meant to have a
+	/// What held the most memory as it was ended at a limit of that, with the
+	/// words for the limit: foreman writes it last into the log, and anything
+	/// that stands before something else is a program's own. `None` for any
+	/// other end, for a log that is gone, and for one of a foreman that did not
+	/// write it yet.
+	fn most_held(&self, by: EndedBy) -> Option<String> {
+		if !matches!(by, EndedBy::Memory | EndedBy::Share) {
+			return None;
+		}
+		let end = runner::last_lines(Path::new(self.log.as_ref()?));
+		let told = end.lines().last()?.strip_prefix("foreman: ")?;
+		let rest = told.strip_prefix(by.words())?;
+		rest.starts_with(": ").then(|| line(told))
+	}
+
+	/// How it ended, in words: at a limit of memory with what held the most of
+	/// it, where the log tells. One that breaks something is meant to have a
 	/// check fail, so an exit code says the opposite there.
 	#[must_use]
 	pub fn how(&self) -> String {
 		if let Some(by) = self.ended_by {
-			return by.words().to_owned();
+			return self.most_held(by).unwrap_or_else(|| by.words().to_owned());
 		}
 		let exit = self.exit.unwrap_or(-1);
 		if self.has_not_started() {

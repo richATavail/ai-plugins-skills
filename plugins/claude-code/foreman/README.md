@@ -453,7 +453,8 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 - **Cores are shared too.** A job says with `--cores` how many it takes, and waits until they are free. Without that, foreman takes what
   the same command used on average the last time; the first time it holds nothing back for cores. It does not stop a job from using more
   than it said, so give your build tool the same number, such as `cargo build -j 4`.
-- **All jobs together may hold three quarters of your memory.** Beyond that, the one furthest over what it expected is stopped.
+- **All jobs together may hold three quarters of your memory.** Beyond that, the one furthest over what it expected is stopped. The message
+  names what held the most of that job's own memory.
 - **A job also waits while something else fills the computer,** such as a build that was started without foreman: until the memory it needs is
   really free, with a twelfth of all to spare, and the cores that others leave are enough. The session hears only that the computer is
   busy. After 10 minutes the job begins anyway, so that a program that always runs cannot hold it up for good; `wait_minutes` under
@@ -461,6 +462,9 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
   you see while they run. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
+  The 6 GB hold for all that the command starts, so also for a build before the test. When a job is stopped at this limit, the message
+  names the programs that held the most. Where those were mostly compilers and linkers, it says that it was the build and no test, as it
+  seems, and what may help: fewer build jobs, such as `cargo test -j 2`, or an ordinary build before it, run with `--as build`.
   A script that finds out itself whether the fault was caught prints `foreman-break: caught`, or `missed`, in a line of its own, and
   the result says that, whatever the exit code.
 - Any other job has 3 hours, or `--minutes`, which counts what the command builds first, and not the time in line.
