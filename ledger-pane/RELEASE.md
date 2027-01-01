@@ -1,5 +1,16 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.15.3**
+
+- **An answer that Claude filled in itself is no longer recorded as yours.** Claude can send an answer, or a note, along with a question it puts to you. If you have set up a `PreToolUse` hook that allows the question and hands it back as it came, you were not asked, and the ledger took Claude's answer for your decision or for your choice of a topic. Now it is left out, and the decision stays open; decisions recorded earlier are not changed.
+- **What you write in a question dialog in place of picking is kept.** Some apps give it to Claude apart from the answers, and the ledger left it out. Now it stands with the question, which stays open until Claude settles it. Only if the dialog also asked for the session's topic, and you left that unanswered, are your words not recorded, since they may be about the topic.
+- **A note that you type beside an answer is kept** with that answer.
+- **A question that Claude sent in a wrong form is no longer recorded** as an open decision. Claude Code refuses it before you see it, and Claude asks again.
+
+To know: the notification that a decision waits, which Claude sends since 3.15.2, has now been seen to arrive on a phone, with Remote Control.
+
+After the update, type `/reload-plugins` in every open chat.
+
 **New in 3.15.2**
 
 - **Claude now sends the notification that a decision waits,** since those that the plugin sent did not reach the phone. Claude is asked to as it records the decision. If it did not, it is woken for it a minute later, once, if the decision still waits, you wrote nothing in the chat and you are not at the terminal. This costs a little usage, and a turn where Claude has to be woken. One may still come just after you answered. As before, you need Remote Control and "Push when Claude decides" in Claude Code's `/config`, and `/ledger notifications off` turns them off. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#being-told-on-your-phone).

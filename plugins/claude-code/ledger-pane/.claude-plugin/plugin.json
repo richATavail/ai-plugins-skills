@@ -1,6 +1,6 @@
 {
   "name": "ledger-pane",
-  "version": "3.15.2",
+  "version": "3.15.3",
   "description": "Keeps the decisions Claude asks you for, and your tickets from any tracker, across sessions: in a pane beside the chat and in any terminal.",
   "engines": { "claude-code": ">=2.1.348" },
   "types": "./types/index.d.ts",

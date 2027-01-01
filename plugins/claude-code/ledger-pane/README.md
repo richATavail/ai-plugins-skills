@@ -45,7 +45,9 @@ The install may say two things that need nothing of you:
   [The pane](#the-pane)) and `~/.claude/ledger-pane/trackers.json` (see
   [Asking your trackers](#asking-your-trackers)).
 - **"A hook may approve or rewrite every tool call before you're asked."** Claude Code
-  says so of any plugin whose code it cannot check. This one does neither. It lets
+  says so of any plugin whose code it cannot check. This one approves none, and changes
+  one thing only: where Claude puts a question to you and has filled in the answer
+  or a note on it itself, that is left out, so that it is never recorded as yours. Otherwise it lets
   Claude's shell commands and question dialogs run as they are, with the permissions you
   gave, and reads what came of them, to record beads and your answers. Only its own three
   tools are answered by it.
@@ -116,7 +118,13 @@ Work with Claude as you do. What it asks you and the beads it creates go into th
   [Asking your trackers](#asking-your-trackers)).
   The ledger never changes a ticket in its tracker.
 - **Decisions put to you in the question dialog**, recorded as resolved with
-  your answer, or open when you left a question unanswered.
+  your answer, or open when you left a question unanswered. Some of Claude Code's
+  dialogs, though not the terminal's, let you write a message in place of picking. The
+  question then stays open with your words, and Claude is reminded to settle it
+  if they decide it. If the dialog also asked for the session's topic and you left that
+  unanswered, your words are not recorded, since they may be about the topic. A note that
+  you type beside an answer is kept with it. What you had typed in a dialog that closed by
+  itself while you were away is not.
 - **Decisions raised in prose**, which Claude records with the
   `record_decision` tool the plugin gives it: opened before it asks you,
   resolved or dropped once you answer. It can settle a decision of
@@ -370,6 +378,7 @@ is a message like any other. What a script or an agent starts `claude -p` with i
 
 When Claude records a decision, it sends a notification to your phone that it waits, if you are away. It needs [Remote Control](https://code.claude.com/docs/en/remote-control)
 and, in Claude Code's `/config`, "Push when Claude decides". Without Remote Control the terminal shows it, where it can.
+It has been seen to arrive on a phone this way.
 
 - Claude is asked to send it as it records the decision. If it did not, and a minute later the decision still waits and you wrote nothing
   in the chat since, Claude is woken for it, once, also in the middle of its work. If it does not send it then either, it is let go.
