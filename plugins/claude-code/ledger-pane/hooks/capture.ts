@@ -33,6 +33,13 @@ export const askedQuestions = (
     })
 
 /**
+ * Whether the person answered a dialog, and so was there: not where it was
+ * refused, left without an answer, or ran out of time, whatever that picked.
+ */
+export const isAnswered = (answers: Readonly<Record<string, unknown>> | undefined, isIdleTimeout: boolean): boolean =>
+  !isIdleTimeout && Object.values(answers ?? {}).some(answer => typeof answer === 'string' && answer.trim() !== '')
+
+/**
  * The topic question's chip and wording. The plugin asks Claude to put it
  * in exactly these words, and recognizes it by them, so the answer is
  * acted on by the plugin and never recorded as a decision.

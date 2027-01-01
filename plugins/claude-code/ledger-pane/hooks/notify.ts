@@ -106,7 +106,8 @@ export const isDue = (now: number, since: number, last: { at: number; restMs: nu
   now - since >= WAIT_MS && (last === null || now - last.at >= last.restMs)
 
 /**
- * Whether the person wrote a prompt themselves. Claude Code sends many others: that
+ * Whether the person wrote a prompt themselves, by its origin alone. What a session in the
+ * background is started with has that of typed text too: see `isPersons` in `register.tsx`. Claude Code sends many others: that
  * a background task ended, a scheduled prompt, another session's message. Those
  * show nothing of the person being there, and answer nothing in their name.
  */

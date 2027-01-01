@@ -46,7 +46,7 @@ import type {
 import { LONGEST_KEPT_DAYS, copyOfToday, deleteExpired, keepCopy, listCopies } from './backups.ts'
 import type { BackupTools } from './backups.ts'
 import { BEADS } from './beads.ts'
-import { askedQuestions, topicAnswer } from './capture.ts'
+import { askedQuestions, isAnswered, topicAnswer } from './capture.ts'
 import { runFailure } from './commands.ts'
 import {
   GONE,
@@ -284,7 +284,7 @@ let linking: Promise<unknown> = Promise.resolve()
 let isInteractive = false
 // Whether this process works in the background (`isInBackground`), and whether
 // the person has come to its chat: typed in its prompt box, written from the
-// phone, attached an app, or answered in the pane. Until they do, the chat is
+// phone, attached an app, or answered in the pane or a dialog. Until they do, the chat is
 // given none of their questions (`isUnattended`). Then it is theirs until the
 // process ends, through a `/clear` and a resume too: whoever does that is there.
 let isBackground = false
@@ -338,6 +338,8 @@ let signed: { id: string; root: string; project: string; at: number; more: strin
 // The latest writing of that sign, for the next to wait on: an older one that
 // ended later would undo it.
 let signing: Promise<unknown> = Promise.resolve()
+// The chat that a `/clear` or a resume ended last, in place of which another goes on.
+let leftChat: string | null = null
 // What the chat is to a question of the person's: when its last turn began and
 // when it ended, whether agents have worked for it, and its topic. Null for a
 // chat nobody has used yet, and while a turn runs.
@@ -846,8 +848,10 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
     $.ui.log(`ledger-pane: updating the terminal's copy: ${String(error)}`, { to: 'debug' })
   })
   const folder = `${home}/${DB_FOLDER}`
+  const path = `${folder}/ledger.db`
+  await recallChat($, path).catch((error: unknown) => $.ui.log(`ledger-pane: reading the chat's own sign: ${String(error)}`, { to: 'debug' }))
   try {
-    dbPath = `${folder}/ledger.db`
+    dbPath = path
     const run = runner($)
     await store.open(run, async version => {
       await keepCopy(backupTools($), folder, version, new Date())
@@ -1179,15 +1183,37 @@ const isInBackground = async ($: EngineInterface): Promise<boolean> => ((await $
 const isUnattended = (): boolean => isBackground && !hasCome
 
 /**
+ * Whether the person wrote a prompt themselves. By its origin alone the task that
+ * a worker is started with would be theirs, and an answer in it an approval that
+ * nobody gave. What they type in a chat in the background shows in its prompt box
+ * first, and whoever writes from the phone or from Slack is noted before this is asked.
+ */
+const isPersons = (origin: PromptOrigin | undefined): boolean => isFromPerson(origin) && !isUnattended()
+
+/**
  * Notes that the person has come to this chat. The first time a chat in the
- * background says so in its sign at once: loaded again before the next look, the
- * plugin would take it for one that nobody uses. Not waited for, and it never
- * fails, as it hangs on what the person does.
+ * background says so in its sign at once, and again once it goes on under a new
+ * ID: loaded again before the next look, the plugin would take it for one that
+ * nobody uses.
  */
 function noteCome($: EngineInterface): void {
-  if (hasCome) return
+  const isSaid = signed !== null && signed.id !== leftChat
+  if (hasCome && isSaid) return
   hasCome = true
-  if (isBackground) void renewSign($).catch((error: unknown) => $.ui.log(`ledger-pane: saying that the person came: ${String(error)}`, { to: 'debug' }))
+  sayCome($)
+}
+
+/**
+ * Has a chat in the background say in its sign that the person came. Not waited
+ * for, and it never fails, as it hangs on what the person does. While Claude Code
+ * still gives the ID of the chat that was left, that one's sign is not written again.
+ */
+function sayCome($: EngineInterface): void {
+  if (!isBackground || dbPath === null) return
+  const say = async (): Promise<void> => {
+    if (leftChat === null || (await $.session.id()) !== leftChat) await renewSign($)
+  }
+  void say().catch((error: unknown) => $.ui.log(`ledger-pane: saying that the person came: ${String(error)}`, { to: 'debug' }))
 }
 
 /**
@@ -1511,7 +1537,10 @@ async function serveAnswer(
   const request = answerRequest(input)
   if ('refusal' in request) return { deny: request.refusal }
   const { id, said, bead } = request
-  if (isUnattended()) return { deny: refusedAnswer(id) }
+  if (isUnattended()) {
+    await waitAgain($, current.project, id).catch((error: unknown) => $.ui.log(`ledger-pane: having a question wait again: ${String(error)}`, { to: 'debug' }))
+    return { deny: refusedAnswer(id) }
+  }
   const key = { project: current.project, id }
   const run = runner($)
   try {
@@ -1534,6 +1563,18 @@ async function serveAnswer(
     await fail($, 'answering a question', error)
     return { deny: `The ledger could not record that: ${error instanceof Error ? error.message : String(error)}` }
   }
+}
+
+/**
+ * Has a question wait again whose answer was refused, where it counts as told to
+ * this chat: else it would not be given to it once the person comes. One told to
+ * another chat is that one's.
+ */
+async function waitAgain($: EngineInterface, project: string, id: string): Promise<void> {
+  if (!(await reload($))) return
+  const { questions } = await ledgerOf($)
+  const isTold = questions.some(one => one.project === project && one.id === id && one.waits && one.isTold && one.toldTo === sessionId)
+  if (isTold) await putBackAsked($, project, [id], sessionId)
 }
 
 /** What Claude is told when a decision it would change is settled. */
@@ -1633,12 +1674,11 @@ async function promptContext($: EngineInterface, prompt: string): Promise<string
 /**
  * A prompt the person sent that opens as a pane answer does is a reply they
  * drafted from `Something else…`: it is recorded as their answer to that
- * decision, which stays open for Claude to settle. A prompt they did not write
- * is never taken for one: a plugin's, so an answer the pane sent itself is
- * recorded once, when it was sent; nor another session's.
+ * decision, which stays open for Claude to settle. Only for a prompt that they
+ * wrote ({@link isPersons}): an answer that the pane sent itself was recorded
+ * when it was sent.
  */
-async function recordDraftedReply($: EngineInterface, prompt: string, origin: PromptOrigin | undefined): Promise<void> {
-  if (!isFromPerson(origin)) return
+async function recordDraftedReply($: EngineInterface, prompt: string): Promise<void> {
   const reply = draftedReply(prompt, await read($, itemsAtom))
   if (reply === null) return
   await store.logAnswer(runner($), reply.key, { kind: 'reply', text: reply.text }, sessionId, now())
@@ -1651,11 +1691,12 @@ async function recordDraftedReply($: EngineInterface, prompt: string, origin: Pr
  * is. One that was reworded since they were shown it is not recorded; nor is a
  * number for one that was ever reworded, where this process did not list it and
  * so cannot know which options they saw. What Claude showed them is not known here
- * either, so it judges by the chat. Null where there is nothing to say.
+ * either, so it judges by the chat. Only for a prompt that the person wrote
+ * ({@link isPersons}). Null where there is nothing to say.
  */
-async function takeTypedAnswers($: EngineInterface, prompt: string, origin: PromptOrigin | undefined, wasWorking: boolean): Promise<string | null> {
+async function takeTypedAnswers($: EngineInterface, prompt: string, wasWorking: boolean): Promise<string | null> {
   const project = link?.key.project
-  if (!isFromPerson(origin) || project === undefined) return null
+  if (project === undefined) return null
   const typed = typedAnswers(prompt, await read($, itemsAtom), project)
   if (typed.length === 0) return null
   const isChanged = ({ item, said }: Typed): boolean =>
@@ -3153,12 +3194,12 @@ function leaveChat(): void {
 /**
  * Goes on from the sign that the plugin gave of this very chat before it was
  * loaded again. An older plugin's does not say whether the person came to it,
- * and has its last turn in `used` alone.
+ * and has its last turn in `used` alone. `path` is where the ledger is, which is
+ * not open yet: until it is, no new sign is given, which would undo this one.
  */
-async function recallChat($: EngineInterface): Promise<void> {
-  if (dbPath === null) return
+async function recallChat($: EngineInterface, path: string): Promise<void> {
   const id = await $.session.id()
-  const file = `${signs(dbPath)}/${id}.json`
+  const file = `${signs(path)}/${id}.json`
   if (!(await $.fs.exists(file))) return
   const at = await $.clock.now()
   const sign = readSign(id, String(await $.fs.read(file)), at)
@@ -3870,6 +3911,8 @@ export const register: Register = (on, options) => {
   trackersFile = typeof options.trackers_file === 'string' ? options.trackers_file.trim() : ''
 
   on('session.start', async ($, e, next) => {
+    // Before anything is waited for: the person may come meanwhile.
+    hasCome = false
     isTurnedOff = await isSwitchedOff($)
     if (isTurnedOff) {
       await $.command.register({ name: 'ledger', description: 'The ledger is turned off: /ledger on turns it on' })
@@ -3879,7 +3922,6 @@ export const register: Register = (on, options) => {
       return next(e)
     }
     // A desktop app or a phone may have been attached since before the plugin was loaded again, and is not attached anew.
-    hasCome = false
     const surfaces = await $.session.surfaces()
     if (surfaces.some(surface => surface !== 'terminal')) hasCome = true
     isInteractive = e.isInteractive || surfaces.length > 0 || (await isAdapterChat($))
@@ -3928,7 +3970,8 @@ export const register: Register = (on, options) => {
       isDeferred: false,
     })
     await start($, retentionDays)
-    await recallChat($).catch((error: unknown) => $.ui.log(`ledger-pane: reading the chat's own sign: ${String(error)}`, { to: 'debug' }))
+    // They may have come while the ledger was not open yet.
+    if (hasCome) sayCome($)
     // A change to the options loads the plugin again under an open pane.
     await repaintPane($)
     if (isInteractive || (await isPaneOpen($))) keepLooking($)
@@ -3969,6 +4012,7 @@ export const register: Register = (on, options) => {
     if (e.reason === 'clear' || e.reason === 'resume') {
       callOffAll($, e.reason === 'clear' ? 'the chat was cleared' : 'another conversation took its place')
       entering = null
+      leftChat = e.sessionId
     }
     try {
       // What it was given is not for the next chat to be reminded of.
@@ -4062,11 +4106,13 @@ export const register: Register = (on, options) => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    if (dbPath === null) return next(e)
     // What is typed at the computer has shown in the prompt box already.
     if (e.origin?.kind === 'bridge' || e.origin?.kind === 'slack-ping') noteCome($)
+    if (dbPath === null) return next(e)
+    // As it is now: whoever comes while this is seen to did not write it.
+    const isTheirs = isPersons(e.origin)
     // Whoever writes here has seen what was asked before.
-    if (isFromPerson(e.origin)) callOffAll($, 'you wrote in the chat')
+    if (isTheirs) callOffAll($, 'you wrote in the chat')
     let context: string[] = []
     try {
       context = await promptContext($, e.text)
@@ -4074,12 +4120,12 @@ export const register: Register = (on, options) => {
       await fail($, 'preparing the prompt’s context', error)
     }
     try {
-      await recordDraftedReply($, e.text, e.origin)
+      if (isTheirs) await recordDraftedReply($, e.text)
     } catch (error) {
       await fail($, 'recording a reply to a decision', error)
     }
     try {
-      const chosen = await takeTypedAnswers($, e.text, e.origin, e.turnId !== undefined)
+      const chosen = isTheirs ? await takeTypedAnswers($, e.text, e.turnId !== undefined) : null
       if (chosen !== null) context.push(chosen)
     } catch (error) {
       await fail($, 'recording an answer to a decision', error)
@@ -4122,10 +4168,14 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const result = await next(e)
-    if (e.tool !== 'AskUserQuestion' || dbPath === null) return result
+    if (e.tool !== 'AskUserQuestion') return result
     const answered = 'deny' in result ? undefined : (result.result as { answers?: Readonly<Record<string, unknown>>; afkTimeoutMs?: number })
+    const isIdleTimeout = answered?.afkTimeoutMs !== undefined
+    // A terminal that is attached to a chat in the background raises nothing, and a dialog's answer does not show in the prompt box.
+    if (isAnswered(answered?.answers, isIdleTimeout)) noteCome($)
+    if (dbPath === null) return result
     try {
-      await captureQuestions($, e.questions, answered?.answers, answered?.afkTimeoutMs !== undefined)
+      await captureQuestions($, e.questions, answered?.answers, isIdleTimeout)
     } catch (error) {
       await fail($, 'recording questions', error)
     }
