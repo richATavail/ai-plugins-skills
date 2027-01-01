@@ -541,10 +541,10 @@ wait to the end.
 
 foreman does a job that was handed over by itself, in the same line and with the same limits, also when Claude Code is closed. You can stop it in the view.
 The coordinating session gets one message once all that was handed over for a piece is done. What it or the worker that ran it stopped is left out,
-unless an agent on the piece may have done so; `foreman notes W-12 --agents` has its notes. Notes that come again, also with lines added at their
-end, are shown once, and any other code they were for is named. The message says too when the result counts for
-no code, as when files changed meanwhile, and comes again until the session has it. An agent in the middle of writing should
-rather wait: a fresh one would have to read everything again.
+unless an agent of it at work on the piece, or on none that is known, may have done so; `foreman notes W-12 --agents` has its notes. Notes that
+come again, also with lines added at their end, are shown once, and each job that has notes is named with how it ended and its code. The message
+says too when the result counts for no code, as when files changed meanwhile, and comes again until the session has it. An agent in the middle of
+writing should rather wait: a fresh one would have to read everything again.
 
 **Reviewers** build in a copy and don't know the piece. Without `--piece` and `--wave`, a job there is for what the
 review is of, and elsewhere for the open piece whose code is in the folder. Among the piece's jobs it is

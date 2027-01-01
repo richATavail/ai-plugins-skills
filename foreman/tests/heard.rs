@@ -820,7 +820,9 @@ fn a_job_with_notes_that_an_agent_may_have_stopped_is_told_of() {
 		("over before the job was", true),
 		("noted after the stop", true),
 		("over before the stop", false),
+		("on no piece that is known", true),
 		("on another piece", false),
+		("of another session", false),
 		("stopped by a worker", false),
 	] {
 		let site = Site::new();
@@ -828,6 +830,12 @@ fn a_job_with_notes_that_an_agent_may_have_stopped_is_told_of() {
 		has_an_agent(&site);
 		if case == "on another piece" {
 			site.sql("UPDATE agents SET piece = 2");
+		}
+		if case == "on no piece that is known" {
+			site.sql("UPDATE agents SET piece = NULL");
+		}
+		if case == "of another session" {
+			site.sql("UPDATE agents SET session = 'two'");
 		}
 		let mut who = "one";
 		if case == "stopped by a worker" {
@@ -864,11 +872,16 @@ fn a_job_with_notes_that_an_agent_may_have_stopped_is_told_of() {
 	}
 }
 
-/// Of a wave nobody knows which agents work for it, so any may have stopped its
-/// job.
+/// Of a wave nobody knows which agents work for it, so any agent of the
+/// session may have stopped its job. One of another session has another ID.
 #[test]
-fn a_waves_job_with_notes_that_any_agent_may_have_stopped_is_told_of() {
-	for is_at_work in [true, false] {
+fn a_waves_job_with_notes_that_any_agent_of_the_session_may_have_stopped_is_told_of()
+ {
+	for (case, is_told) in [
+		("at work", true),
+		("over", false),
+		("of another session", false),
+	] {
 		let site = Site::new();
 		site.set(LET_GO);
 		let wave = json!({"action": "start_wave", "name": "all",
@@ -876,8 +889,11 @@ fn a_waves_job_with_notes_that_any_agent_may_have_stopped_is_told_of() {
 		site.tool("one", "piece", &wave).expect("it is started");
 		has_an_agent(&site);
 		site.sql("UPDATE agents SET piece = NULL");
-		if !is_at_work {
+		if case == "over" {
 			agent_ends(&site, "completed", true);
+		}
+		if case == "of another session" {
+			site.sql("UPDATE agents SET session = 'two'");
 		}
 		let file = site.home().join("handed.md");
 		fs::write(&file, "Merge it.").expect("it is written");
@@ -890,8 +906,8 @@ fn a_waves_job_with_notes_that_any_agent_may_have_stopped_is_told_of() {
 		assert_eq!(code, 0, "{said}");
 		is_over(&site);
 		let told = over(&site);
-		assert_eq!(told.contains("Merge it."), is_at_work, "{told}");
-		assert_eq!(told.is_empty(), !is_at_work, "{told}");
+		assert_eq!(told.contains("Merge it."), is_told, "{case}: {told}");
+		assert_eq!(told.is_empty(), !is_told, "{case}: {told}");
 	}
 }
 
@@ -985,20 +1001,26 @@ fn notes_that_stand_in_others_are_left_out() {
 	}
 }
 
-/// Whose notes are left out still has its code named, where that is not the
-/// code of the notes that are shown: else a failure on older code reads as one
-/// on that which is shown. Several that grew are all held against those shown.
+/// Each job with notes is named with how it ended and its code, beside its
+/// notes, or beside the job whose notes say the same: with several jobs nobody
+/// could tell else which is which, nor for which code one of them ran.
 #[test]
-fn whose_notes_are_left_out_has_its_code_named() {
+fn each_job_with_notes_is_named_with_its_code() {
 	const NOTES: &str = "Mend the bound.";
 	const MORE: &str = "Mend the bound.\nThen ask.";
 	const MOST: &str = "Mend the bound.\nThen ask.\nThen land it.";
-	const SAME: &str = "the same notes as job";
+	const SAME: &str = "The same notes as job";
 	const LESS: &str = ", but for the last lines there";
 	// Each with whether something is committed before it.
 	for (given, says) in [
-		(&[(NOTES, false), (NOTES, false)][..], vec![]),
-		(&[(NOTES, false), (MORE, false)], vec![]),
+		(
+			&[(NOTES, false), (NOTES, false)][..],
+			vec![(2, format!("{SAME} 1."))],
+		),
+		(
+			&[(NOTES, false), (MORE, false)],
+			vec![(1, format!("{SAME} 2{LESS}."))],
+		),
 		(
 			&[(NOTES, false), (NOTES, true)],
 			vec![(2, format!("{SAME} 1."))],
@@ -1018,14 +1040,14 @@ fn whose_notes_are_left_out_has_its_code_named() {
 				(2, format!("{SAME} 3{LESS}.")),
 			],
 		),
-		// One of those that are shown in its place has its code.
+		// Two go on from the first: the earlier of them is named.
 		(
 			&[
 				(NOTES, false),
 				("Mend the bound.\nThen wait.", true),
 				(MORE, false),
 			],
-			vec![],
+			vec![(1, format!("{SAME} 2{LESS}."))],
 		),
 	] {
 		let site = Site::new();
@@ -1039,24 +1061,71 @@ fn whose_notes_are_left_out_has_its_code_named() {
 			hands(&site, "one", ("--then", notes), "exit 3");
 			is_over(&site);
 		}
-		if says.is_empty() && given.len() == 3 {
-			// The first is held against two, and the last has its code.
-			site.sql(
-				"UPDATE handoffs SET code =
-					(SELECT code FROM handoffs WHERE job = 1) WHERE job = 3",
-			);
-		}
 		let told = over(&site);
 		let case = format!("{given:?}: {told}");
 		assert_eq!(told.matches(SAME).count(), says.len(), "{case}");
-		for (job, says) in says {
+		for job in 1..=given.len() {
+			let begins = format!("\nJob {job}, exit 3. Folder ");
+			assert_eq!(told.matches(&begins).count(), 1, "{begins}{case}");
+			let after = says
+				.iter()
+				.find(|(it, _)| *it == job)
+				.map_or("Notes:", |(_, says)| says);
 			let line = format!(
-				" at {}; everything was committed.\nJob {job}, exit 3: {says}\n",
+				" at {}; everything was committed.\n{after}\n",
 				codes[job - 1]
 			);
-			assert!(told.contains(&line), "{line}{case}");
+			let block = told.split(&begins).nth(1).unwrap_or_default();
+			let head: String = block.split_inclusive('\n').take(2).collect();
+			assert!(head.ends_with(&line), "{job}: {line}{case}");
 		}
 	}
+}
+
+/// Hands over job 1 once more, which runs already, with these notes.
+fn hands_again(site: &Site, notes: &str) {
+	let file = site.home().join("handed.md");
+	fs::write(&file, notes).expect("it is written");
+	let file = file.to_str().expect("it is text");
+	let words = ["hand", "1", "--then", file];
+	let (code, said) = foreman(site, Some("one"), &words);
+	assert_eq!(code, 0, "{said}");
+}
+
+/// A job that was handed over twice is one job still: its notes are not said
+/// to be those of itself.
+#[test]
+fn a_job_that_was_handed_over_twice_is_not_held_against_itself() {
+	const NOTES: &str = "Mend the bound.";
+	const MORE: &str = "Mend the bound.\nThen ask.";
+	for (first, second) in [(NOTES, NOTES), (NOTES, MORE), (MORE, NOTES)] {
+		let site = Site::new();
+		site.set(LET_GO);
+		hands(&site, "one", ("--then", first), WAITS);
+		hands_again(&site, second);
+		job_ends(&site, 0);
+		let told = over(&site);
+		let case = format!("{first:?}, {second:?}: {told}");
+		assert_eq!(told.matches("\nJob 1, passed").count(), 1, "{case}");
+		assert_eq!(told.matches("\nNotes:\n").count(), 1, "{case}");
+		assert!(!told.contains("same notes"), "{case}");
+	}
+}
+
+/// A job whose notes stand in those of another is said so once, also where it
+/// was handed over twice.
+#[test]
+fn a_job_handed_over_twice_is_held_against_another_once() {
+	let site = Site::new();
+	site.set(LET_GO);
+	hands(&site, "one", ("--then", "Mend the bound."), WAITS);
+	hands_again(&site, "Mend the bound.");
+	let more = "Mend the bound.\nThen ask.";
+	hands(&site, "one", ("--then", more), "exit 0");
+	job_ends(&site, 0);
+	let told = over(&site);
+	assert_eq!(told.matches("\nJob 1, ").count(), 1, "{told}");
+	assert_eq!(told.matches("same notes as job 2").count(), 1, "{told}");
 }
 
 /// Who reads the log in place of asking is not seen to have the result.

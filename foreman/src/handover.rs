@@ -526,7 +526,7 @@ pub fn news(
 		let ran = it.worker(write, project)?;
 		let own = ran.as_ref().filter(|it| it.session == session);
 		if is_known_there(session, (it, &job), own)
-			&& !may_be_an_agents(write, whose, (it, &job))?
+			&& !may_be_an_agents(write, session, (it, &job))?
 		{
 			idle.push(it.id);
 		}
@@ -625,28 +625,28 @@ fn is_known_there(
 /// Whether an agent may have been the one that stopped a job by the ID of its
 /// session, which both have: then the session may know nothing of it, and the
 /// notes would be lost to it where that agent ends without a report. So it is
-/// where one was at work on the piece as the job ended, and as it was asked to,
-/// which may be seconds before: an agent may be over by then, or be noted only
-/// after the stop. For a wave it is so where any was at work, since nobody knows
-/// which work for it. A worker has an ID of its own.
+/// where an agent of this session, for one of another has another ID, was at
+/// work at some moment from when the stop was asked for, which may be seconds
+/// before the end, until the job ended: on its piece, or on none that is known,
+/// for it may be this one. For a wave it is so where any agent of the session
+/// was, since nobody knows which work for it. A worker has an ID of its own.
 fn may_be_an_agents(
 	read: &Connection,
-	(project, session): (&str, &str),
+	session: &str,
 	(it, job): (&Handed, &job::Job),
 ) -> Result<bool> {
+	let Some(ended_at) = job.ended_at else {
+		return Ok(false);
+	};
 	if it.stopped_by.as_deref() != Some(session) {
 		return Ok(false);
 	}
-	for at in [job.stop_asked_at, job.ended_at].into_iter().flatten() {
-		let was_there = match &it.subject {
-			Subject::Piece(id) => agent::was_on(read, project, *id, at)?,
-			Subject::Wave(_) => agent::was_any(read, project, at)?,
-		};
-		if was_there {
-			return Ok(true);
-		}
-	}
-	Ok(false)
+	let piece = match &it.subject {
+		Subject::Piece(id) => Some(*id),
+		Subject::Wave(_) => None,
+	};
+	let asked_at = job.stop_asked_at.unwrap_or(ended_at);
+	agent::may_have_been_on(read, session, piece, (asked_at, ended_at))
 }
 
 /// Whether nothing can follow from a job that nobody left notes for, so that
@@ -1031,27 +1031,32 @@ fn is_repeated_in(it: &Handed, other: &Handed) -> bool {
 		.is_some_and(|(end, _)| end.trim().is_empty())
 }
 
-/// What is said in place of notes that these others repeat: for which code the
-/// job ran, or nothing where one of the others has the same. How the job ended
-/// stands with it, for the list of the jobs does not number them.
+/// What stands before the notes of a job, or before what is said in their place:
+/// which job it is, how it ended and for which code. The list of the jobs does
+/// not number them, and with several nobody could tell else which is which.
+fn job_line((it, job): (&Handed, &job::Job)) -> String {
+	format!("\nJob {}, {}. {}.\n", job.id, job.how(), it.code)
+}
+
+/// What is said in place of notes that these others repeat: which job has them.
+/// Nothing where the job itself is one of those, as it was handed over twice:
+/// it has its notes beside it then.
 fn in_place_of_notes(
 	(it, job): (&Handed, &job::Job),
 	others: &[&Handed],
 ) -> Option<String> {
-	let first = others.first()?;
-	if others.iter().any(|other| other.code == it.code) {
+	if others.iter().any(|other| other.job == it.job) {
 		return None;
 	}
+	let first = others.first()?;
 	let less = if first.notes == it.notes {
 		""
 	} else {
 		", but for the last lines there"
 	};
 	Some(format!(
-		"\n{}.\nJob {}, {}: the same notes as job {}{less}.\n",
-		it.code,
-		job.id,
-		job.how(),
+		"{}The same notes as job {}{less}.\n",
+		job_line((it, job)),
 		first.job
 	))
 }
@@ -1137,14 +1142,19 @@ fn words(
 			continue;
 		}
 		if shown.iter().any(|one| one.id == it.id) {
-			text += &format!("\n{}.\nNotes:\n{}\n", it.code, it.notes);
+			text += &format!("{}Notes:\n{}\n", job_line((it, job)), it.notes);
 		} else if left_out.iter().any(|one| one.id == it.id) {
 			let others: Vec<&Handed> = shown
 				.iter()
 				.filter(|other| is_repeated_in(it, other))
 				.copied()
 				.collect();
-			text += &in_place_of_notes((it, job), &others).unwrap_or_default();
+			// Once, also where it was handed over twice with the same.
+			if let Some(said) = in_place_of_notes((it, job), &others)
+				&& !text.contains(&said)
+			{
+				text += &said;
+			}
 		}
 	}
 	Ok(text)
