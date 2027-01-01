@@ -43,7 +43,7 @@ Each time counts only while the computer is awake:
 | **Patience:** how long a job waits for cores that others use, and until somebody is told that it waits for memory | 10 minutes | the person |
 | **Going before:** how long short jobs may go before one that waits | 30 minutes | the person |
 | **Settling in:** after that, what foreman assumed gives way to what it measured | 5 minutes | the person |
-| **To spare:** memory that foreman leaves free | a twelfth of all | foreman |
+| **To spare:** memory that foreman leaves free | a twelfth of all; a sixth while macOS warns | foreman |
 | **Before one is ended:** how long a shortage lasts that is not grave, and how long it is waited between two | 10 seconds | foreman |
 | **Worth it:** the least that a job uses which is ended for memory | 256 MB | foreman |
 | **Limit of time** of a job | 3 hours | the person, and the order |
@@ -52,7 +52,8 @@ Each time counts only while the computer is awake:
 | **Coming back:** how long a place is kept for somebody who went away from it | 15 minutes | foreman |
 
 What the person sets for the whole computer stands in their own settings. A project can set a smaller share for itself: then its own jobs
-together have to keep to that one too.
+together have to keep to that one too. How long a job **has waited** is counted from its order, whatever it waited for, but without the time
+in which its place was only kept (LIN-12).
 
 ## Rules
 
@@ -77,9 +78,9 @@ not ten.
 | **Free memory** | what is free, less what is kept for running jobs and less what is *to spare*, covers its count; and there is no shortage |
 | **Free cores** | the cores that others do not use cover what all running jobs take, and its count, of which no more than three quarters of all cores are asked for here |
 | **Alone** | nothing of foreman runs, if the order said that it is to be alone; and no job runs that said so |
+| **Share of its project** | what the running jobs of its project take, and its count, are within the smaller share that the project set for itself, if it did |
 
-A job whose count is larger than the share is counted with the whole share. One that is counted with no cores needs no room in cores. What
-foreman leaves to a job is at least this: with nothing else at work on the computer, each one begins.
+A job whose count is larger than the share, or than that of its project, is counted with the whole of it. One that is counted with no cores needs no room in cores.
 *Why:* each of these can be lacking while the others are there.
 
 **LIN-4** A job for which there is no room waits. Until it has waited for the time *going before*, a short job that comes after it may begin
@@ -88,13 +89,14 @@ if there is room for that one; no other may. After that nobody who comes later b
 and at a time that anybody can read from a clock. Today it is reckoned from the ends of other jobs, which nobody knows.
 
 **LIN-5** A job **waits for others** when there would be no room for it even if nothing of foreman ran, or if there is a shortage. Such a
-one holds up nobody, however long it has waited: whoever comes later begins as if it were not there. What follows once it has waited for the
-time *patience*, for whatever reason:
+one holds up nobody, however long it has waited: whoever comes later begins as if it were not there. One that lacks only room in the share
+of its project holds up only jobs of that project. What follows once a job has waited for the time *patience*:
 
-| It lacks | What follows |
+| It waits for | What follows |
 | --- | --- |
-| **cores** | cores that others use are not held against it any more |
-| **memory**, or there is a shortage | it goes on waiting, on every system. The person is told, and so is the session that hears of its end: one can close a program, the other ask for less or take the order back |
+| **cores** that others use | they are not held against it any more |
+| **memory** that others use, or the end of a shortage | it goes on waiting, on every system. The person is told, and so is the session that hears of its end: one can close a program, the other ask for less or take the order back. That is also so for a job that the computer, with its system alone, has never enough memory for |
+| **another computer** that does not answer (LIN-17) | it goes on waiting, and both are told as well |
 
 *Why:* a program that always runs cannot be waited for. With too few cores a job is only slow. With too little memory it, or another one
 that has nearly finished, is ended at once, again and again.
@@ -106,16 +108,16 @@ that has nearly finished, is ended at once, again and again.
 | | Memory | Cores |
 | --- | --- | --- |
 | **Said** in the order, or for the step in the settings | that | that |
-| **Learned** from the last run of the same command in this project on this computer that passed | the most that it used | what it used on average |
-| **Assumed** | 8 GB, or a sixth of the share if that is less; but what an earlier run of this command used at most, however it ended, if that is more | none |
+| **Learned** from runs of the same command in this project on this computer | the most that it used in the last run that passed, or in one since, however that ended. Did none pass: the most that any used, if that is more than what would be assumed | what it used on average in the last run that passed |
+| **Assumed** | 8 GB, or a sixth of the share if that is less | none |
 
 *Why:* who gives the order knows best. Who does not know says nothing and is not made to guess: foreman measures it the first time. An
 assumption has to be so small that on a small computer two such jobs still run beside each other. And what was ended because it held 40 GB
 is not begun again as if it needed 8.
 
 **LIN-7** Memory that was assumed is given up after the time *settling in*: from then on the count is the most that the job used so far and
-a quarter more. What was said or learned stays to the end. Did a job use less than half of what was said for it, whoever ordered it is told
-so with its result, with both numbers.
+a quarter more. What was said or learned stays to the end, and so does all that a job in a container is counted with. Did a job use less
+than half of what was said for it, whoever ordered it is told so with its result, with both numbers.
 *Why:* half of all jobs are counted with 8 GB and never hold 2. But what was said may be for the last minute of a build, and room that was
 given away is gone by then.
 
@@ -158,8 +160,9 @@ began.
 *Why:* an agent ends and its work goes on. And who was let go after four minutes is not to stand at the end again.
 
 **LIN-13** An order that waits does not end because the process is gone that waited for it, as after a crash or a restart of the computer.
-Any foreman that looks goes on with it, if its place is to stay by LIN-12. Is its folder gone, or has it other code than when the process
-was last there, it is not begun: it is over as never began, with that as the reason.
+Any foreman that looks goes on with it, if its place is to stay by LIN-12; foreman does not run by itself, so that is when it is next used.
+Is its folder gone, or has it other code than when the process was last there, it is not begun: it is over as never began, with that as the
+reason. An order whose code another computer has is not meant: whoever looks asks there what became of it.
 *Why:* it has not begun, so nothing is done twice. But a check of other code than was meant answers no question; a workflow orders it anew
 by itself.
 
@@ -168,15 +171,16 @@ down: whoever waits sees that by itself. What the person said may stay after a j
 *Why:* a dead job would else keep others out, and a server that stays would do so for days.
 
 **LIN-15** What the person sets counts from then on for all that waits. A process that waits for an order and finds that a newer foreman was
-put in its place leaves the order to that one, by LIN-13, and keeps its place. Running jobs go on with the foreman that began them, and the
-newer one counts them.
+put in its place has that one go on with the order in its place in the line, and ends only when the order was taken over. Running jobs go on
+with the foreman that began them, and the newer one counts them.
 *Why:* an update comes while jobs wait, nearly always, and two rules at once in one line are none.
 
 ### Another computer
 
 **LIN-16** An order for another computer stands in the line there, and foreman there decides by these rules with the numbers of that
-computer. All that was said with the order goes along. Here it takes no room, and it reads as waiting until it has begun there. A computer
-that has two names here has one line.
+computer. All that was said with the order goes along. Here it takes no room, and it reads as waiting until it has begun there. Why it
+waits, since when, and that somebody is to be told (LIN-5) is asked for there, and shown and told here. A computer that has two names here
+has one line.
 *Why:* only there it is known what runs there.
 
 **LIN-17** The code goes along with the order as the folder has it at that moment, and the result is one for that code. It is put into the
@@ -194,13 +198,15 @@ of these that is so:
 
 | | The job waits |
 | --- | --- |
-| 1 | for the other computer to answer |
-| 2 | for its folder there |
-| 3 | since the computer is short of memory |
-| 4 | for memory, or cores, that others use (LIN-5) |
-| 5 | to be alone, or for one that is |
-| 6 | for memory, or cores, that foreman's jobs take |
-| 7 | behind one that has waited longer |
+| 1 | for whoever went away from it to come back (LIN-12) |
+| 2 | for the other computer to answer |
+| 3 | for its folder there |
+| 4 | since the computer is short of memory |
+| 5 | for memory, or cores, that others use (LIN-5) |
+| 6 | to be alone, or for one that is |
+| 7 | for memory, or cores, of the share of its project |
+| 8 | for memory, or cores, that foreman's jobs take |
+| 9 | behind one that has waited longer |
 
 How long it waited for each is kept with the job.
 *Why:* a reason that is made up afterwards can be another than the true one. And whether these rules are good can only be seen from what
