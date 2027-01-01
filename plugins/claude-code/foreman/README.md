@@ -599,7 +599,8 @@ You can add as many computers as you like, each under a name that you choose: `f
 - **Two lines of jobs on one computer:** add it twice, under two names and with two folders, such as
   `foreman computer add small my-linux-pc --folder foreman-small`. A long job and small ones then run beside each other. Say with `--gb` and `--cores` what
   each takes: a job waits there while the memory or the cores that it needs are in use, by the other line too, though not for longer than `wait_minutes`. Neither
-  number is a wall; only a [container](#jobs-in-a-container-there) is. Each line has its own copies of the code and its own builds, so both take room on the disk.
+  number is a wall; only a [container](#jobs-in-a-container-there) is. On a Mac there a job also waits for memory to come free, as it does here, whatever
+  `wait_minutes` says. Each line has its own copies of the code and its own builds, so both take room on the disk.
 - **`--bring target/report`** fetches a file or a folder that the job left there. It goes beside the job's log, never into your project.
 - `foreman computer` lists your computers and whether each answers. `m` in the view shows them too. `foreman computer remove windows` takes
   foreman away from there again, with all that it made. Other files in its folder stay, and it names them. After an update of the plugin, foreman brings the program there up to

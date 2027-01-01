@@ -2219,14 +2219,19 @@ impl Running {
 			return true;
 		}
 		match self.furthest() {
-			Some((id, _)) => id == self.id,
+			// Where the record has none yet that holds enough, it soon will, and
+			// then it has the same one for all.
+			Some((furthest, _)) => furthest == Some(self.id),
 			None => held > self.expects,
 		}
 	}
 
 	/// Which job of those at work is furthest over what it expected, and how
-	/// much all of them hold. One whose runner is gone holds nothing any more.
-	fn furthest(&self) -> Option<(i64, u64)> {
+	/// much all of them hold, by what the record has; `None` where it cannot be
+	/// read. It is none that holds less than [`WORTH`]: that one would not end
+	/// in a shortage, and every other would leave it to that one. One whose
+	/// runner is gone holds nothing any more.
+	fn furthest(&self) -> Option<(Option<i64>, u64)> {
 		let jobs = crate::job::open(self.store.read()).ok()?;
 		let running: Vec<_> = jobs.iter()
 				.filter(|job| job.began_at.is_some())
@@ -2250,9 +2255,10 @@ impl Running {
 			i128::from(job.held) - i128::from(job.expects)
 		};
 		let furthest = there()
-			.filter(|job| job.held > 0)
-			.max_by_key(|job| (over(job), job.id))?;
-		Some((furthest.id, together))
+			.filter(|job| job.held >= WORTH)
+			.max_by_key(|job| (over(job), job.id))
+			.map(|job| job.id);
+		Some((furthest, together))
 	}
 
 	/// Writes how far the job is, and gives why it has to end, if it has.
@@ -2307,7 +2313,7 @@ impl Running {
 			return None;
 		}
 		let (furthest, together) = self.furthest()?;
-		(together > share && furthest == id).then_some(EndedBy::Share)
+		(together > share && furthest == Some(id)).then_some(EndedBy::Share)
 	}
 
 	/// Records that the job is over, with which of its commands failed and what
@@ -2559,6 +2565,94 @@ mod tests {
 		assert!(!has(49_000));
 		assert!(has(50_500) && has(59_900));
 		assert!(!has(60_100) && !has(90_500));
+	}
+
+	/// A job at work as its runner has it, for which of them is to end.
+	fn at_work(home: &Path, id: i64, expects: u64) -> Running {
+		Running {
+			store: Store::open(&home.join("x.db")).expect("opens"),
+			home: home.to_owned(),
+			id,
+			mark: String::new(),
+			kind: JobKind::Build,
+			is_elsewhere: false,
+			is_begun_there: false,
+			gone_since: None,
+			elsewhere: None,
+			brought: Vec::new(),
+			expects,
+			most_bytes: None,
+			most: Duration::ZERO,
+			share: 8 * GB,
+			peak: 0,
+			cpu_before: 0,
+			cpu_ms: 0,
+			ran: Duration::ZERO,
+			spared: Vec::new(),
+			left: Vec::new(),
+			most_held: None,
+			guard: None,
+			ordered: Wrap::default(),
+			wrap: Wrap::default(),
+			reckoned: (1, 1),
+		}
+	}
+
+	/// In a shortage every runner asks for itself, so all have to come to the
+	/// same one, and to one that can be ended: else either none ends or several
+	/// do.
+	#[test]
+	fn in_a_shortage_one_ends_that_holds_enough() {
+		const MB: u64 = 1 << 20;
+		let home = tempfile::tempdir().expect("a folder is made");
+		let mut store = Store::open(&home.path().join("x.db")).expect("opens");
+		let runner = processes::own().expect("this process has a name");
+		// By number: what the record has each hold, and what it expected.
+		let mut says = |jobs: &[(u64, u64)]| {
+			let write = store.write().expect("it is written");
+			for (id, (held, expects)) in (1_i64..).zip(jobs) {
+				write
+					.execute(
+						"INSERT OR REPLACE INTO jobs (id, project, kind,
+						command, folder, expects, is_alone, most_seconds,
+						asked_at, began_at, runner, held)
+						VALUES (?1, 'p', 'build', 'x', '/', ?2, 0, 1, 1, 1,
+						?3, ?4)",
+						params![id, signed(*expects), runner, signed(*held)],
+					)
+					.expect("it is there");
+			}
+			write.commit().expect("it is kept");
+		};
+		// Which of them would end, each by what it holds really.
+		let end = |held: &[(u64, u64)]| -> Vec<i64> {
+			(1..)
+				.zip(held)
+				.filter(|(id, (held, expects))| {
+					at_work(home.path(), *id, *expects).gives_way(*held)
+				})
+				.map(|(id, _)| id)
+				.collect()
+		};
+		// The large one is further below what it expected.
+		let jobs = [(600 * MB, GB), (10 * MB, 100 * MB)];
+		says(&jobs);
+		assert_eq!(end(&jobs), [1]);
+		// Of those that hold enough it is the one furthest over, as ever.
+		let jobs = [(600 * MB, GB), (300 * MB, 200 * MB)];
+		says(&jobs);
+		assert_eq!(end(&jobs), [2]);
+		// Both grew since the record was told, and wait for it to be told.
+		let jobs = [(100 * MB, 50 * MB), (100 * MB, 50 * MB)];
+		says(&jobs);
+		let grown = [(300 * MB, 50 * MB), (300 * MB, 50 * MB)];
+		assert_eq!(end(&grown), [0; 0]);
+		says(&grown);
+		assert_eq!(end(&grown), [2]);
+		// Left out of the choice, a small one still counts for the share.
+		says(&[(600 * MB, GB), (10 * MB, 100 * MB)]);
+		let furthest = at_work(home.path(), 1, GB).furthest();
+		assert_eq!(furthest, Some((Some(1), 610 * MB)));
 	}
 
 	/// A program that is always there must not hold up a job for good.
