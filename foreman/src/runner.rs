@@ -2219,10 +2219,10 @@ impl Running {
 	/// [`Self::claim`] says so. None is that holds next to nothing, and none
 	/// right after another was.
 	///
-	/// Where the record cannot be used, every job is that is over what it
-	/// expected: better several than none. But only once two looks in a row
-	/// could not, since one may have failed for no more than another's claim
-	/// that took long.
+	/// Where the record cannot be used, every job is that breaks something, or
+	/// that is over what it expected: better several than none. But only once two
+	/// looks in a row could not, since one may have failed for no more than
+	/// another's claim that took long.
 	fn gives_way(&mut self, is_low: bool, held: u64) -> bool {
 		let was_unsettled = std::mem::take(&mut self.is_unsettled);
 		if !is_low {
@@ -2245,7 +2245,10 @@ impl Running {
 		let _ = self.store.wait(true);
 		claimed.unwrap_or_else(|_| {
 			self.is_unsettled = true;
-			was_unsettled && held > self.expects
+			// What one that breaks something expects is its limit, which it is
+			// never over here.
+			was_unsettled
+				&& (self.kind == JobKind::Break || held > self.expects)
 		})
 	}
 
@@ -2263,6 +2266,10 @@ impl Running {
 	/// [`processes::WARNED`], though it is first, is passed over: it may hang, or
 	/// be an older foreman's.
 	///
+	/// What this job holds now is written first, also where another is to end:
+	/// one that cannot write must find that out, since the other could not claim
+	/// either, and it would wait for nothing.
+	///
 	/// # Errors
 	/// That the record could not be read or written.
 	fn claim(&mut self, held: u64) -> Result<bool> {
@@ -2279,6 +2286,10 @@ impl Running {
 		if has_just_given_way(&write, now) {
 			return Ok(false);
 		}
+		write.execute(
+			"UPDATE jobs SET held = ?2 WHERE id = ?1",
+			params![id, signed(held)],
+		)?;
 		let is_passed_over = |other: i64| {
 			self.left_to.iter().any(|(it, since)| {
 				*it == other && since.elapsed() >= processes::WARNED
@@ -2298,14 +2309,13 @@ impl Running {
 			.filter(|job| job.began_at.is_some())
 			.filter(|job| job.id == id || may_end(job))
 			.max_by_key(|job| {
-				// The record has what this one held up to a second ago.
-				let held = if job.id == id { held } else { job.held };
-				let over = i128::from(held) - i128::from(job.expects);
+				let over = i128::from(job.held) - i128::from(job.expects);
 				// Of two alike the one that came last.
 				(job.kind == JobKind::Break, over, job.id)
 			})
 			.map(|job| job.id);
 		if let Some(other) = first.filter(|it| *it != id) {
+			write.commit()?;
 			if !self.left_to.iter().any(|(it, _)| *it == other) {
 				self.left_to.push((other, Instant::now()));
 			}
@@ -2624,12 +2634,12 @@ const WORTH: u64 = GB / 4;
 
 /// Whether a job was ended just now since the computer had almost no memory
 /// left, or has claimed to be the one: whether that is enough shows only after
-/// a while.
+/// a while. One that ended on another computer freed nothing here.
 fn has_just_given_way(read: &rusqlite::Connection, now: Moment) -> bool {
 	let since =
 		now.0 - i64::try_from(processes::WARNED.as_millis()).unwrap_or(0);
 	let asked = "SELECT EXISTS (SELECT 1 FROM jobs WHERE ended_by = ?1
-		AND COALESCE(ended_at, stop_asked_at) BETWEEN ?2 AND ?3)";
+		AND host = '' AND COALESCE(ended_at, stop_asked_at) BETWEEN ?2 AND ?3)";
 	let low = EndedBy::Low.name();
 	read.query_row(asked, params![low, since, now.0], |row| row.get(0))
 		.unwrap_or(false)
@@ -3035,6 +3045,103 @@ mod tests {
 		sql(&mut store, "ALTER TABLE jobs RENAME TO gone");
 		assert!(!quick(&mut blind, 900));
 		assert!(quick(&mut blind, 900));
+	}
+
+	/// Has every write of a job's row fail, though the lock is had and all can be
+	/// read, as on a full disk: at once, or only as it is committed.
+	const FAILING: [&str; 2] = [
+		"CREATE TRIGGER full BEFORE UPDATE ON jobs
+			BEGIN SELECT RAISE(ABORT, 'full'); END;",
+		"CREATE TABLE there (id INTEGER PRIMARY KEY);
+		 CREATE TABLE full (id INTEGER REFERENCES there (id)
+			DEFERRABLE INITIALLY DEFERRED);
+		 CREATE TRIGGER full AFTER UPDATE ON jobs
+			BEGIN INSERT INTO full VALUES (1); END;",
+	];
+
+	/// The one that is first could not claim either, so waiting for it would let
+	/// the computer run full.
+	#[test]
+	fn where_writes_fail_nobody_leaves_it_to_another() {
+		for failing in FAILING {
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			let jobs = [
+				(1, "break", 600, 6000),
+				(2, "build", 900, 500),
+				(3, "build", 600, 700),
+			];
+			let mut store = at_work(&path, &jobs);
+			sql(&mut store, failing);
+			for (id, _, mb, _) in jobs {
+				let mut running = runner(&path, id);
+				assert!(!looks(&mut running, mb), "job {id}: {failing}");
+				assert_eq!(looks(&mut running, mb), id != 3, "job {id}");
+				assert!(running.left_to.is_empty(), "job {id}: {failing}");
+			}
+		}
+	}
+
+	/// The others choose by what the record has, so it is kept also by one that
+	/// leaves it to another.
+	#[test]
+	fn a_look_in_a_shortage_records_what_the_job_holds_now() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let jobs = [(1, "break", 600, 6000), (2, "build", 10, 500)];
+		let store = at_work(&path, &jobs);
+		assert!(!looks(&mut runner(&path, 2), 900));
+		let job = job::find(store.read(), 2).expect("it is there");
+		assert_eq!(job.held, 900 << 20);
+	}
+
+	/// What it expects is its limit, which it never is over here. Asked for that,
+	/// it would never end, though it is the one to go first.
+	#[test]
+	fn without_the_record_one_that_breaks_something_ends_too() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let mut store = at_work(&path, &[(1, "break", 600, 6000)]);
+		let mut running = runner(&path, 1);
+		let locked = store.write().expect("it is held");
+		assert!(!looks(&mut running, 600));
+		assert!(looks(&mut running, 600));
+		drop(locked);
+	}
+
+	/// What ended on another computer freed nothing on this one.
+	#[test]
+	fn one_that_gave_way_on_another_computer_holds_nobody_up() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let path = held.path().join("x.db");
+		let jobs = [(1, "build", 900, 500), (2, "build", 600, 500)];
+		let mut store = at_work(&path, &jobs);
+		let now = Moment::now().0;
+		let set = format!(
+			"UPDATE jobs SET host = 'there', ended_by = 'low', ended_at = {now}
+			 WHERE id = 1"
+		);
+		sql(&mut store, &set);
+		assert!(looks(&mut runner(&path, 2), 600));
+	}
+
+	/// Neither one on another computer nor one whose runner is gone would ever
+	/// claim here, and ten seconds would pass over each.
+	#[test]
+	fn it_is_left_to_none_that_cannot_claim_here() {
+		// The same number as this process, which began at another time.
+		let own = processes::own().expect("it has a name");
+		let (pid, rest) = own.split_once(':').expect("it has a number");
+		let (_, boot) = rest.split_once(' ').expect("it has a start");
+		let gone = format!("UPDATE jobs SET runner = '{pid}:1 {boot}'");
+		for set in ["UPDATE jobs SET host = 'there'", &gone] {
+			let held = tempfile::tempdir().expect("a folder is made");
+			let path = held.path().join("x.db");
+			let jobs = [(1, "break", 900, 1), (2, "build", 600, 500)];
+			let mut store = at_work(&path, &jobs);
+			sql(&mut store, &format!("{set} WHERE id = 1"));
+			assert!(looks(&mut runner(&path, 2), 600), "{set}");
+		}
 	}
 
 	/// Told as a shortage, the person would not see that it was their own doing.

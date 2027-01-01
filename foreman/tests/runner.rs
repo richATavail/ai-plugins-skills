@@ -859,6 +859,33 @@ fn a_job_is_ended_for_want_of_memory_though_the_record_is_out_of_reach() {
 	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::Low));
 }
 
+/// One that ends at its own limit anyway must not claim to be the one that ends
+/// for want of memory: nobody else would be ended for ten seconds. Its first look
+/// finds both at once, since it comes only after the job has grown.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_job_that_ends_at_its_limit_makes_no_claim_in_a_shortage() {
+	let yard = Yard::new();
+	let level = yard.ground.folder.join("level");
+	let says = |what: &str| fs::write(&level, what).expect("it is written");
+	says("1 50");
+	let breaks = ["--as", "break", "--why", "a fault", "--gb", "1"];
+	let mut run = yard
+		.act("grow 1501", &breaks)
+		.env("FOREMAN_TEST_LEVEL", &level)
+		.env("FOREMAN_TEST_SLOW", "6000")
+		.spawn()
+		.expect("it starts");
+	yard.until("begins", |jobs| {
+		jobs.first().is_some_and(|job| job.began_at.is_some())
+	});
+	says("4 10");
+	assert_eq!(run.wait().expect("it ends").code(), Some(137));
+	let job = yard.jobs().remove(0);
+	assert_eq!(job.ended_by, Some(EndedBy::Memory));
+	assert_eq!(job.stop_asked_at, None, "it made a claim");
+}
+
 /// What a job used is what the same command is taken to need the next time.
 #[test]
 fn the_cores_that_a_job_had_are_measured() {
