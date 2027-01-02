@@ -2429,3 +2429,101 @@ fn a_piece_that_moves_while_the_session_is_told_is_told_again() {
 	it.heard("one", &json!({"plan": back}));
 	assert!(it.hears("one").contains("no longer has W-01 (row A)"));
 }
+
+/// Asking the tracker takes a while, and the work may be taken over meanwhile.
+/// What the look then finds is for whoever has the plan, and it may note
+/// nothing: noted for the one before, nobody would hear it.
+#[cfg(unix)]
+#[test]
+fn a_look_that_the_work_was_taken_over_during_notes_nothing() {
+	use std::os::unix::fs::PermissionsExt;
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "tickets": ["x-1"]},
+		{"label": "B", "title": "Names"},
+	]));
+	it.beads(Some(&[("x-1", "", "open")]));
+	it.piece("one", &json!({"rows": ["A"]}));
+	// So that there is work to take, whatever landed.
+	it.piece("two", &json!({"rows": ["B"]}));
+	it.ask_as("two", "tick", &json!({"is_start": true}))
+		.expect("so");
+	it.built("landed", &json!({"gives": false}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	// The first that asks hangs until it is let go, at most for 10 seconds.
+	let folder = it.ground.folder.clone();
+	let script = format!(
+		"#!/bin/sh\nn=0\nif mkdir '{0}/in' 2>/dev/null; then\n\
+		 while [ ! -e '{0}/go' ] && [ $n -lt 100 ]; do\n\
+		 sleep 0.1; n=$((n+1)); done; fi\n\
+		 echo '[{{\"id\":\"x-1\",\"status\":\"open\"}}]'\n",
+		folder.display()
+	);
+	let bd = folder.join("bin/bd");
+	fs::write(&bd, script).expect("it is written");
+	fs::set_permissions(&bd, fs::Permissions::from_mode(0o755))
+		.expect("it may run");
+	it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+	std::thread::scope(|scope| {
+		let look = scope.spawn(|| it.built("landed", &json!({})));
+		let begun = std::time::Instant::now();
+		while !folder.join("in").exists() {
+			assert!(begun.elapsed().as_secs() < 8, "the look does not ask");
+			std::thread::sleep(std::time::Duration::from_millis(20));
+		}
+		it.built("take", &json!({"session": "two", "which": "one yes"}));
+		fs::write(folder.join("go"), "").expect("it is let go");
+		let said = look.join().expect("it answers");
+		assert!(said["plan"].is_null() && said["news"].is_null(), "{said}");
+	});
+	let hears = |session: &str| {
+		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		it.built("landed", &json!({"session": session, "gives": false}));
+		let said = it.built("landed", &json!({"session": session}));
+		it.heard(session, &said).unwrap_or_default()
+	};
+	let said = hears("two");
+	assert!(said.contains("W-01 landed."), "{said}");
+	assert_eq!(hears("two"), "");
+	assert_eq!(hears("one"), "");
+}
+
+impl Planned {
+	/// Has git forget what no branch holds, and the main branch go on.
+	fn forgets(&self, more: &str) {
+		let root = &self.ground.root;
+		let all = "--expire-unreachable=now";
+		git(root, &["reflog", "expire", "--expire=now", all, "--all"]);
+		git(root, &["update-ref", "-d", "ORIG_HEAD"]);
+		git(root, &["gc", "-q", "--prune=now"]);
+		commit(root, "other.txt", more);
+	}
+}
+
+/// Git forgets a commit that nothing holds any more. That does not bring back
+/// what was gone from the main branch, nor take out what was not seen to go.
+#[test]
+fn what_was_gone_does_not_come_back_by_git_forgetting_it() {
+	let it = Planned::new(&json!([{"label": "A", "title": "Storage"}]));
+	it.piece("one", &json!({"rows": ["A"]}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	assert!(it.hears("one").contains("W-01 landed."));
+	it.moves_back();
+	assert!(it.hears("one").contains("no longer has W-01 (row A)"));
+	let row = it.row("Storage");
+	let root = &it.ground.root;
+	it.forgets("y");
+	assert_eq!(it.hears("one"), "");
+	assert_eq!(it.row("Storage"), row, "it counts for no row");
+	it.merge(root, "one", "Bring one again");
+	let said = it.hears("one");
+	assert!(said.contains("W-01 landed."), "{said}");
+	assert_ne!(it.row("Storage"), row);
+
+	// Forgotten before anybody looked: a commit that git does not have says
+	// nothing, and the piece stays.
+	let row = it.row("Storage");
+	it.moves_back();
+	it.forgets("z");
+	assert_eq!(it.hears("one"), "");
+	assert_eq!(it.row("Storage"), row);
+}

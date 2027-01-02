@@ -2,6 +2,11 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.6**
+
+- **Work that is taken over while foreman looks at what landed is told to the chat that has it then.** Where that look took a while to hear from your tickets, a landing could be told to nobody.
+- **Work that was taken out of the main branch stays out when git deletes the old commit.** Until now foreman could then count it as landed again.
+
 **New in 0.14.5**
 
 - **A worktree from which a job for another computer still has to be sent is in use.** It was listed as free while such a job waited for its turn, so you could delete the files that were still to be sent. Once they are sent, that job no longer keeps the worktree in use.

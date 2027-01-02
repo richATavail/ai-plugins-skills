@@ -2631,10 +2631,11 @@ pub fn gone_from_main(
 			continue;
 		}
 		// The merge may have been made anew. A commit that git does not have
-		// says nothing.
+		// says nothing: what was there stays there, and what was gone stays
+		// gone.
 		let is_there = is_in(&landing.commit)
 			|| piece.last_commit.as_deref().is_some_and(is_in)
-			|| git::commit(root, &landing.commit).is_none();
+			|| (!was_gone && git::commit(root, &landing.commit).is_none());
 		if is_there == was_gone {
 			write.execute(
 				"INSERT INTO plan_told (project, plan, piece, gone_at)

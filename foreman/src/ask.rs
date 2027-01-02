@@ -3027,6 +3027,14 @@ impl Asking {
 		let mut said = Vec::new();
 		let mut words = None;
 		let write = self.store.write()?;
+		// The work may have been taken over while the tracker was asked. What
+		// was noted here would then reach nobody: the look of whoever has the
+		// plan now finds all of it.
+		if plan::of(&write, &project, &sessions)?
+			.is_none_or(|it| it.id != plan.id)
+		{
+			return Ok((None, None));
+		}
 		// Which pieces are of a row is not known without the tickets.
 		let is_blind =
 			checks && look.as_ref().is_some_and(plan::Look::is_blind);
