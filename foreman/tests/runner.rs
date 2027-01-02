@@ -1317,7 +1317,7 @@ fn a_fresh_agent_is_asked_for_only_if_it_failed() {
 	assert!(!good.contains("Mend what it names"), "{good}");
 	hand("fail 3");
 	let bad = news(2);
-	assert!(bad.contains("build: exit 3"), "{bad}");
+	assert!(bad.contains("Job 2: build, exit 3"), "{bad}");
 	assert!(bad.contains("Mend what it names"), "{bad}");
 	// What is wrong with an order is said at once, by who gave it.
 	let words = ["--as", "dance", "--if-failed", "../notes.md"];
