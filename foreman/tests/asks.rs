@@ -285,6 +285,54 @@ fn a_wave_given_the_same_name_twice_is_started() {
 	assert_eq!(said.matches("Side").count(), 1, "{said}");
 }
 
+/// A caller that fills every field has still given one name.
+#[test]
+fn an_empty_field_is_no_second_name_for_a_wave() {
+	let desk = Desk::new();
+	for (name, wave, called, branch) in [
+		("Short", "", "Short", "one"),
+		("Brief", "  ", "Brief", "two"),
+		("", "Small", "Small", "three"),
+		(" \u{1b} ", "Slight", "Slight", "four"),
+	] {
+		desk.ground.worktree(branch);
+		let given = json!({"action": "start_wave", "name": name,
+			"wave": wave, "branch": branch});
+		let said = desk.tool("piece", &given).expect("it starts");
+		let told = format!("wave {called} is started");
+		assert!(said.starts_with(&told), "{said}");
+	}
+}
+
+/// The other field says the same, so it does where `name` is left out.
+#[test]
+fn a_wave_is_started_by_wave_alone() {
+	let desk = Desk::new();
+	desk.ground.worktree("side");
+	let given = json!({"action": "start_wave", "wave": "Side",
+		"branch": "side"});
+	let said = desk.tool("piece", &given).expect("it starts");
+	assert!(said.starts_with("wave Side is started"), "{said}");
+}
+
+/// Nothing to call it by, so there is no wave to keep.
+#[test]
+fn a_wave_given_two_empty_names_is_not_started() {
+	let desk = Desk::new();
+	desk.ground.worktree("side");
+	let given = json!({"action": "start_wave", "name": "", "wave": " ",
+		"branch": "side"});
+	let why = desk.tool("piece", &given).expect_err("it is refused");
+	assert!(why.contains("give the wave's name"), "{why}");
+	let waves: i64 = desk
+		.ground
+		.store()
+		.read()
+		.query_row("SELECT COUNT(*) FROM waves", [], |row| row.get(0))
+		.expect("they are counted");
+	assert_eq!(waves, 0);
+}
+
 #[test]
 fn a_name_cannot_pass_for_another_line_of_the_page() {
 	let desk = Desk::new();

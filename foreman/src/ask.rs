@@ -909,8 +909,11 @@ impl Asking {
 				)
 			}
 			"start_wave" => {
+				// An empty field is one a caller filled without meaning it.
+				let [name, wave] = [call.name, call.wave]
+					.map(|it| it.filter(|it| !line(it).is_empty()));
 				// Either of two would be the ID from then on, so none is picked.
-				if let (Some(name), Some(wave)) = (&call.name, &call.wave)
+				if let (Some(name), Some(wave)) = (&name, &wave)
 					&& line(name) != line(wave)
 				{
 					return refused(format!(
@@ -922,7 +925,7 @@ impl Asking {
 						line(wave)
 					));
 				}
-				let name = wanted(call.name.or(call.wave), "the wave's name")?;
+				let name = wanted(name.or(wave), "the wave's name")?;
 				let branch = wanted(call.branch, "the wave's branch")?;
 				let write = self.store.write()?;
 				piece::start_wave(
