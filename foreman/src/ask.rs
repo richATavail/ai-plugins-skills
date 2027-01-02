@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-	agent::{self, Began},
+	agent::{self, Agent, Began},
 	agent_notes::{self, NoteKind, Writer},
 	approval,
 	code::{self, Code},
@@ -147,6 +147,9 @@ struct Whose {
 	cost: Option<costs::Told>,
 	/// Whether it works, and what goes on without it.
 	doing: Option<crate::now::Doing>,
+	/// How full its agents are at this moment. Without it nobody could say so now.
+	#[serde(default)]
+	sizes: Vec<Size>,
 }
 
 /// An ask, ready to be done.
@@ -163,6 +166,8 @@ struct Asking {
 	now: Moment,
 	/// What the session told of its cost.
 	cost: Option<costs::Told>,
+	/// How full its agents are, as it told with this very ask.
+	sizes: Vec<Size>,
 }
 
 /// Where the record lies in the person's folder.
@@ -234,6 +239,7 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 	}
 	let mut asking = Asking {
 		cost: whose.cost,
+		sizes: whose.sizes,
 		store: Store::open(&path)?,
 		home: home.to_owned(),
 		project: project::of(&whose.folder)?,
@@ -615,10 +621,25 @@ impl Asking {
 		state::look(&mut self.store, &asker, whole, &mut Memory::default())
 	}
 
+	/// Has an agent's size be the one that came with this ask, and else not
+	/// known: what the record has of it may be of any time, and what is made of
+	/// it here says as of when it is. The record stays as it is.
+	fn size_now(&self, agent: &mut Agent) {
+		let its = self.sizes.iter().find(|it| it.id == agent.id);
+		agent.context = its.map(|it| Context {
+			tokens: it.tokens,
+			window: it.window,
+		});
+	}
+
 	/// The page of the state; at its first after a takeover, with what only a
 	/// successor needs.
 	fn page(&mut self, is_agent: bool, is_first: bool) -> Result<String> {
-		let state = self.look(Whole::None)?;
+		let mut state = self.look(Whole::None)?;
+		let on_pieces = state.open.iter_mut().flat_map(|it| &mut it.agents);
+		for agent in state.agents.iter_mut().chain(on_pieces) {
+			self.size_now(agent);
+		}
 		let mut text = page::text(&state, !is_first && !is_agent);
 		if is_agent {
 			return Ok(text);
@@ -3016,7 +3037,7 @@ impl Asking {
 		let write = self.store.write()?;
 		let agent = agent::find(&write, id.trim())?
 			.filter(|it| it.session == self.session && it.ended_at.is_none());
-		let Some(agent) = agent else {
+		let Some(mut agent) = agent else {
 			return refused(format!(
 				"you have no agent {} at work; the state page names them",
 				line(id)
@@ -3024,6 +3045,7 @@ impl Asking {
 		};
 		agent::keep(&write, &agent.id, keep.trim())?;
 		write.commit()?;
+		self.size_now(&mut agent);
 		let time = self.now.label(self.now);
 		let at = agent
 			.size()

@@ -561,41 +561,36 @@ test('a reminder is dropped once its agent was compacted, has ended or is gone, 
   }
 })
 
-test('the state page is asked for with the sizes of that moment, and comes though they cannot be had', async ($, on) => {
+test('whatever the program answers with a page is asked with the sizes of that moment, and without any where they cannot be had', async ($, on) => {
   const agent = { id: 'a1', tokenCount: 100_000, taskStatus: 'running', status: 'running', contextWindowSize: 200_000 }
   const it = world({ agents: [agent] })
   const clock = stand(on, it)
   await start($)
   await clock.advance(2 * TICK_MS)
-  const state = async () => (await $.tool.call({ tool: 'mcp__foreman__state' } as never)).result as unknown
-  it.asks.length = 0
-  // Too little to be passed on by a look.
-  it.agents = [{ ...agent, tokenCount: 100_400 }]
-  await state()
-  expect(it.asks.map(({ what }) => what)).toEqual(['agents', 'tool'])
-  expect(told(it)).toEqual([{ what: 'sizes', sizes: [{ id: 'a1', tokens: 100_400, window: 200_000 }] }] as never)
-  it.isListLost = true
-  expect(await state()).toBe('tool done')
-})
-
-test('the page after a compaction, and words for an agent, are asked for with the sizes of that moment too', async ($, on) => {
-  const agent = { id: 'a1', tokenCount: 100_000, taskStatus: 'running', status: 'running', contextWindowSize: 200_000 }
-  const it = world({ agents: [agent] })
-  const clock = stand(on, it)
-  await start($)
-  await clock.advance(2 * TICK_MS)
-  // Each time it grew by too little to be passed on by a look.
-  const asked = async (tokenCount: number, does: () => Promise<unknown>) => {
-    it.agents = [{ ...agent, tokenCount }]
+  const asks: [string, () => Promise<unknown>][] = [
+    ['tool', () => $.tool.call({ tool: 'mcp__foreman__state' } as never)],
+    ['compacted', () => $.session.compact({ trigger: 'auto', messages: [SUMMARY] } as never)],
+    ['compacting', () => $.tool.call({ tool: 'mcp__foreman__compact', agent: 'a1', keep: 'x', sizes: 'of Claude' } as never)],
+    ['take', () => typed($, 'foreman', 'take 1 yes')],
+    ['tick', () => clock.advance(TICK_MS)],
+  ]
+  const asked = async (what: string, does: () => Promise<unknown>) => {
     it.asks.length = 0
     await does()
-    return it.asks.map(({ what, given }) => (what === 'agents' ? (given['told'] as { sizes?: { tokens: number }[] }[])[0]?.sizes?.[0]?.tokens : what))
+    // No other program is started for it.
+    expect(it.asks.map(ask => ask.what)).toEqual([what])
+    return it.asks[0]?.given['sizes'] as unknown
   }
-  const compact = () => $.session.compact({ trigger: 'auto', messages: [SUMMARY] } as never)
-  expect(await asked(100_400, compact)).toEqual([100_400, 'compacted'])
-  expect(await asked(100_800, () => $.tool.call({ tool: 'mcp__foreman__compact', agent: 'a1', keep: 'x' } as never))).toEqual([100_800, 'compacting'])
+  for (const [what, does] of asks) {
+    // Too little to be passed on by a look, and the same each time.
+    it.agents = [{ ...agent, tokenCount: 104_900 }]
+    expect(await asked(what, does)).toEqual([{ id: 'a1', tokens: 104_900, window: 200_000 }])
+  }
   it.isListLost = true
-  const { messages } = (await compact()) as { messages?: { text: string }[] }
+  // A look goes by that list, and is made again once it is there.
+  for (const [what, does] of asks.filter(([what]) => what !== 'tick')) expect(await asked(what, does)).toBe(undefined)
+  expect((await $.tool.call({ tool: 'mcp__foreman__state' } as never)).result as unknown).toBe('tool done')
+  const { messages } = (await $.session.compact({ trigger: 'auto', messages: [SUMMARY] } as never)) as { messages?: { text: string }[] }
   expect(messages?.at(-1)?.text).toBe('THE PAGE')
 })
 
@@ -610,6 +605,7 @@ test('the size of before is not passed on once an agent was compacted', async ($
   await $.session.compact({ trigger: 'auto', agentId: 'a1', messages: [SUMMARY] } as never)
   it.asks.length = 0
   await $.tool.call({ tool: 'mcp__foreman__state' } as never)
+  expect(it.asks[0]?.given['sizes']).toEqual([])
   await clock.advance(TICK_MS)
   expect(told(it)).toEqual([])
   it.agents = [{ ...agent, tokenCount: 30_000 }]

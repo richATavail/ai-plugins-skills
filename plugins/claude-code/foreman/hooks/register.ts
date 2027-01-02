@@ -8,7 +8,7 @@ import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { TOOLS } from './tools.ts'
 import type { ToolName } from './tools.ts'
 import { Watch, hasLeft, isEmptyWait, runsOf } from './watch.ts'
-import type { Doing, Told } from './watch.ts'
+import type { Doing, Size, Told } from './watch.ts'
 import { PROMPT, USUAL_RESERVE, workerOf } from './workers.ts'
 
 /** How often a session that coordinates work asks what is new. */
@@ -428,12 +428,15 @@ async function tick($: EngineInterface, isNew = false): Promise<void> {
   try {
     await learnWindow($)
     await confirm($)
+    // For the page that comes with work which the person gave this session in the view.
+    let sizes: Size[] | undefined
     if (isOn) {
       await followThose($)
       const listed = await $.agent.list()
       await tell($, [...watch.look(listed, await $.clock.now()), ...(meter.isBilled ? watch.costs(listed) : [])])
+      sizes = watch.sizes(listed)
     }
-    const { orchestrates, is_known, news, over: jobs, remind, has_plan, size: words, workers, toast } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; remind?: { id: string; text: string }[]; has_plan?: boolean; size?: string | null; workers?: number[] | null; toast?: string | null }
+    const { orchestrates, is_known, news, over: jobs, remind, has_plan, size: words, workers, toast } = (await ask($, 'tick', { is_start: isStart, sizes, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; remind?: { id: string; text: string }[]; has_plan?: boolean; size?: string | null; workers?: number[] | null; toast?: string | null }
     isTooOld = false
     hasLooked = true
     if (typeof toast === 'string') $.ui.toast(toast)
@@ -489,14 +492,15 @@ async function askPlan($: EngineInterface, whose: string): Promise<void> {
   if (typeof failed === 'string') note($, 'looking for what landed or began', failed)
 }
 
-/** Has the program know how full each agent is at this moment, before it says so to the session. It answers without that too. */
-async function tellSizes($: EngineInterface): Promise<void> {
-  if (!isOn) return
+/** How full each agent is at this moment, for what the program says of that to the session. Undefined where nobody can say: then it says so, and answers all the same. */
+async function sizesNow($: EngineInterface): Promise<Size[] | undefined> {
+  if (!isOn) return undefined
   try {
-    const listed = await $.agent.list()
-    await tell($, listed.flatMap(agent => watch.size(agent)))
+    return watch.sizes(await $.agent.list())
   } catch (error) {
     note($, 'how full the agents are', error)
+
+    return undefined
   }
 }
 
@@ -506,19 +510,19 @@ async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise
   try {
     if (tool === 'compact') {
       if (agentId !== undefined) return { deny: 'only the session itself is compacted by this' }
-      // The answer says how full the agent is.
-      if (input['agent'] !== undefined) await tellSizes($)
-      const { text, is_for_agent } = (await ask($, 'compacting', input)) as { text: string; is_for_agent?: boolean }
+      // The answer says how full the agent is. No input of Claude's stands for that.
+      const sizes = input['agent'] === undefined ? undefined : await sizesNow($)
+      const { text, is_for_agent } = (await ask($, 'compacting', { ...input, sizes })) as { text: string; is_for_agent?: boolean }
       if (is_for_agent === true) return { result: text }
       toKeep = String(input['keep'])
 
       return { result: text }
     }
-    if (tool === 'state') await tellSizes($)
+    const sizes = tool === 'state' ? await sizesNow($) : undefined
     // What foreman's own type is told is kept here alone, for the agents of a chat too.
     const starts = (tool === 'worker' && input['action'] === 'start') || (tool === 'piece' && input['task'] !== undefined)
     const given = starts ? { ...input, prompt: PROMPT } : input
-    const { text } = (await ask($, 'tool', { tool, input: given, ...(agentId === undefined ? {} : { agent: agentId }) })) as { text: string }
+    const { text } = (await ask($, 'tool', { tool, input: given, sizes, ...(agentId === undefined ? {} : { agent: agentId }) })) as { text: string }
     // It may be this session's first piece.
     if (agentId === undefined && tool !== 'state' && !isOn) isOn = true
 
@@ -584,9 +588,8 @@ async function agentKeeps($: EngineInterface, id: string): Promise<string> {
 
 /** The state page for a session that was compacted; empty where it coordinates nothing. */
 async function pageAfter($: EngineInterface, trigger: string): Promise<string> {
-  await tellSizes($)
   try {
-    return ((await ask($, 'compacted', { trigger })) as { text: string } | null)?.text ?? ''
+    return ((await ask($, 'compacted', { trigger, sizes: await sizesNow($) })) as { text: string } | null)?.text ?? ''
   } catch (error) {
     note($, 'the state page after a compaction', error)
 
@@ -669,7 +672,7 @@ async function command($: EngineInterface, args: string): Promise<string> {
     return text
   }
   if (what === 'take') {
-    const { text, prompt } = (await ask($, 'take', { which: rest.join(' ') })) as { text: string; prompt?: string }
+    const { text, prompt } = (await ask($, 'take', { which: rest.join(' '), sizes: await sizesNow($) })) as { text: string; prompt?: string }
     if (prompt !== undefined) {
       isOn = true
       isLookOwed = true

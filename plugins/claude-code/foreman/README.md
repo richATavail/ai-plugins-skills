@@ -1293,7 +1293,8 @@ instead, and nobody is told.
 
 **Agents that run out of room.** Each agent's line on the state page says how full its context is and at which size it
 compacts, where that is less than its model's window, and how often it did: `context 88k, compacts at 117k (75%), compacted 2×`. The
-sizes are those of the moment at which the session asks for the page, or gets it after a compaction. No session is woken because an
+sizes are those of the moment at which the session asks for the page, or gets it after a compaction or with work that it takes over. Where
+Claude Code gives none for an agent at that moment, as for one of the session before, it says `context not known`, and no older size. No session is woken because an
 agent's context fills up: the agent [is reminded to keep a note](#what-agents-leave-behind), and goes on. Only when one was
 compacted for the third time does the session that started it get a message, once, with what has changed in the worktree since the agent began, so that it can give the
 rest to a fresh one. That does not count for workers in the background, of which foreman knows no compaction. What each
