@@ -24,7 +24,7 @@ Agents fill a disk faster than a person does: each worktree has its builds, each
 | **Location** | A folder that is watched, or a sort of folder, as *the builds of all worktrees*. |
 | **Mark** | A size at which somebody is told. |
 | **Build folder** | One that git ignores and that a build tool made: its own sign lies in it, or the person's file names it. |
-| **Kept nowhere else** | Changes that are not committed, files that git does not know, commits that are on no other branch and nowhere outside. |
+| **Kept nowhere else** | Changes that are not committed, also in files that git was told to take for unchanged; files that git does not know; commits that are on no other branch and nowhere outside; what was laid aside there. |
 
 | Number | How much | Whose to set |
 | --- | --- | --- |
@@ -48,8 +48,9 @@ a job runs that is to be alone. It follows no links, and counts nothing twice. W
 on some systems, the size is said as "at most". Did it not come to its end, the size is *not known*, with the last one that was known.
 *Why:* to count a million files can take longer than the build that made them.
 
-**DSK-3** Somebody is told when a mark is passed, once. It is told again only if the size had fallen below it by a tenth in between, or has
-doubled since. For the free space these are two marks, *low* and *nearly full*.
+**DSK-3** Somebody is told when a mark is passed, once. Of a location it is told again only if its size had fallen below the mark by a tenth
+in between, or has doubled since. Of the free space there are two marks, *low* and *nearly full*, and each is told again only if there was a
+tenth more than that free in between.
 *Why:* whoever reads the same sentence each hour stops reading. And what goes on growing is another matter.
 
 **DSK-4** It is said which location or disk it is, how large it is, by how much it grew and since when; which folders in it grew most; for
@@ -70,13 +71,16 @@ stays within that size. It is shown in the view, with who said so and why, and t
 its mark, that is said.
 *Why:* a mark is there for what nobody meant. What somebody meant should be on the record, and come to an end.
 
-**DSK-7** *Low* is held back by that only if the person registered it. *Nearly full* is held back by nobody.
-*Why:* at the end of the disk all projects stand still, and records can break.
+**DSK-7** While the room is registered by the lead or the person, that holds back *low* too, for everybody, as long as it is that location
+which grew, within its size: what was said before is no news. The view shows the free space all the same. Registered by anybody else, it
+holds back only the mark of the location. *Nearly full* is held back by nobody.
+*Why:* whoever orders the work has to be able to say "this is meant, until Friday". But at the end of the disk all projects stand still, and
+records can break.
 
 **DSK-8** Because of a mark foreman deletes nothing, ends nothing, and holds up no job. Only to another computer nothing is sent if less is
-free there than its settings say.
-*Why:* a job that waits for room waits for somebody who deletes. That has to be a person, and then the person should be told, and not the
-job.
+free there than its settings say. That order waits, with this as the reason, and the person and whoever ordered it are told as for a
+computer that does not answer (LIN-5).
+*Why:* a job that waits for room waits for somebody who deletes. That has to be a person, and then the person has to hear of it.
 
 ### To clean up
 
@@ -84,15 +88,16 @@ job.
 
 | What | When | What stays |
 | --- | --- | --- |
-| the builds of a worktree | nobody holds it, and no job runs or waits for it | the worktree; the next build makes them anew |
-| a worktree | the same, its branch has landed, and it holds nothing that is kept nowhere else; never the main one, and none that is locked | the branch |
-| what jobs printed; notes; results and events in full | their piece has landed or was dropped | of each piece its name, tickets, branch, when and with which commit it landed, who joined it and by what, and what was held good or left out |
-| what was kept before *history* and *delete* (INT-8) | the action is over | that it was there, and what it was |
+| the builds of a worktree | nobody holds it; no job runs there, waits for it or has yet to be sent from it; no chat that is open works in it; and no program runs in it or from it, also none that may stay | the worktree; the next build makes them anew |
+| a worktree | the same, its branch has landed, and it holds nothing that is kept nowhere else; never the main one, and none that is locked. What git ignores there and is in no build folder, as a database or a file with passwords, is named one by one before the key is pressed; while there is such a file, it is never done by DSK-12 | the branch |
+| what jobs printed; notes; results and events in full | their piece has landed or was dropped | of each piece its name, tickets, branch and level; when and with which commit it landed; what was decided on it, by whom, by which rule and why; what was held good or left out; which steps it had and how each ended, so also that it had no review; and what each cost |
+| what was kept before *history* and *delete* (INT-8) | the action is over for 30 days; and only by hand, never by DSK-12 | that it was there, and what it was. This cannot be made anew, and the view says so |
 | builds and copies of a review | as REV-13 says | as there |
 | folders that foreman made on another computer | nobody has an order there for that folder | nothing of it: the code is here |
 
 What is open, what something open rests on, and what foreman cannot tell for certain is named, with the reason, and cannot be picked.
-*Why:* each thing here can be made anew, or is of no more use. What a list says besides has to be true, for nobody looks it all up.
+*Why:* but for what is named there, each thing here can be made anew, or is of no more use. What a list says has to be true, for nobody
+looks it all up. A mistake in git is often noticed only weeks later.
 
 **DSK-10** A folder is never taken for a build by its name alone. It counts as one only if git ignores all of it, and a sign of a build tool
 lies in it or the person's own file names it. A link is taken away as a link, and never what it points to. Nothing is deleted outside of the
@@ -118,7 +123,7 @@ can put it to the person. It can delete nothing by it.
 | How | Rules |
 | --- | --- |
 | **Refused** | DSK-7 to 13 |
-| **Seen** | DSK-1 to 5 |
+| **Seen** | DSK-1 to 5; that no chat and no program works in a folder (DSK-9), as far as the system tells it: where it does not, the folder is not offered |
 | **Told** | DSK-6: that somebody registers it before |
 
 ## Two cases
@@ -131,16 +136,20 @@ can put it to the person. It can delete nothing by it.
 
 ## What it would change elsewhere
 
-- [Registered intent](130-registered-intent.md): a kind *room* comes along, by DSK-6.
+- [Registered intent](130-registered-intent.md): a kind *room* comes along, by DSK-6. INT-7 names it with those that are meant to outlast
+  whoever registered them.
 - [Who is told what](330-who-is-told.md): three facts, a location past its mark, a disk that is low, and one that is nearly full; the last
   two in the list of warnings as well.
-- [The line](410-the-line.md): "limit the disk" stays among what it cannot do.
+- [The line](410-the-line.md): LIN-5 and LIN-19 get one more reason to wait, for room on the disk of another computer. "Limit the disk"
+  stays among what it cannot do.
 
 ## To decide
 
 1. **Whether jobs wait when a disk is nearly full.** Proposed is no (DSK-8). The other way would keep a build from breaking off in the
    middle, and could hold up all projects over night.
 2. **Whether something goes by itself** (DSK-12). Proposed is yes, once the person switched it on.
+3. **Whether the lead can hold back *low*** (DSK-7). Proposed is yes, since that is what the wish for a pause was about. The other way would
+   be that the person always hears that the disk is low.
 
 ## Not proven yet
 

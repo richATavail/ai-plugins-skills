@@ -24,9 +24,11 @@ never lost, and it says how late it is.
 ## Rules
 
 **RMD-1** A reminder is for the person, for a role or a place, or for the session that made it. It is due at a time; once a piece, a ticket
-or a decision is over; once a release is out; or once a usage limit has started anew. It can name what it is about. Follow-ups and "later"
-(LED-9) are the same thing and stand in the same list.
-*Why:* three lists of what comes later would have to be looked through by three people.
+or a decision is over; once a release is out; or once a usage limit has started anew. It can name what it is about. Follow-ups are the same
+thing. A question that a session put off for later (LED-9) is shown in the same list, but stays one of the ledger: there it is not called
+off, only answered, or put off to another time.
+*Why:* three lists of what comes later would have to be looked through by three people. But to an answer that was promised somebody else is
+waiting.
 
 **RMD-2** One for the person is a line in the chat when it is due, as [Who is told what](330-who-is-told.md) says for lines, and goes to the
 phone where they have that on. It stays in their list as due until they take it off or put it off. It is no warning.
@@ -46,12 +48,14 @@ when the clocks are changed. Is no day given, it is the next time that the clock
 read the time: "Saturday, Jan 3, 9:00, in 7 hours". What it cannot read for certain, it asks.
 *Why:* "9:00" typed at ten in the evening has to mean tomorrow, and the one who typed it has to see that.
 
-**RMD-6** One that was missed comes as soon as foreman looks again, with for when it was. Of one that repeats, what was missed comes once,
-and not once for each time.
-*Why:* after a week away nobody needs seven times "look at the trial".
+**RMD-6** One that was missed comes as soon as foreman looks again, with for when it was. Of one that repeats, there is one at most that is
+due: comes its next time before it was seen to, that takes the place of the one before, with since when it waits. To see to it or to put it
+off is meant for this one time. To end all of them is another act, and is called so.
+*Why:* after a week away nobody needs "look at the trial" seven times. And who ticks off Monday's wants to hear of it on Tuesday.
 
-**RMD-7** Anybody can make one for themselves (`note.keep`). For a role it takes what a message to that role takes. Only the person, and who
-coordinates, can make one for the person. One is changed or called off by whoever made it, whoever holds its place now, and the person.
+**RMD-7** Anybody can make one for themselves (`note.keep`). For a role it takes what a message to that role takes. To make one for the
+person takes a capability of its own, `note.person`, which the lead and a chat without a role have in the set that comes along. One is
+changed or called off by whoever made it, whoever holds its place now, and the person.
 *Why:* the phone of the person is not for each agent to ring.
 
 **RMD-8** One view shows all of a project, by when they are due: what, for whom, by whom, and what is due already. There the person adds,
@@ -67,14 +71,16 @@ One that cannot wait is not for foreman.
 
 | How | Rules |
 | --- | --- |
-| **Refused** | RMD-5 and 7 |
-| **Seen** | RMD-2, 3, 6 and 8 |
+| **Refused** | RMD-1, 5 and 7 |
+| **Seen** | RMD-2 to 4, 6, 8 and 9 |
 | **Told** | that somebody does what it says |
 
 ## What it would change elsewhere
 
 - [Who is told what](330-who-is-told.md): number 13 is for a role and for the person too, as RMD-2 and RMD-3 say; what is due for a session
-  that nobody took over is in the list of warnings.
+  that nobody took over is in the list of warnings. In TLD-18 a reminder of the person's is excepted, as number 39 is.
+- [Capabilities](030-capabilities.md): `note.person` in the group *note*.
+- [The ideas](010-guiding-ideas.md), ARC-14: the module *the work* keeps the reminders.
 
 ## To decide
 

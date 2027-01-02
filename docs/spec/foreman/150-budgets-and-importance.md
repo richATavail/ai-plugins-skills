@@ -42,14 +42,18 @@ whoever decides on one event (ESC-6), and a job.
 *Why:* who waits for a build goes on in a minute, and the token would be gone by then. And if the one who decides had to wait for a token,
 those who hold them might wait for the decision.
 
-**BUD-3** Whoever started helpers and waits for them is counted as the larger of two: its own tokens, or those of its helpers together. Its
-first helper always begins.
-*Why:* else each of several could hold the last tokens and wait for a helper that never gets one.
+**BUD-3** Whoever started helpers and waits for them is counted as the larger of two: its own tokens, or those of its helpers together. For
+one that waits like that a first helper always begins. Who goes on working beside a helper needs tokens for it like anybody else. So is
+somebody who is woken after its end: it goes on at once and is counted, and is not kept waiting. By these two, and by nothing else, more
+tokens can be out for a while than there are, and that is shown.
+*Why:* else each of several could hold the last tokens and wait for a helper that never gets one. And who is woken is at work already when
+foreman hears of it.
 
-**BUD-4** Is there no token, a worker waits, and an agent of a chat is refused, as ROL-14 says it of places. Whoever waits holds neither a
-folder nor a place. First come the steps of pieces that have begun, then new pieces, and among each of these whoever asked first; the person
-can put one first. While the first one waits, nobody begins who needs tokens from the same budget that it lacks. One that needs more than
-there are in all is counted as needing all.
+**BUD-4** Is there no token, a worker waits, and an agent of a chat is refused, as ROL-14 says it of places. To wait is not to be at work:
+the stretch begins once the tokens are there, and the time *beginning* runs from then. Tokens, place and folder are taken in one act; is one
+of them not free, none is taken, whoever waits keeps its turn, and those behind it go on. First come the steps of pieces that have begun,
+then new pieces, and among each of these whoever asked first; the person can put one first. While the first one lacks only tokens, nobody
+begins who needs them from the same budget. One that needs more than there are in all is counted as needing all.
 *Why:* a piece that is nearly done is worth more than two that are half done. And if small ones always passed by, the large one would never
 have its turn.
 
@@ -59,13 +63,14 @@ with who holds them in this project, and that others do if it is the budget of a
 
 ### How much is used
 
-**BUD-6** Is a usage budget used up, no step, worker or agent begins for which it holds, as far as foreman can refuse it. What is at work
-goes on to its end. It begins anew by the calendar of the computer, a weekly one with the limit of the host if that is weekly. What costs
-are not known is shown beside the sum, and never counted as nothing.
-*Why:* half a review cost money and is worth nothing.
+**BUD-6** Is a usage budget used up, no step begins for which it holds, and no worker and no agent for anything new. What is at work goes on
+to its end, and may start what its own step needs, as the second of two reviewers. It begins anew by the calendar of the computer, a weekly
+one with the limit of the host if that is weekly. A run whose cost is not known is counted with the most that one of the same role cost
+lately, and the sum says so. Is nothing known to go by, the person is told once that the budget does not hold there.
+*Why:* half a review cost money and is worth nothing. And a limit that somebody believes in, and that is none, is worse than none.
 
-**BUD-7** Budgets for all projects are the person's. Of a project's own file a budget counts at once if it is smaller than what held before,
-and else once the person allowed it (CAP-9). No session hears amounts of other projects, nor the sum (TLD-9).
+**BUD-7** Budgets for all projects are the person's. What a project's own file says counts at once as far as it lies within what the person
+set, and else once they allowed it (SET-2, SET-3). No session hears amounts of other projects, nor the sum (TLD-9).
 *Why:* a cloned project must not be able to use up the month.
 
 **BUD-8** A part of a subscription cannot be given to a project. foreman knows from the host how much of a limit is used in all, and not by
@@ -75,10 +80,12 @@ that amount that the host may count otherwise.
 
 ### How important a piece is
 
-**BUD-9** A level says which workflow a piece has, which role does each of its steps, whether a second reviewer looks that does not know of
-the first, and what the piece may cost before it goes up (question 6 of [Deciding on events](040-deciding-on-events.md)). It can say nothing
-else. All rules hold at each level: nobody releases their own work, and a finding is a finding.
-*Why:* whoever reads "light" has to know that less was looked at, and not that other rules held.
+**BUD-9** A level says which steps of a workflow are done: each step can name the level from which on it is done, and one that names none is
+always done (WFL-1). Besides that a level can name the role that does a step, and what the piece may cost before it goes up (question 6 of
+[Deciding on events](040-deciding-on-events.md)). It can say nothing else. All rules hold at each level: nobody releases their own work, and
+a finding is a finding.
+*Why:* so there is one workflow for a kind of piece, and a level can take nothing away that somebody wanted for all of them, as a yes of the
+person's. And whoever reads "light" has to know that less was looked at, and not that other rules held.
 
 **BUD-10** The project names its levels, in an order, and the one that holds where nothing is said. Three come along:
 
@@ -95,16 +102,17 @@ a higher one by what it changed, it is raised, and that is shown. foreman never 
 lead's list (ESC-2) is *usual* at least.
 *Why:* a small mend turns out to change how data is stored. That is only seen once it is there.
 
-**BUD-12** Whoever begins a piece says its level. Only who may change its bounds (`piece.bounds`), and whose own work it is not, changes it
-later, with a reason. Is it raised, the steps that are new are done as well, and what has passed already counts on. Is it lowered, findings
-that are open stay open.
-*Why:* nobody should be able to escape a review that went badly by calling the piece unimportant.
+**BUD-12** Whoever begins a piece says its level. One below the level that holds where nothing is said takes somebody who may change the
+bounds of a piece (`piece.bounds`), and whose own work it will not be; else it is the person who says it. The same is so for lowering it
+later, with a reason. Anybody who works on it can have it raised. Is it raised, the steps that are new are done as well, from that moment
+on, and what has passed already counts on. Is it lowered, findings that are open stay open.
+*Why:* nobody should be able to escape a review by calling their own piece unimportant, neither before it nor after one that went badly.
 
 **BUD-13** A reviewer is not told the level, and a piece with no review says so wherever it is shown, also after it landed.
 *Why:* who hears that it does not matter looks less closely. And later somebody wants to know which code nobody ever looked at.
 
 **BUD-14** For each level the view shows what its pieces cost by step, how many findings their reviews had, and how many faults were later
-found in what had landed, as far as a ticket names the piece it came from.
+found in what had landed, as far as a ticket for a fault names the piece that it came from.
 *Why:* whether a second review is worth its price can only be seen from what it found.
 
 ## How each rule is held
@@ -126,7 +134,10 @@ found in what had landed, as far as a ticket names the piece it came from.
 
 - [Who is told what](330-who-is-told.md): numbers 4 and 15 mean the usage budget. New: that a worker waits for a token for longer than the
   time *patience* goes along, and the person gets a line.
-- [Capabilities](030-capabilities.md): a level is set with `piece.begin`, and changed with `piece.bounds`.
+- [Capabilities](030-capabilities.md): a level is said with `piece.begin`, and lowered with `piece.bounds`, by BUD-12. In CAP-9 budgets
+  within those of the person's are among what counts at once.
+- [Who is at work](110-at-work-and-over.md): who waits for a token has not been asked for yet (BUD-4).
+- [Tickets and the plan](140-tickets-and-the-plan.md): what a ticket comes *from* can also be a piece.
 
 ## To decide
 

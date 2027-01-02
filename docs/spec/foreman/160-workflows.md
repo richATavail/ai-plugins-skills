@@ -20,19 +20,22 @@ steps: nobody has to report anything, and nothing stands still without somebody 
 | **command** | a job | it ended by itself without an error |
 | **review** | whoever has the review made | the review says so (REV) |
 | **agreement** | nobody: it waits for a decision | the decision is settled with a clear yes |
-| **afterwards** | a job, once the piece or the wave has landed | it ended by itself without an error |
+| **afterwards** | a job, once the line of finished work has a new state (WFL-8) | it ended by itself without an error |
 
 ## Rules
 
 ### What is written
 
-**WFL-1** A workflow is written for a kind of piece, for a level of importance (BUD-9), or for waves. Roles and commands come from the
-settings alone, as CAP-9 says it of a project's file. Names a workflow something that is not there, as a role or a step that mends, or can
-it never come to an end, it is refused as it is read, with its line.
-*Why:* a mistake in a workflow shows else only when somebody waits for it, hours later.
+**WFL-1** A workflow is written for a kind of piece, or for waves. Each of its steps can say from which level of importance on it is done
+(BUD-9); one that says nothing is done always. Roles and commands come from the settings alone, as CAP-9 says it of a project's file. Names
+a workflow something that is not there, as a role or a step that mends, or can it never come to an end, it is refused as it is read, with
+its line.
+*Why:* a mistake in a workflow shows else only when somebody waits for it, hours later. And with one workflow for the kind and another for
+the level, one of the two would fall away without a word.
 
-**WFL-2** A piece goes by the steps that held when its workflow began. Were they changed since, that is shown. It goes by the new ones once
-it was stopped and somebody has it go on, and what was done of the steps that stay counts.
+**WFL-2** A piece goes by the steps that were written when its workflow began. Were they changed since, that is shown. It goes by the new
+ones once it was stopped and somebody has it go on, and what was done of the steps that stay counts. That its level was raised is no such
+change: the steps which that adds were written there already, and hold at once.
 *Why:* nobody should find out in the middle of a piece that the review is gone. And a mend of the settings must not cost what was done
 already.
 
@@ -43,37 +46,53 @@ passed for the system there.
 
 ### To wait for a yes
 
-**WFL-4** An agreement names whose yes it wants: that of the person, or that of a role which the piece's maker does not have. foreman puts
-the question as the step comes up. It says what is agreed to, in the words of the settings, and holds what there is to look at: the change,
-the results, the reviews, and the brief. For the person it is a decision in the ledger that asks for an approval (WRD-7), with their phone
-if they have that on. For a role it is a request (MSG-13).
-*Why:* a stop that an agent has to remember is forgotten one day, and nobody notices.
+**WFL-4** An agreement names whose yes it wants: that of the person, or that of a role. For a role it has to be somebody in it whose own
+work the piece is not (CAP-4); is there nobody, it goes to the person. foreman puts the question as the step comes up. It says what is
+agreed to, in the words of the settings, and holds what there is to look at: the change, the results, the reviews, and the brief. For the
+person it is a decision in the ledger that asks for an approval (WRD-7), with their phone if they have that on. For a role it is a request
+(MSG-13) that is answered with a yes, or with a no and the reason. There is no third answer: a yes with a condition is a no. To give it
+takes a capability, `step.agree`.
+*Why:* a stop that an agent has to remember is forgotten one day, and nobody notices. And a program cannot read a condition out of words.
 
-**WFL-5** Comes a clear yes, the workflow goes on by itself. Comes anything else, it stops, and whoever coordinates is given the words.
-Nothing is ended by time. While it waits, the piece holds neither its folder nor a token, and the state page says for whom it waits.
-*Why:* "yes, but not before Monday" is no yes that a program can go by (WRD-8).
+**WFL-5** Comes a clear yes, the workflow goes on by itself. To a reply of the person's that is none, WRD-8 holds: the session reads it, and
+can put the question anew. The step waits until the decision is settled. Is it settled in any other way than by a clear yes, or is the
+answer of a role a no, the workflow stops, and whoever coordinates is given the words. Nothing is ended by time. While it waits, the piece
+holds neither its folder nor a token, and the state page says for whom it waits.
+*Why:* "yes, but not before Monday" is no yes that a program can go by. But nobody should have to start a workflow again by hand because a
+question was put twice.
 
 **WFL-6** An agreement is to what was there to be seen. It holds as long as the piece's own change is the same, as a review does. Where it
-is to a plan or a brief, the step says so, and it holds as long as that text is the same.
-*Why:* who said yes to one change has not said yes to the next one.
+is to a plan or a brief, the step says so, and it holds as long as that text is the same. Is what was asked about another one before the
+answer came, or was the piece dropped or stopped, foreman takes the question back and says why there. It is asked anew when the step comes
+up again.
+*Why:* who said yes to one change has not said yes to the next one. And the person should not spend an evening on a question whose answer
+counts for nothing.
 
 ### A wave
 
-**WFL-7** A wave can have a workflow of its own. It begins once all its pieces are joined into it, or were dropped from it, and its steps
-look at the code of the wave. A step that mends works on the branch of the wave, and what it changes is reviewed as a change of its own.
-Comes a piece to the wave later, or is one of its pieces changed, STP-2 decides what is done again.
-*Why:* the full checks are wanted once, of everything together (CNT-8). And what is mended there has no piece whose review would see it.
+**WFL-7** A wave can have a workflow of its own. It begins once whoever coordinates it has said that no more pieces come, and each of its
+pieces is joined into it or dropped, and one at least was joined. Its steps look at the code of the wave. A step that mends works on the
+branch of the wave, and what it changes is reviewed as a change of its own. Does a piece come to the wave all the same, or is one changed,
+it is no longer complete until that is joined too, and STP-2 decides what is done again. That a wave is not said to be complete though all
+its pieces are joined is told to whoever coordinates, once.
+*Why:* the full checks are wanted once, of everything together (CNT-8). Of three pieces that build on each other the second often begins
+only when the first is there. And what is mended in the wave has no piece whose review would see it.
 
 ### After the joining
 
-**WFL-8** Steps *afterwards* begin once the piece or the wave has landed and the checks of the line have passed (CNT-20). They go in their
-order, one at a time in a project, and stop at the first that does not pass. Whoever coordinates is told once, at the end or at the stop.
-That the piece has landed is not changed by it. Was one cut off, and it is not known whether it came to its end, it is not begun again by
-itself.
-*Why:* such a step may put something into use, or tell others. To do that twice can be worse than not at all.
+**WFL-8** Steps *afterwards* belong to the line of finished work, and not to a piece. They are done for a state of the line: for the newest
+one whose checks have passed (CNT-20), in a copy of just that code. Did several pieces land meanwhile, that is one time and not several.
+Names the project no checks for the line, they are done for each new state, and it reads that this was not checked. They go in their order,
+one at a time in a project. At the first that does not pass, they stop, whoever coordinates is told, and none is begun, also for a newer
+state, until they said how it goes on: this step again, without it, or from the beginning for the newest state. Was one cut off, and it is
+not known whether it came to its end, it is the same. That something has landed is not changed by any of it.
+*Why:* such a step may put something into use, or tell others. To do that twice can be worse than not at all, and to do it for an older
+state after a newer one undoes work.
 
 **WFL-9** Commands for steps *afterwards* count only from the person's own file, or once they allowed just that command. foreman cannot see
-what a command does. Does it publish something, the person allows that by allowing the command, and the question says so.
+what a command does. So the step says whether it publishes something, the person is asked about it in these words, and one that does is
+begun only for a state for which the full checks and the runs on other systems have passed, as CNT-20 wants it. Does a step that says
+nothing of it turn out to publish, INT-9 finds that as far as it can be found.
 *Why:* these are the only commands that run with nobody looking on, and some cannot be taken back.
 
 ### Checks that are known to fail
@@ -87,17 +106,19 @@ end. Else the run has failed, as it says itself. Passes a test that is on the li
 the list.
 *Why:* a run that broke off after ten tests shows few failures too.
 
-**WFL-12** The list is a file of the project, and always on the lead's list (ESC-2). So a piece that puts a test on it goes up. What counts
-is the list as it stands in the line of finished work (CAP-10).
-*Why:* else the quickest way to pass a check would be to call it known.
+**WFL-12** The list is a file of the project that is checked together with the code: for a check that list counts which was there in the
+code that it saw. It is always on the lead's list (ESC-2). So a piece that puts a test on it, or takes one off, goes up before it is joined,
+with the tests that this is about.
+*Why:* a piece has to be able to bring its entry along, or it could never pass. But else the quickest way to pass a check would be to call
+it known.
 
 ## How each rule is held
 
 | How | Rules |
 | --- | --- |
-| **Refused** | all but what follows: foreman begins the steps |
+| **Refused** | WFL-1 to 12, but for what follows: foreman begins the steps |
 | **Seen** | that a step *afterwards* was cut off; that the list of known ones no longer fits |
-| **Told** | what a command *afterwards* does (WFL-9) |
+| **Told** | that a command *afterwards* publishes (WFL-9) |
 
 ## A case
 
@@ -108,9 +129,13 @@ reviewed, and put to the person again.
 
 ## What it would change elsewhere
 
-- [Folders and steps](120-folders-and-steps.md): the table *When a step is over* gets a line for an agreement; "a no to an agreement" is no
-  failure and is not counted by STP-2.
-- [When a result counts](210-what-counts.md): *passed but for known ones* counts as passed.
+- [Folders and steps](120-folders-and-steps.md): the table *When a step is over* gets a line for an agreement, before line 1 can be read for
+  it; a no is no failure, and STP-2 does not count it. Line 5 does not hold for a command of which only known tests failed: that one has
+  passed.
+- [Capabilities](030-capabilities.md): `step.agree` in the group *judge*, with the condition of CAP-4 on one's own work; and who may say
+  that a wave is complete, which is `piece.begin`.
+- [When a result counts](210-what-counts.md): *passed but for known ones* counts as passed. Its tables get a line for an agreement, which
+  speaks of the own change like a review, and one for a step *afterwards*, which speaks of a state of the line.
 - The lead's list has the file of WFL-12 by itself.
 
 ## To decide

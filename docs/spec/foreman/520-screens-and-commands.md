@@ -19,7 +19,7 @@ should get the same answer to the same question, and as few things as possible s
 | **View** | foreman's program in a terminal, for one project or for the whole computer. |
 | **Pane** | A part of it beside a chat. |
 | **Typed line** | A line that begins with `/foreman` or `/ledger`, typed in a chat. |
-| **Lane** | One sort of thing in a list: decisions, threads, tickets, warnings. |
+| **Lane** | One sort of thing in a list: *decisions*, *threads*, *tickets*, *warnings*. |
 
 ## Rules
 
@@ -45,8 +45,10 @@ visible and do nothing. A link shows where it leads before it is opened, and a f
 is an addition. What does not fit is named, with its number.
 *Why:* what is cut off without a word is hidden (ARC-7).
 
-**SCR-6** To open a screen begins nothing, changes nothing and counts nothing as seen or told.
-*Why:* who only looks should not have to be careful.
+**SCR-6** To look at something changes nothing in it, and counts nothing as seen or told. What foreman has to do anyway, as to begin the
+next step or a job whose turn it is, it goes on with wherever it is open, in the view too; but never because somebody looked at just that.
+*Why:* who only looks should not have to be careful. But foreman does not run by itself, and for many the open view is what keeps the work
+going.
 
 ### Keys
 
@@ -69,13 +71,15 @@ session, see and add reminders, take a place, and stop work. So it can be done f
 settings and cleaning up, can be left to the view; then the line says so.
 *Why:* on the phone there is no pane and no terminal.
 
-**SCR-11** `/ledger thread` with words puts these down as a question, as if it was written in the pane: a session takes it up when it suits
-the work (MSG-1, LED-4). The line answers with the ID and with whom it is. It begins no turn. Without words it shows the threads.
+**SCR-11** `/ledger thread` with words puts these down as a question without hurry. The line answers with the ID and with whom it is. It
+begins no turn, and wakes nobody for a day: it is given along with whatever the session hears next. Only if nothing came for a day, it wakes
+like any other question. All that follows `thread` are the words of the question, whatever they are; without words it says how it is used.
 *Why:* an idea on the way home should not disturb anybody, and should not be lost either.
 
-**SCR-12** `/ledger` with the name of a lane shows that lane: what is open in the project at hand, first what waits for the person, then by
-age. With *all* also what is over. `/ledger` alone shows how many there are of each. Tickets are shown there too, though they are not in the
-ledger (TKT). Each entry is an ID and a line; of more than 15 the rest is a number, with how to see it. With an ID the whole entry is shown.
+**SCR-12** `/ledger` with the name of a lane, as `/ledger threads`, shows that lane: what is open in the project at hand, first what waits
+for the person, then by age. With *all* also what is over. With an ID the whole entry is shown, whatever lane it is in. `/ledger` alone
+shows how many there are of each. Tickets are shown there too, though they are not in the ledger (TKT). Each entry is an ID and a line; of
+more than 15 the rest is a number, with how to see it.
 *Why:* it is read on a small screen. And the person should not have to know in which module something is kept.
 
 **SCR-13** The answer to such a line is for the person alone. No agent reads it and it costs no usage, as far as the host allows it. Where a
@@ -104,14 +108,19 @@ command ends with a number that says whether it was done, refused or is not know
 
 | How | Rules |
 | --- | --- |
-| **Refused** | SCR-3, 6, 8, 14 and 15 |
-| **Seen** | SCR-1, 5 and 7, by checks in the build |
-| **Told** | nothing |
+| **Refused** | SCR-3, 4, 6, 8, 11, 12 and 14 to 16 |
+| **Seen** | SCR-1, 2, 5, 7, 9 and 10, by checks in the build |
+| **Told** | SCR-13: whether an agent reads the answer is for the host to say |
 
 ## What is new in it
 
 Threads on the first screen (SCR-2), Backspace and the dimmer view (SCR-7, 9), all daily things by a typed line (SCR-10), `/ledger thread`
 and a line for each lane (SCR-11, 12), and pictures (SCR-15).
+
+## What it would change elsewhere
+
+- [The ledger](320-the-ledger.md), LED-12, and number 30 of [Who is told what](330-who-is-told.md): a question without hurry wakes nobody
+  for a day (SCR-11).
 
 ## To decide
 
