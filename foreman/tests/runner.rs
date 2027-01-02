@@ -230,7 +230,8 @@ impl Yard {
 
 	/// Waits until the jobs are as they should be.
 	fn until(&self, what: &str, is_so: impl Fn(&[Job]) -> bool) -> Vec<Job> {
-		let until = Instant::now() + Duration::from_secs(20);
+		// On a slow computer a job takes half a minute to hold what it is to.
+		let until = Instant::now() + Duration::from_secs(50);
 		loop {
 			let jobs = self.jobs();
 			if is_so(&jobs) {
@@ -263,6 +264,8 @@ fn done(command: &mut Command) -> (i32, String) {
 }
 
 /// How many processes of these tests' program do what this one test had one do.
+/// So no other test may use the same words, or what it left counts here: those
+/// after the number only tell them apart.
 fn still_there(act: &str) -> usize {
 	those_there(act).len()
 }
@@ -835,7 +838,7 @@ fn a_job_is_ended_for_want_of_memory_though_the_record_is_out_of_reach() {
 	let level = yard.ground.folder.join("level");
 	let says = |what: &str| fs::write(&level, what).expect("it is written");
 	says("1 50");
-	let act = "grow 1501";
+	let act = "grow 1501 low";
 	let mut run = yard
 		.act(act, &["--as", "build", "--gb", "1"])
 		.env("FOREMAN_TEST_LEVEL", &level)
@@ -860,29 +863,41 @@ fn a_job_is_ended_for_want_of_memory_though_the_record_is_out_of_reach() {
 
 /// One that ends at its own limit anyway must not claim to be the one that ends
 /// for want of memory: nobody else would be ended for ten seconds. Its first look
-/// finds both at once, since it comes only after the job has grown.
+/// has to find both at once, and so comes only after the job has grown, which
+/// takes a slow computer longer.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_job_that_ends_at_its_limit_makes_no_claim_in_a_shortage() {
-	let yard = Yard::new();
-	let level = yard.ground.folder.join("level");
-	let says = |what: &str| fs::write(&level, what).expect("it is written");
-	says("1 50");
-	let breaks = ["--as", "break", "--why", "a fault", "--gb", "1"];
-	let mut run = yard
-		.act("grow 1501", &breaks)
-		.env("FOREMAN_TEST_LEVEL", &level)
-		.env("FOREMAN_TEST_SLOW", "6000")
-		.spawn()
-		.expect("it starts");
-	yard.until("begins", |jobs| {
-		jobs.first().is_some_and(|job| job.began_at.is_some())
-	});
-	says("4 10");
-	assert_eq!(run.wait().expect("it ends").code(), Some(137));
-	let job = yard.jobs().remove(0);
-	assert_eq!(job.ended_by, Some(EndedBy::Memory));
-	assert_eq!(job.stop_asked_at, None, "it made a claim");
+	let has_grown = |slow: &str| {
+		let yard = Yard::new();
+		let level = yard.ground.folder.join("level");
+		let says = |what: &str| fs::write(&level, what).expect("it is written");
+		says("1 50");
+		let breaks = ["--as", "break", "--why", "a fault", "--gb", "1"];
+		let mut run = yard
+			.act("grow 1501", &breaks)
+			.env("FOREMAN_TEST_LEVEL", &level)
+			.env("FOREMAN_TEST_SLOW", slow)
+			.spawn()
+			.expect("it starts");
+		yard.until("begins", |jobs| {
+			jobs.first().is_some_and(|job| job.began_at.is_some())
+		});
+		says("4 10");
+		assert_eq!(run.wait().expect("it ends").code(), Some(137));
+		let job = yard.jobs().remove(0);
+		if job.peak <= 1 << 30 {
+			return false;
+		}
+		assert_eq!(job.ended_by, Some(EndedBy::Memory));
+		assert_eq!(job.stop_asked_at, None, "it made a claim");
+		true
+	};
+	// Was it below its limit at that look, that shows nothing.
+	assert!(
+		["6000", "20000", "45000"].into_iter().any(has_grown),
+		"it never grew enough"
+	);
 }
 
 /// What a job used is what the same command is taken to need the next time.
@@ -1009,7 +1024,7 @@ fn share(yard: &Yard, gb: u32) {
 fn a_job_is_held_to_the_share_though_the_record_is_out_of_reach() {
 	let yard = Yard::new();
 	share(&yard, 1);
-	let act = "grow 1501";
+	let act = "grow 1501 share";
 	let mut run = yard
 		.act(act, &["--as", "build", "--gb", "1"])
 		.spawn()
