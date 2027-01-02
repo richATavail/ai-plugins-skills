@@ -108,10 +108,10 @@ ready without it.
 **CNT-20** The code of the line of finished work is code by itself, and speaks for no piece. After each joining foreman begins the quick
 checks of it, in the folder of the line or in a copy, as it does the steps of a piece. Until they have passed, nothing else is joined; a
 project can have several ready pieces joined together before, and checked once. Do the settings name no command for them, or did none run
-yet, they hold up nothing, and it is shown that the line is not checked. One that was cut off or is not known is done again once, and then
-goes to the lead like one that failed. Does one fail, that goes to the lead, with the pieces that were joined since it last passed, and
-nothing is joined but what mends it. Before something is published from the line, the full checks and the runs on other systems are wanted,
-of the state that is published. What was done for just that code already counts (CNT-7).
+yet, they hold up nothing, and it is shown that the line is not checked. One that ended in any other way than passed or failed is done again
+once; does that end so too, or was it stopped by somebody, it is like one that failed. Does one fail, that goes to the lead, with the pieces
+that were joined since it last passed, and nothing is joined but what mends it. Before something is published from the line, the full checks
+and the runs on other systems are wanted, of the state that is published. What was done for just that code already counts (CNT-7).
 *Why:* two pieces that are good by themselves and go together without a conflict can still break each other, and no check of either has seen
 that.
 

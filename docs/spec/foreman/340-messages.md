@@ -28,7 +28,7 @@ A role is an address. What is written to it waits there for whoever holds it, no
 | **Standing** | One that holds until something happens or somebody ends it: "merge nothing today". |
 | **Reading** | What whoever got an instruction took it for: a line in words, and from a list that a program can go by: for which piece, row, area or project it holds, and when it is over (once it was carried out, at a time, when a piece, a row or a decision is over, or when its writer ends it). |
 | **Request** | What a role hands up, or asks of another. It is between roles, and not the person's. |
-| **Writer** | The person, or the shift that wrote it. |
+| **Writer** | The person, or the shift that wrote it. Is that shift over, whoever holds its place now stands for it: they can end what it ordered, and hear what comes back. |
 
 ## What a message has
 

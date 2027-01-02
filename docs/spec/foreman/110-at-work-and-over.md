@@ -64,6 +64,7 @@ A stretch is over when one of these is certain, and by nothing else:
 | **Watched worker** | the file that was agreed on is written; or its process is gone |
 | **Job** | its command has ended, and what that started was ended with it, or may stay; or, on this computer, its runner is gone once its command had begun (before that, [the line](410-the-line.md) says when it is over); or the person or whoever coordinates gave it up |
 | **Session** | it says that it closes; or its process speaks as another session; or its process is gone |
+| **Caller from outside** | as HST-6 says |
 | **Left running** | its process is gone |
 | **Asked for, and never there** | the time *beginning* has passed, and the host, which could be asked, does not know it, nor is a process of it there |
 

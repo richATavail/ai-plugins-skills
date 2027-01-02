@@ -110,9 +110,10 @@ never set is not asked, and the page of the piece says so: no files named, no co
 project has none, question 2 is a yes for everything that is about the work, and the lead is told once that the list is missing.
 *Why:* to ask the lead once too often costs some of the lead's context. To ask once too little may cost the project.
 
-**ESC-3** A yes that the lead has decided on is not asked again for the same reason: the same file as the lead saw it, the same finding, the
-same disagreement, the cost up to the bound that the lead set anew (`piece.bounds`). Something new of the kind is asked again. What the lead
-decided stands with the piece, and the next coordinator is given it.
+**ESC-3** A yes that the lead has decided on is not asked again for the same reason: the same file as the lead saw it, the same finding with
+what was last said of it, the same disagreement, the cost up to the bound that the lead set anew (`piece.bounds`), and for the rest of this
+piece that its cost is not known. Something new of the kind is asked again. What the lead decided stands with the piece, and the next
+coordinator is given it.
 *Why:* a piece that once touched the lead's list would else wake the lead for every small thing until it lands.
 
 **ESC-4** How events are decided on is for the project to set, within what the person allows (CAP-9):
@@ -162,7 +163,9 @@ worker (number 22 in the table of messages). That it is silent, and that it is o
 **ESC-7** No two decide on the same piece at the same time, and no two join into the same branch. Events wait in the order that
 [Messages](340-messages.md) gives them (MSG-10). Before whoever decides acts, foreman looks whether what the decision rests on is still as
 it was when they were given it; if not, nothing is done, and the event is worked out anew. One that stays, as a chat, is woken for an event
-like any session (TLD-10), is never ended for being slow, and what it has not decided yet stays in its queue.
+like any session (TLD-10), is never ended for being slow, and what it has not decided yet stays in its queue. Did it end a turn in which it
+had an event without deciding on it, it is given that once more; after that it is a warning (TLD-18) until somebody has decided. To leave
+something as it is, with the reason, is a decision too.
 *Why:* two that join pieces at the same moment, or one that acts on what was true five minutes ago, do damage that nobody notices.
 
 **ESC-8** What is decided, by which rule, and why that one fits, is written down with the piece before it is done, and that it was done,
@@ -185,7 +188,7 @@ so:
 - it is ready (STP-8), and both are still as they were when this was looked at;
 - git can join it without a conflict;
 - the folder of what it is joined into is free (FLD-1) and holds nothing that is not committed;
-- no checks of the line are under way, and none stands against it (CNT-20).
+- the checks of the line hold up no joining (CNT-20).
 
 If it is only the folder or the checks, it waits until they are free or over. Otherwise the lead does it, or settles first what stands
 against it. foreman says whether all of it is so, and refuses to join while a reserved finding is open, whoever asks. Each commit stays as

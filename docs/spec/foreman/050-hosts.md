@@ -72,8 +72,9 @@ found the first one busy.
 **HST-6** An integration from outside is nobody special. It calls the public API, holds a role, has a shift, and its work has a beginning
 and an end by the same rules. The person makes a key for it, which names the integration, the project and the roles that it may take, and
 can end that key at any time. It is shown to them once, and foreman keeps only what it needs to know it again. With the key the integration
-takes a place and gives it back. Gives it no sign for the time *silence*, it counts as unheard, like a session. It is named as what it is
-wherever something of it is shown.
+takes a place and gives it back. Gives it no sign for the time *silence*, it counts as unheard, like a session. Its stretch is over when it
+gives the place back, when it begins anew with the same key, and has the place again by that, or when the person ends the key. It is named
+as what it is wherever something of it is shown.
 *Why:* a door of its own would be one that nobody watches.
 
 **HST-7** What is sent to a host is what its agents need for their work. Nothing of one project is given to an agent of another, whatever

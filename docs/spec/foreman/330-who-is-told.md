@@ -45,7 +45,7 @@ places and shifts](020-roles-and-places.md).
 | a job, an agent or a worker for no piece | the session that asked for it, or the one that took its work over. Where that one is over or unheard, the person |
 | a plan, a release, or the main branch | the lead. Where none is there that hears, the person |
 | what was written or handed up to a role | whoever holds that place (MSG-10). Is it empty, it is a warning, and the person gets a line for what would have woken the holder |
-| what came back on something that somebody wrote (MSG-14) | the one who wrote it |
+| what came back on something that somebody wrote (MSG-14), or that it still holds (MSG-9) | the one who wrote it. Is that one over, whoever holds its place now; where nobody does, the person |
 | a piece that has landed or was dropped; the checks of the line of finished work | the lead. Where none is there that hears, the person |
 | a piece that a chat without a role began | whoever coordinates it; to that chat what became of it goes along: that it was joined, stopped or dropped |
 | the context of a session | that session, where it holds a place |
@@ -118,7 +118,7 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 29 | a finding is open of a piece that landed or was dropped, or of a review that the session did not start and that is with it now (REV-11) | goes along. Person: a line |
 | 30 | the person replied to a decision, or wrote a question, or one that was put off for later waits again (LED-12) | wakes, when and how as said there |
 | 32 | something was handed up to the lead, or asked of it (ESC-9, CAP-6), or an instruction or question was written to its place | wakes, by its level (MSG-10) |
-| 37 | a check of the line of finished work failed, and nothing is joined until it is mended (CNT-20) | wakes |
+| 37 | a check of the line of finished work failed or came to no result, and nothing is joined until it is mended (CNT-20) | wakes |
 | 33 | whoever registered an action is gone, and it is not over (INT-7) | wakes where something is held up for it, else goes along |
 | 34 | something was found that nobody registered (INT-9) | goes along. Person: a line |
 | 38 | the project has no lead's list (ESC-2) | goes along, once |
@@ -239,6 +239,7 @@ due; what the page says already is received with it. A compaction that the sessi
 | a reserved finding is open of a piece that landed (REV-17) | it is over |
 | something waits at a place where nobody is there for it (ROL-7) | somebody is there and was given it, or it is over |
 | an instruction was given and nobody wrote what they took it for (MSG-9) | its reading is there, or it is over |
+| an event was given to one that stays, twice, and nobody decided on it (ESC-7) | somebody decided on it, or it no longer holds |
 | something was found that nobody registered (INT-9) | the lead or the person said what it was; where the lead did it, the person |
 | something was registered and is not over, and whoever did that is gone (INT-7) | it is over, or whoever coordinates decided on it |
 

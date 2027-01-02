@@ -98,8 +98,9 @@ adversarial-review: `look.given`, finding, `job.run` in its copy, and nothing el
 
 ### The list
 
-**CAP-1** Each action of the three programs belongs to one capability of this list, or is the person's. Where a program is built with an
-action that is in neither, the build fails. The list stands in one place in the code, and the table here is held against it.
+**CAP-1** Each action of the three programs belongs to one capability of this list, or is the person's, but for what a key allows by itself
+(CAP-7). Where a program is built with an action that is in neither, the build fails. The list stands in one place in the code, and the
+table here is held against it.
 *Why:* what nobody sorted would else be open to all, or to none, and nobody would know which.
 
 **CAP-2** Groups and roles only add. None takes something away, and there is no order in which they have to be read. Everybody can make
@@ -107,19 +108,22 @@ groups of their own.
 *Why:* whoever reads a role has to see what it may do without working it out.
 
 **CAP-3** A capability reaches as far as its *where*. Something that lies beyond it is refused like something that is missing. Nobody has
-one for another project, but for one case: a decision that the person answered in this chat (WRD-11). Where the table names something that
-the settings can narrow, as which events or which findings, that is checked like the *where*. Besides these and the conditions of CAP-4
-there are none, and no setting can make one up.
+one for another project. Only `decision.settle` reaches as far as WRD-11 says, whatever its *where*: to the decisions that are with this
+chat, and to those that the person answered in it, also of another project. Where the table names something that the settings can narrow, as
+which events or which findings, that is checked like the *where*. Besides these and the conditions of CAP-4 there are none, and no setting
+can make one up.
 *Why:* conditions that anybody may make up cannot be checked by looking at them. And nothing of one project is told to another (TLD-9).
 
-**CAP-4** Some conditions hold for every role, whatever it is given, and no setting takes them off. These are all:
+**CAP-4** Some conditions hold for every role, whatever it is given, and no setting takes them off. Where another part limits a capability
+for somebody, it stands here too:
 
 | Refused | To |
 | --- | --- |
-| `finding.put-off`, `finding.not-right`, `finding.reserved`, `result.hold`, `found.judge` | anybody, for their own work (ARC-11), and to whoever would do it by an instruction of the one whose own work it is |
-| `finding.reserved` | whoever takes the events of that piece (REV-17) |
+| `finding.put-off`, `finding.not-right`, `finding.reserved`, `result.hold`, `found.judge` | anybody, for their own work (ARC-11), and to whoever would do it by an instruction of the one whose own work it is; `found.judge` also to whoever did what was found |
+| `finding.reserved`, and `result.hold` for a review with a reserved finding open | whoever takes the events of that piece (REV-17) |
 | `piece.join`, as long as a reserved finding of the piece is open | everybody (ESC-10) |
-| `piece.go`, after a step failed for the second time | everybody but the lead (STP-1) |
+| `piece.go`, and `worker.start` to tell the doer of the last step to go on, after a step failed for the second time | everybody but the lead (STP-1) |
+| `rule.write` | everybody but the lead (ESC-12) |
 | `decision.settle` | each agent and worker (WRD-11) |
 
 Whether the thing itself allows an action just then, as a worker that is over and cannot be stopped, is another question, and is answered by
@@ -147,7 +151,7 @@ never taken from what the one who asks says:
 | --- | --- |
 | who exactly it is | what their roles allow |
 | a session or one of its agents, as for a command in a shell, and not which | what both may do |
-| a caller from outside, by a key that the person made for it (HST-6) | what the roles allow that the person gave to this key |
+| a caller from outside, by a key that the person made for it (HST-6) | what the roles allow that the person gave to this key; and to take and give back their places, which every key allows by itself |
 | that it comes from no session and brings no key, as from a terminal that the person opened | look, note and run. For more, the person is asked there, and their key counts (WRD) |
 | nothing, or foreman cannot be asked | nothing: it is refused, as not known |
 
@@ -167,8 +171,8 @@ whatever roles they make and whatever they give them. Of the file of a project t
 
 | What it says | It counts |
 | --- | --- |
-| less for the roles that come along; roles that may do no more than an agent without one; which of its types of agents have which of these; fewer places; areas; what `/foreman on` means; marks; kinds to register; bounds for pieces | at once |
-| all else: more for a role; more places; the lead's list, since with one less goes up; written rules; questions that are left out or go elsewhere; decisions without a rule; commands for steps; hosts and models | once the person has allowed it |
+| less for the roles that come along; roles that may do no more than an agent without one; which of its types of agents have which of these; fewer places; what `/foreman on` means; marks; kinds to register; bounds for pieces | at once |
+| all else: more for a role; more places, also by an area; the lead's list, since with one less goes up; written rules; questions that are left out or go elsewhere; decisions without a rule; commands for steps; hosts and models | once the person has allowed it |
 
 For the second they are asked once, with what exactly it is, in words. They can allow what stands there now, or this file also as it will be
 later, as for a project of their own. Their yes stands in their own file. Until then the rest holds, and what waits for it is shown as not
