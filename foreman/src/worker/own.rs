@@ -77,6 +77,10 @@ const JOINS_MS: i64 = 5 * 60 * 1000;
 /// The most that a task may have, in bytes: Windows takes no longer command.
 const LONGEST: usize = 24_000;
 
+/// The most that the task of a step may have before the words that [`prepare`]
+/// puts around it, which are some 550 bytes.
+pub(crate) const FOR_TASK: usize = LONGEST - 1000;
+
 /// How many tokens before its limit Claude Code compacts.
 const RESERVE: u64 = 33_000;
 
