@@ -30,7 +30,9 @@ count](whose-words.md).
 | **Ticket** | A piece of work that a tracker outside the ledger keeps, as beads or GitHub. The ledger only points to it. |
 | **Topic** | A name that the person gave to work that goes on over several sessions. |
 | **With** | The one session that is to see to an open item. |
-| **Left behind** | An open decision or question, and with a session that is over or unheard for the time *left behind*. |
+| **Attended** | The person was seen in it, as in [Whose words count](whose-words.md) (WRD-3). |
+| **The leading session** of a project | The one that has the plan in hand; has none, of those that coordinate pieces there the one in which the person was last. |
+| **Left behind** | An open decision or question, and with a session that is over or unheard for the time *left behind*; or with one that went on in another project, and then at once. |
 | **Rests on it** | A row, a piece, a follow-up or an approval names the item, or another open item does; or an answer of the person's to it was not sent, or not received. |
 
 | Time | How long | Whose to set |
@@ -53,7 +55,7 @@ These go by the calendar, and not only while the computer is awake.
 | | over | the person closed it | they write on it again |
 | **Ticket** | open | its tracker said so when it last answered | its tracker says that it is closed |
 | | over | its tracker said that it is closed when it last answered | its tracker says that it is open again |
-| | not known | its tracker, asked for just this one, answers and does not name it | the tracker names it, or the person takes it off |
+| | not known | its tracker never answered for it; or it answered, asked for just this one, and did not name it | the tracker names it, or the person takes it off |
 
 ## Rules
 
@@ -71,19 +73,22 @@ in the topic of the session that asked for it, and what it puts there is with th
 **LED-3** In which topic a session is, is said by the person, or by the session with the name of the topic, and never read from how a
 question was worded. A session that is in none is asked once. That it was asked is written down only when the person had the question before
 them. Do they say no to it, it is in none and is not asked again.
+Merges the person two topics, all goes to the one that stays; do they clear one, what was in it is in none. An archived one takes nothing
+new, and is open again once a session is put into it or goes on in it, which the person is told.
 *Why:* today it is written down before the question is put, and a question that Claude forgot is never put.
 
-**LED-4** Each open decision, and each open question that is not with the person, is with one session that somebody attends: the one that
-put it, or to which the person wrote it. Did they write a question to a topic or to the project, it is with the session that coordinates
-there, else with the one of the topic in which the person was last, else of the project; is none open, with the next one that opens. What
-was written to a chat that nobody attends goes the same way, and the person sees that as they write it. Who that is, is worked out in one
-place for all programs.
+**LED-4** Each open decision is with the session that put it. Each question that is not with the person is with the session that they wrote
+it to, if that one is attended. Else it is with the leading session, if they wrote it to the project; with the one of the topic in which
+they were last, if they wrote it to a topic; and with the next one of these two that is there, where that one is missing or not attended; is
+there none at all, with the next one that opens. The person sees with whom it is as they write it. Who that is, is worked out in one place
+for all programs.
 *Why:* what goes to all is done by none, or by two.
 
-**LED-5** What was left behind goes to the session that coordinates the project, and where none does, to the next one in the same topic, or
+**LED-5** What was left behind goes to the leading session of the project, and where there is none, to the next one in the same topic, or
 else of the project, in which the person is. With an item go all replies to it that were not settled, also those that the session before had
 received. It is told where it came from, and that by this nothing was settled. The person sees with whom each item is, and can give it to
-another at any time. Nothing goes to another project.
+another at any time. Nothing goes to another project. Does the session that had it come back, it is told what is with another now, and
+leaves that alone.
 *Why:* the person wrote it to have something done, and not to one chat. Today their answer waits for a chat that they closed weeks ago.
 
 ### What is open, and what becomes of it
@@ -105,8 +110,7 @@ one, the tracker is asked for it; can it not be asked just then, it is at the ne
 
 **LED-9** A session answers a question with an answer, asks back, says later with a time or with the piece, row or decision that it waits
 for, or names the ticket that it made of it. These are four different things, and it says which. Only the session that a question is with
-answers it, and the one that coordinates there; what an agent or a worker found out is handed to that one. A chat that nobody attends gives
-no answer in its own name.
+answers it, and the leading one; what an agent or a worker found out is handed to that one.
 *Why:* "I will look" is no answer, and today it ends the wait.
 
 ### How long it stays
@@ -123,10 +127,11 @@ coordinates is told.
 ### What is brought up again
 
 **LED-12** A reply of the person's is given to the session that the decision is with as soon as no turn of it runs, and wakes it. So is a
-question; one that is to be seen at once is given also into a turn that runs, and any other goes along with what comes, or wakes once the
-session has stood still for two minutes. After a compaction a session gets what is with it: its open decisions, the replies to them that it
-has not settled, and the open questions, with those for later. At the end of a turn in which it had a reply and did not settle the decision,
-it is reminded once for each such reply, also where there is only one, and whatever else was in the same dialog.
+question, also one for later that waits again; one that is to be seen at once is given also into a turn that runs, and any other goes along
+with what comes, or wakes once the session has stood still for two minutes. After a compaction, and when it took over from another session,
+by `/clear` or by LED-5, a session gets what is with it: its open decisions, the replies to them that it has not settled, and the open
+questions, with those for later. At the end of a turn in which it had a reply and did not settle the decision, it is reminded once for each
+such reply, also where there is only one, and whatever else was in the same dialog.
 *Why:* only what it reads again is there for it.
 
 **LED-13** Of what waits for the person, the phone hears once each time that an item begins to wait for them, as when it is put, put anew or

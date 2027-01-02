@@ -79,7 +79,7 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | | **Work is over or stands still** | |
 | 1 | all steps of a piece passed: it is ready to merge, or something of it is not committed (STP-8) | wakes |
 | 2 | a workflow stopped, with what was found; a result was put right later (STP-1) | wakes |
-| 3 | a step cannot begin or end, and somebody has to be named for that (FLD-6); somebody began in a folder that another holds (FLD-3), or for whose code a job still runs that was handed over by another; a job waits in the line for code that has newer commits by now; a fault is registered in a folder, and whoever registered it is gone (CNT-16); a decision that something rests on was opened again by the person, or one that work waits for was dropped (WRD-5, WRD-12) | wakes |
+| 3 | a step cannot begin or end, and somebody has to be named for that (FLD-6); somebody began in a folder that another holds (FLD-3), or for whose code a job still runs that was handed over by another; a job waits in the line for code that has newer commits by now; a fault is registered in a folder, and whoever registered it is gone (CNT-16); a decision that something rests on was opened again by the person, or one that work waits for was dropped or cleared (WRD-5, WRD-12, LED-10) | wakes |
 | 4 | a workflow waits for a usage limit, a budget, or somebody at work in its folder, and FLD-6 does not name them yet | session: goes along. Person: a line, where it is a limit or a budget, with when it goes on |
 | 5 | jobs are over that were handed over, or that nobody waits for any more (TLD-5) | wakes |
 | 6 | a worker is over that no workflow speaks for, with what was kept for it and did not reach it (END-32) | wakes |
@@ -102,9 +102,9 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 19 | by a landing rows and tickets of the plan are closed, and others are ready | goes along |
 | 20 | the main branch lost what had landed | wakes |
 | 21 | a step was passed over, or quick checks are missing | goes along, and not where the answer to a call said it already |
-| 28 | an open item of the ledger was left behind and is with this session now (LED-5); a decision was not touched for long (LED-6); what it waits for was cleared from the ledger (LED-10) | goes along; wakes where a reply of the person's is with it that was not settled |
-| 29 | a finding is open of a piece that landed or was dropped, or of a review that the session did not start and that is with it now (REV-11) | goes along |
-| 30 | the person replied to a decision, or wrote a question (LED-12) | wakes, when and how as said there |
+| 28 | an open item of the ledger was left behind and is with this session now (LED-5); a decision was not touched for long (LED-6) | goes along; wakes where a reply of the person's is with it that was not settled |
+| 29 | a finding is open of a piece that landed or was dropped, or of a review that the session did not start and that is with it now (REV-11) | goes along. Person: a line |
+| 30 | the person replied to a decision, or wrote a question, or one that was put off for later waits again (LED-12) | wakes, when and how as said there |
 | | **Only the person can do something** | |
 | 22 | a worker waits for their answer or permission | person: a line, and the phone where they have it switched on. Session: goes along, as nothing to do for it. To send it to the phone, the first session of the project is woken that stands still, if need be another one: it is given the words to send and no more |
 | 23 | a chat has to load foreman again | person: a line in that chat |
