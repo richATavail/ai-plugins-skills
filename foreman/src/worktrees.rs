@@ -43,7 +43,8 @@ const FILES: usize = 200;
 /// How a worktree stands, in the order in which they are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Standing {
-	/// Work that is not finished has it, or somebody is in it.
+	/// Work that is not finished has it, somebody is in it, or a job for another
+	/// computer still has to be sent from there.
 	InUse,
 	/// It holds work that has not landed.
 	HasWork,
@@ -140,8 +141,8 @@ struct Known {
 	waves: Vec<piece::Wave>,
 	/// The pieces that an agent is at.
 	attended: Vec<piece::PieceId>,
-	/// The folders in which a job runs or waits, or a session is, with what is
-	/// there.
+	/// The folders in which a job runs or waits, from which the code of one for
+	/// another computer still has to be sent, or a session is, with what is there.
 	inside: Vec<(String, String)>,
 	/// The tips of the main branch.
 	tips: Vec<String>,
@@ -152,11 +153,15 @@ impl Known {
 	fn look(read: &Connection, home: &Path, project: &str) -> Result<Self> {
 		let mut pieces = piece::all(read, project, Which::Open)?;
 		pieces.extend(piece::all(read, project, Which::Finished)?);
-		let jobs = job::open(read)?.into_iter();
-		let mut inside: Vec<(String, String)> = jobs
-			.filter(|it| it.is_here())
-			.map(|it| (it.folder.clone(), format!("job {}", line(&it.title()))))
-			.collect();
+		let mut inside: Vec<(String, String)> = Vec::new();
+		for it in job::open(read)? {
+			// The files are read and sent only once it is its turn. After that
+			// the other computer has them, and the folder is not needed.
+			if it.is_here() || !crate::line::has_token(read, it.id)? {
+				let title = format!("job {}", line(&it.title()));
+				inside.push((it.folder, title));
+			}
+		}
 		let sessions = running::all(home).into_iter();
 		inside.extend(
 			sessions

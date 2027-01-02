@@ -630,8 +630,9 @@ pub fn tidy(store: &mut Store, now: Moment) -> Result<()> {
 	Ok(())
 }
 
-/// Whether the foreman on another computer has a job.
-fn has_token(read: &Connection, id: i64) -> Result<bool> {
+/// Whether the foreman on another computer has a job, or is about to: it is
+/// noted right after the code was sent there.
+pub(crate) fn has_token(read: &Connection, id: i64) -> Result<bool> {
 	let asked = "SELECT token IS NOT NULL FROM jobs WHERE id = ?1";
 	Ok(read.query_row(asked, [id], |row| row.get(0))?)
 }
