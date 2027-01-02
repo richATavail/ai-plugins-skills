@@ -856,7 +856,9 @@ impl Asking {
 	}
 
 	/// The tool `piece`.
-	fn piece(&mut self, call: PieceCall) -> Result<String> {
+	fn piece(&mut self, mut call: PieceCall) -> Result<String> {
+		// An empty field is one a caller filled without meaning it.
+		call.step = call.step.filter(|it| !line(it).is_empty());
 		let now = self.now;
 		let (project, session) = (self.project.clone(), self.session.clone());
 		let whose = (&*project, &*session);

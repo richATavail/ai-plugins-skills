@@ -2468,8 +2468,8 @@ impl Looked<'_> {
 		}
 		if named.len() < left.len() {
 			text += &format!(
-				"\n- what other steps found before that: foreman's tool \
-				 state, piece {}, has what is kept of it",
+				"\n- what was found before that: foreman's tool state, \
+				 piece {}, has what is kept of it",
 				self.piece.id
 			);
 		}
@@ -2485,7 +2485,7 @@ impl Looked<'_> {
 			return text.to_owned();
 		}
 		let whole = self.whole(read, run);
-		format!("{text}\n\nThat is only its end. All of it: {whole}.")
+		format!("{text}\n\nThat is only its end. What is kept of it: {whole}.")
 	}
 
 	/// The task of a step that an agent does: the first that the piece was given

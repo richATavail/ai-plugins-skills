@@ -2080,7 +2080,7 @@ fn what_is_left_out_is_named_with_its_place() {
 		!args.contains("- two:") && !args.contains("- one:"),
 		"{args}"
 	);
-	let rest = "- what other steps found before that: foreman's tool state, \
+	let rest = "- what was found before that: foreman's tool state, \
 		piece W-01, has what is kept of it";
 	assert!(args.contains(rest), "{args}");
 }
@@ -2128,8 +2128,8 @@ fn a_command_to_run_again_is_named_where_it_is_known_and_short() {
 /// and where it stands in the task later. One that is whole says nothing.
 #[test]
 fn a_report_that_was_cut_says_where_all_of_it_is() {
-	let says = "That is only its end. All of it: foreman's tool state, piece \
-		W-01.";
+	let says = "That is only its end. What is kept of it: foreman's tool \
+		state, piece W-01.";
 	for (count, is_cut) in [(900, true), (10, false)] {
 		let site = looked_at();
 		let report = format!("{}\nfailed", "A hole. ".repeat(count));
@@ -2827,6 +2827,16 @@ fn a_new_piece_begins_with_the_step_that_is_named() {
 	.expect("it starts");
 	assert!(said.contains("beginning with review"), "{said}");
 	until(&site, "– build  – quick  ▶ review");
+
+	// A field that was filled without meaning it names none.
+	let tree = site.ground.worktree("three");
+	let said = piece(
+		&site,
+		&json!({"action": "start", "name": "Three", "kind": "chore",
+			"worktree": tree, "task": "Build on.", "step": " "}),
+	)
+	.expect("it starts");
+	assert!(said.contains("build, quick, review. foreman"), "{said}");
 }
 
 /// A step that the kind lacks, or one that only mends, is no step to begin
