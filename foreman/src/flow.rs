@@ -63,6 +63,10 @@ const ADDED: &str = "\n\nAdded later: ";
 /// How many steps are named whose findings a task has no room for.
 const NAMED: usize = 5;
 
+/// The longest command that a task names to be run again, in bytes: several may
+/// have to fit where there was no room for what they printed.
+const TO_RUN: usize = 300;
+
 /// What stands on a run that ended only since its piece landed.
 const LANDED: &str = "the piece landed";
 
@@ -2253,14 +2257,28 @@ impl Looked<'_> {
 		}
 	}
 
-	/// Where all that a run found can be read: in the log of its command, and
-	/// else, as where that log is gone, in what foreman keeps of the piece.
+	/// Where all that a run found can be read: for a command in its log, and for
+	/// an agent in what foreman keeps of the piece. That does not have what a
+	/// command printed, so where the log is gone only the command can show it.
 	fn whole(&self, read: &Connection, run: &Run) -> String {
-		let job = run.job.and_then(|it| job::find(read, it).ok());
-		let log = job.and_then(|it| it.log);
-		log.filter(|it| Path::new(it).exists()).map_or_else(
-			|| format!("foreman's tool state, piece {}", self.piece.id),
-			|it| format!("its log {it}"),
+		let Some(job) = run.job else {
+			return format!("foreman's tool state, piece {}", self.piece.id);
+		};
+		let job = job::find(read, job).ok();
+		let log = job.as_ref().and_then(|it| it.log.as_deref());
+		if let Some(log) = log.filter(|it| Path::new(it).exists()) {
+			return format!("its log {log}");
+		}
+		// Only one that can be run as it stands here, and leaves the step room.
+		let command = job
+			.map(|it| it.command)
+			.filter(|it| it.len() <= TO_RUN && !it.contains(char::is_control));
+		let again = command.map_or_else(
+			|| "its command has to be run again".to_owned(),
+			|it| format!("run that again: {it}"),
+		);
+		format!(
+			"what its command printed is no longer kept. To see it, {again}"
 		)
 	}
 

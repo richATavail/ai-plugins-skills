@@ -106,12 +106,12 @@ export class Watch {
     return known.staleTokens !== undefined
   }
 
-  /** How full the followed agents are as they stand now, for a page that says so: also what the program was told already. Notes nothing as told, since it does not go into the record. */
+  /** How full the followed agents are as they stand now, for a page that says so: also what the program was told already. A count of 0 is none: Claude Code has not counted anything yet. Notes nothing as told, since it does not go into the record. */
   sizes(listed: readonly Listed[]): Size[] {
     return listed.flatMap(({ id, tokenCount, contextWindowSize: window }) => {
       const known = this.#known.get(id)
 
-      return known === undefined || window === undefined || this.#isStale(known, tokenCount) ? [] : [{ id, tokens: tokenCount, window }]
+      return known === undefined || window === undefined || tokenCount === 0 || this.#isStale(known, tokenCount) ? [] : [{ id, tokens: tokenCount, window }]
     })
   }
 

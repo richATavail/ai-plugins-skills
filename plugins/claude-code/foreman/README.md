@@ -743,7 +743,8 @@ if_failed = "build"
   failure only in this, that they are mended first.
 - **A step gets what was found as far as there is room.** Of a long report it gets the end, and is told where all of it stands. Findings of
   steps that the piece no longer has make room first, the oldest before the others: each such step is then named, with its log, or with
-  foreman's tool `state`, which leads to its report. What the session itself wrote is never cut. It may have 12,000 bytes, and more is refused.
+  foreman's tool `state`, which leads to its report. Where the log of a command is gone, the step is
+  told to run the command again. What the session itself wrote is never cut. It may have 12,000 bytes, and more is refused.
 - **Ready means that the code as it is passed every step.** Where the code is another than the one that a check or a review saw, that is
   done again, in the order of the steps, whoever changed it: a step that mends, a reviewer, or you by hand. A review can so be done twice.
   Steps that make the code are not done again: those that an `if_failed` names, and the first step where an agent does it, unless
