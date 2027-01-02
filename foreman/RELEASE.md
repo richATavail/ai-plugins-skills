@@ -4,10 +4,13 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.14.6**
 
-- **Work that is taken over while foreman looks at what landed is told to the chat that has it then.** Where that look took a while to hear from your tickets, a landing could be told to nobody.
-- **A new piece can begin with any of its steps.** Until now the step that Claude named was passed over without a word, and the piece began with the first. A step that it does not have is refused.
-- **A step is not sent to look for what is not there.** Where more was found before a step than it can be told, it was pointed to all of it on a page that may keep only a part.
-- **Work that was taken out of the main branch stays out when git deletes the old commit.** Until now foreman could then count it as landed again.
+- **Your session is no longer asked about a row of the plan that is over already.** What it is told of landed work is worded at the moment it is told. It is also no longer lost where you type `/reload-plugins` before that, or where another session takes the work over.
+- **A piece can go on as often as you like.** Until now each new task was added to those before, until there was no room and it was refused. Now a worker gets the first task and the last one given, and can read the others. Claude is told to say again in the new task what still holds of those between.
+- **Work that was taken out of the main branch no longer counts as landed again when git deletes its old commit.** And once it really is there again, your session is told.
+- **A new piece can begin with any of its steps.** Until now the step that Claude named was passed over without a word, and the piece began with the first. A step that it does not have is refused, and so is one that only mends what another found.
+- **A step is no longer promised more than it can read.** Where it was given only a part of what was found before it, it was sent elsewhere for all of it, though only a part may be kept there too. Now it is told to look there for what is kept.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew. One that still runs the version before hands on all tasks of a piece at once, and refuses a new one that has no room beside them. Your settings and the record stay as they are.
 
 **New in 0.14.5**
 

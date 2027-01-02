@@ -743,7 +743,7 @@ if_failed = "build"
 - **A step begins once the one before it passed.** If it fails, the step in `if_failed` gets what it found, and then it is done again. If
   it fails a second time, or no step is named, the piece stops, and the session gets what was found. Findings of a review count as a
   failure only in this, that they are mended first.
-- **A step gets what was found as far as there is room.** Of a long report it gets the end, and is told where all of it stands. Findings of
+- **A step gets what was found as far as there is room.** Of a long report it gets the end, and is told where to read what is kept of it. Findings of
   steps that the piece no longer has make room first, the oldest before the others: each such step is then named, with its log, or with
   foreman's tool `state`, which leads to its report. Where the log of a command is gone, the step is
   told to run the command again. What the session itself wrote is never cut. The first task of a piece may have 12,000 bytes, and each later one
@@ -792,7 +792,8 @@ if_failed = "build"
   found at which the piece stopped, also where the piece has another kind now that lacks this step. That the step was stopped is no finding. Then the piece is judged again. So you can leave out the `if_failed` of a review where the session is
   to see its findings first, and still have them mended by the step that is made for it. A new piece can begin with any of its steps too, and those before it are left out.
 - **Each time it goes on it can be given a new task,** as often as needed. A worker gets the first task of the piece and the last one given. How
-  many lie between is said to it, and where it can read them; they all stay on the piece.
+  many lie between is said to it, and where it can read them: they all stay on the piece. To read them yourself, ask the session for all
+  tasks of the piece, which foreman's tool `state` gives it with `only: tasks`.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
   what runs; Enter has it go on.
 - **It waits** while a usage limit is nearly used up or a budget is reached, and while a worker needs an answer from you. Then it goes on
@@ -1279,7 +1280,7 @@ All of it is in foreman's record on your computer, and nothing in your project. 
 
 ## What Claude gets
 
-Five tools: `state` (the page, one piece, or a search in what is done), `piece` (start, change, drop), `follow_up` (what
+Five tools: `state` (the page, one piece, all tasks that a piece was given, or a search in what is done), `piece` (start, change, drop), `follow_up` (what
 to do later, [notes](#notes-that-outlast-a-compaction), and approvals that stand), `plan` (its rows, and what is next) and `compact`. An agent can only read the state. No tool can retire work, answer
 a question for you, end an approval or take over a session's work.
 
