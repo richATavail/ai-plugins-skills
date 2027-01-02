@@ -56,7 +56,7 @@ export const TOOLS: readonly Tool[] = [
       'Records a piece of work (its own branch, usually its own worktree) or a wave (several pieces checked and landed together) in foreman. Say only what git cannot show: ' +
       'stages and steps are worked out, never ticked. start: once its branch exists. Then name its ID, W-12, in the task of each agent on it: foreman adds to that ' +
       'task what earlier agents left there, and how to keep notes. ' +
-      'start_wave: name and branch. change: any field; wave "" takes it out of one. drop: with why. landed: only where git cannot show it, as after a squash, with commit. ' +
+      'start_wave: name, which is what it is called by from then on, and branch. change: any field; wave "" takes it out of one. drop: with why. landed: only where git cannot show it, as after a squash, with commit. ' +
       'holds: why the result of step still counts though the code changed since. did: a step of the project\'s own was done that nothing shows, with its report. explain: why it landed without a check, when foreman asks. ' +
       'Where the person set a workflow for its kind, start with task has the piece go through all its steps by itself: foreman starts each, reads how it ended, and tells you once it is ready to merge or needs you. Start nobody on it and report nothing of it until then. go_on does that for a piece that is there already, or has one that stopped go on. stop takes it back into your hands. answer_flag: text for the person, who flagged a finished piece.',
     inputSchema: object(
