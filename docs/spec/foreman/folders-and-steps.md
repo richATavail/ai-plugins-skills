@@ -117,9 +117,9 @@ mends, the workflow stops and says so.
 **STP-5** What a doer says of its step makes the result worse, and never better than what is recorded.
 *Why:* `passed` at the end of a review only says that somebody has reviewed.
 
-**STP-6** A step is left out, or a result is held good, only by the person or whoever coordinates, with a reason. That is kept beside the
-result, which stays as it was. What was held good counts as a success for the code that was there when it was said, or for a review the own
-change (CNT-13); what is left out, for the whole piece.
+**STP-6** A step is left out, or a result is held good, only by the person or whoever coordinates, with a reason; a review with an open
+reserved finding only by the person (REV-17). That is kept beside the result, which stays as it was. What was held good counts as a success
+for the code that was there when it was said, or for a review the own change (CNT-13); what is left out, for the whole piece.
 *Why:* later it has to be seen what a check found, and who decided that it does not matter.
 
 **STP-7** Is a doer woken, told to go on, or found at work again, before the next step has begun, its try goes on with that stretch. Once

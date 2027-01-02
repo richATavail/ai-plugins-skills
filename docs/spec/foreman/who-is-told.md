@@ -31,6 +31,7 @@ Whoever coordinates, and all words on who is at work, are as in the two parts be
 | **Received** | The host took the message over for that session, or the line stands in that chat. |
 | **To wake** | To begin a turn in a session that stands still. All that the session knows is read again for it, and is paid for. |
 | **To go along** | To be given together with something that comes anyway: the person's next prompt, or a message that wakes. |
+| **Warning** | Something that nobody sees to, or that only the person can do, shown to them until it is no longer so. |
 | **Line** | Words for the person that stand in a chat. They cost no turn, and Claude does not read them. |
 | **Of others** | Words that foreman passes on and did not write: notes, reports, findings, output. |
 
@@ -43,18 +44,18 @@ Whoever coordinates, and all words on who is at work, are as in the two parts be
 | a plan, a release, or the main branch | the session that has the plan in hand. Where none that hears does, the person |
 | the context of a session | that session, where it coordinates something |
 | what a session had set itself for a time, or a usage limit that had cut it off | that session, or the one that took its work over. Where that one is over or unheard, the person |
+| an item of the ledger | the session that it is with (LED-4, LED-5). Is it orphaned, nobody until a session has it: the person sees it as a warning, and gets no line |
 | the whole computer, the account, or foreman itself | whom the table below names |
 
-A session that coordinates nothing hears only of jobs that it ordered itself. Nothing else of foreman's reaches it.
+A session that coordinates nothing hears only of jobs that it ordered itself, and of the items of the ledger that are with it. Nothing else
+of foreman's reaches it.
 
 Where the person hears in place of a session, they get a line only for what would have woken it. What would only have gone along stays due
 for whoever takes the work over.
 
 A line for the person stands in the chat of that work. Is that one closed or unheard, it stands in the chat of the same project in which
 they wrote last; is none of that project open, in the next one that opens there. What is about the whole computer stands in the chat in
-which they wrote last, whatever its project. The view shows it from the beginning, whether that chat is open or not: as a warning at the
-session it is about, and the entry for the sessions on the first screen has the color of a warning as long as there is one. It goes once a
-session has received the fact, or it no longer holds.
+which they wrote last, whatever its project. As long as the fact holds it is also a warning (TLD-18), whether that chat is open or not.
 
 ## The ways
 
@@ -79,7 +80,7 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | | **Work is over or stands still** | |
 | 1 | all steps of a piece passed: it is ready to merge, or something of it is not committed (STP-8) | wakes |
 | 2 | a workflow stopped, with what was found; a result was put right later (STP-1) | wakes |
-| 3 | a step cannot begin or end, and somebody has to be named for that (FLD-6); somebody began in a folder that another holds (FLD-3), or for whose code a job still runs that was handed over by another; a job waits in the line for code that has newer commits by now; a fault is registered in a folder, and whoever registered it is gone (CNT-16); a decision that something rests on was opened again by the person, or one that work waits for was dropped (WRD-5, WRD-12) | wakes |
+| 3 | a step cannot begin or end, and somebody has to be named for that (FLD-6); somebody began in a folder that another holds (FLD-3), or for whose code a job still runs that was handed over by another; a job waits in the line for code that has newer commits by now; a fault is registered in a folder, and whoever registered it is gone (CNT-16); a decision that something rests on was opened again by the person, or one that work waits for was dropped or cleared (WRD-5, WRD-12, LED-10) | wakes |
 | 4 | a workflow waits for a usage limit, a budget, or somebody at work in its folder, and FLD-6 does not name them yet | session: goes along. Person: a line, where it is a limit or a budget, with when it goes on |
 | 5 | jobs are over that were handed over, or that nobody waits for any more (TLD-5) | wakes |
 | 6 | a worker is over that no workflow speaks for, with what was kept for it and did not reach it (END-32) | wakes |
@@ -90,7 +91,6 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 9 | they gave the work to another session | both are woken: the one before, to stop; the one that has it now, with the state page and what is due |
 | 10 | they stopped a job, an agent or a worker | wakes |
 | 11 | they wrote on a flag, or changed a release that is under way | wakes |
-| 12 | they answered what an earlier session had asked | wakes |
 | | **Time, limits, and the session itself** | |
 | 13 | the usage limit that cut the session off has started anew; or the time came for what it had set itself | wakes; goes along where the person switched that off |
 | 14 | a usage limit is nearly used up | each session that coordinates: wakes where something of it is at work or not committed, else goes along |
@@ -102,6 +102,10 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 19 | by a landing rows and tickets of the plan are closed, and others are ready | goes along |
 | 20 | the main branch lost what had landed | wakes |
 | 21 | a step was passed over, or quick checks are missing | goes along, and not where the answer to a call said it already |
+| 28 | an orphaned item of the ledger is with this session now (LED-5) | wakes |
+| 31 | a decision was not touched for long (LED-6) | goes along |
+| 29 | a finding is open of a piece that landed or was dropped, or of a review that the session did not start and that is with it now (REV-11) | goes along. Person: a line |
+| 30 | the person replied to a decision, or wrote a question, or one that was put off for later waits again (LED-12) | wakes, when and how as said there |
 | | **Only the person can do something** | |
 | 22 | a worker waits for their answer or permission | person: a line, and the phone where they have it switched on. Session: goes along, as nothing to do for it. To send it to the phone, the first session of the project is woken that stands still, if need be another one: it is given the words to send and no more |
 | 23 | a chat has to load foreman again | person: a line in that chat |
@@ -201,6 +205,29 @@ and in the terminal agrees.
 **TLD-17** After any compaction a session that coordinates is given the state page, or is told that it could not be made, and then what is
 due; what the page says already is received with it. A compaction that the session did not ask for wakes nobody by itself.
 *Why:* the page replaces what was forgotten; the messages say what is new.
+
+### What the person is warned of
+
+**TLD-18** What is a warning is worked out in one place for all programs, and is this and nothing else:
+
+| Warning | Until |
+| --- | --- |
+| an item of the ledger is orphaned, or a question to a project or topic has no session yet (LED-4, LED-5) | a session has it that is there, or it is over |
+| a decision is open for long (LED-6) | it is settled or dropped |
+| a fact of which the person gets a line by the tables above, because it names them or because no session hears it | it no longer holds, or a session that took the work over has received it |
+| a reserved finding is open of a piece that landed (REV-17) | it is over |
+
+foreman has a view for each project that shows all its warnings, and with them those that are about the whole computer. Each says what it
+is, since when, whom it was with, and what can be done, and that can be done from there, as to give an item to a session. What is a warning
+for two reasons is one, and names both. Their number stands on foreman's first screen, and by each session that one is about. In the
+ledger's pane stands the number of those that are about items of the ledger, the same with foreman and without it, and each such item has
+the look of a warning there. Nobody can hide a warning, and it does not go by being looked at or by being put anew: it goes once its cause
+is gone. Could something not be looked at, that is said in place of a number.
+*Why:* what is not shown is not known to be missing. And a list that can be wiped clean says nothing when it is empty.
+
+**TLD-19** A warning has a look of its own. Each program has it among its named colors as *warning*, comes with the same look for it, and
+uses it for nothing else. It never stands by color alone: a sign or a word goes with it.
+*Why:* a color that also means "under way" warns of nothing. And not everybody sees it, nor does each terminal.
 
 ## Times and sizes
 

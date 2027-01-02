@@ -108,21 +108,22 @@ ready without it.
 *Why:* a review is what costs most, and it looks at the change. Whether something else goes badly with it now is for the checks to find, and
 these are done again.
 
-**CNT-10** At a landing three things are said, and none holds it up. What of each piece and of the wave was open right before it was merged,
+**CNT-10** At a landing four things are said, and none holds it up. What of each piece and of the wave was open right before it was merged,
 and whether a fault is still registered for one of them (CNT-17). Whether the main branch right after it is the code that the full checks
 saw, or else with which files it differs; a file that was never committed is named as such. And in which files lines were written only while
 merging, to settle a conflict, since these are of no piece's own change and no reviewer saw them; that is said also where a piece is merged
-into its wave.
+into its wave. And what its reviewers did not check, and which findings were put off, with who did that (REV-6, REV-8).
 *Why:* two changes that are good by themselves can be at odds, and the main branch is what everybody builds on next. And everybody forgets a
 new file once: the check passed because it was there.
 
 ### Judgments
 
 **CNT-11** A review is done if the own change as it is was looked at as a whole, the reviewer held it ready or ready after certain findings,
-and no finding of any review of the piece is open. It failed while one is. A finding that was mended changes the own change. So it takes
-another look, for which the mend alone is enough: a review and those that go on from it count as one that looked at all. Is a *second
-review* wanted, two reviews have to be done that do not go on from each other, and the later reviewer was not told what the earlier one
-found. One review never does for both steps.
+and no finding of any review of the piece is open. It failed while one is, and is not known while a review of the piece cannot be read and
+nobody said that it is not to count (REV-14). A finding that was mended changes the own change. So it takes another look, for which the mend
+alone is enough, but after *not yet* the whole own change: a review and those that go on from it count as one that looked at all. Is a
+*second review* wanted, two reviews have to be done that do not go on from each other, and the later reviewer was not told what the earlier
+one found. One review never does for both steps.
 *Why:* everybody reads a check mark as a yes. And to pay for the whole again for three mended lines helps nobody.
 
 **CNT-12** An agent or a worker that does a step has passed it only if its word says so, and failed it if that says so; where it said
