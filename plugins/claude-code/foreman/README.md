@@ -557,8 +557,10 @@ wait to the end.
 foreman does a job that was handed over by itself, in the same line and with the same limits, also when Claude Code is closed. You can stop it in the view.
 The coordinating session gets one message once all that was handed over for a piece is done. What it or the worker that ran it stopped is left out,
 unless an agent of it at work on the piece, or on none that is known, may have done so; `foreman notes W-12 --agents` has its notes. Each job
-stands in the message with its number, how it ended and its code, and says so where the result counts for no code, as when files changed
-meanwhile. Notes that come again, also with lines added at their end, are shown once, with the number of the job that has them. The message comes
+stands in the message with its number, how it ended and its code, and says so where the result counts for no code, as when files changed while
+it ran. Files may also change while it waits for its turn. It says so where it began on another commit than it was handed over with, or with files
+changed though all had been committed, or the other way round. Where files were changed already as it was handed over, it cannot tell whether they
+changed again. Notes that come again, also with lines added at their end, are shown once, with the number of the job that has them. The message comes
 again until the session has it. An agent in the middle of writing should rather wait: a fresh one would have to read everything again.
 
 **Without `--piece` and `--wave`** a job is for the open piece whose worktree it is started in: the folder that has the piece's branch checked
