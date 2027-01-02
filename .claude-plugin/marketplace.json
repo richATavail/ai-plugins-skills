@@ -24,8 +24,8 @@
       "description": "For work with many agents: see in a terminal where each piece stands, keep a plan that updates as work lands, and have builds and tests take turns within your computer's memory. Brings ledger-pane and adversarial-review with it.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.14.5/foreman.zip",
-        "sha256": "7203914582c661e1ed6ccf39dc189490b134289a49e5349a8f1c755cdc9e6be0"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.14.6/foreman.zip",
+        "sha256": "524a6406b96026913dfebfdf4248ce7af76bb769e2f4b7a21c45825e4bede395"
       }
     },
     {
