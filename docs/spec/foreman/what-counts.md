@@ -93,9 +93,10 @@ writes into the folder would be done again for ever.
 
 **CNT-7** For whose sake a check was run, by whom, and in which worktree or on which computer plays no part, if the code is the same. So a
 check of a piece counts for its wave, and one of the wave for a piece, just when both have the same code. To another computer all of the
-code is sent, new files too. What could not be sent, as the files of a submodule, is named, and the run is a result for nothing that is
-wanted. Do the files get there by a way of the person's own, what the command says of the code that it ran on is what counts, and without
-that it is not known. Only what a reviewer runs in its copy belongs to the review, and is a result of nothing else.
+code is sent, new files too. There a check speaks of the code that was sent with the order (LIN-17). What could not be sent, as the files of
+a submodule, is named, and the run is a result for nothing that is wanted. Do the files get there by a way of the person's own, what the
+command says of the code that it ran on is what counts, and without that it is not known. Only what a reviewer runs in its copy belongs to
+the review, and is a result of nothing else.
 *Why:* the code is what counts. But a reviewer tries things out, and its failed attempt must not stand as the last word on the piece.
 
 **CNT-8** Full checks and runs on other systems are wanted once: of the wave, where a piece is in one, and else of the piece. Everything

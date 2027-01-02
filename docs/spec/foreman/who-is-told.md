@@ -85,6 +85,7 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 6 | a worker is over that no workflow speaks for, with what was kept for it and did not reach it (END-32) | wakes |
 | 7 | an agent or a worker is silent | wakes |
 | 8 | something was left running, and foreman ended it, or may not end it | goes along; by number 3 where it holds up a step |
+| 26 | a job runs three times as long as usual (LIN-11) | wakes |
 | | **The person did something** | |
 | 9 | they gave the work to another session | both are woken: the one before, to stop; the one that has it now, with the state page and what is due |
 | 10 | they stopped a job, an agent or a worker | wakes |
@@ -106,6 +107,7 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 23 | a chat has to load foreman again | person: a line in that chat |
 | 24 | foreman has to be updated, there is a mistake in the settings, or the ledger or the reviews cannot be read | person: a line |
 | 25 | foreman cannot look any more (TLD-12) | person: a line. Session: wakes |
+| 27 | a job has waited for the time *patience*, and waits for memory that others use, for the end of a shortage, or for a computer that does not answer (LIN-5) | person: a line, and again only once it was there in between. Session: wakes, since it can ask for less, take the order back, or have it run elsewhere |
 
 ## Rules
 

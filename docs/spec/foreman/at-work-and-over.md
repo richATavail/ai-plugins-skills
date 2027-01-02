@@ -62,7 +62,7 @@ A stretch is over when one of these is certain, and by nothing else:
 | **Agent** | it gave its last word; or the host says that it ended; or the host, which could be asked, has not listed it for the time *unlisted*; or the process it lives in is gone |
 | **Worker** | its turn is over, nothing is kept for it, and it gave its last word or nothing that it started will wake it; or the host says that it was stopped or broke; or its process is gone |
 | **Watched worker** | the file that was agreed on is written; or its process is gone |
-| **Job** | its command has ended, and what that started was ended with it, or may stay; or, on this computer, its runner is gone; or the person or whoever coordinates gave it up |
+| **Job** | its command has ended, and what that started was ended with it, or may stay; or, on this computer, its runner is gone once its command had begun (before that, [the line](the-line.md) says when it is over); or the person or whoever coordinates gave it up |
 | **Session** | it says that it closes; or its process speaks as another session; or its process is gone |
 | **Left running** | its process is gone |
 | **Asked for, and never there** | the time *beginning* has passed, and the host, which could be asked, does not know it, nor is a process of it there |
