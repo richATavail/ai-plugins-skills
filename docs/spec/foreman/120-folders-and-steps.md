@@ -76,9 +76,9 @@ is told something. Whoever asked is told who holds it.
 then on beside whoever does already, whoever coordinates is told, and the next step waits for both.
 *Why:* what cannot be prevented has at least to be seen.
 
-**FLD-4** Somebody holds the folder of the piece named in the task, else the one where it began, until it is over; and besides it each other
-one in which it was seen to change a file. To read or to build elsewhere lets go of nothing. Of whom foreman cannot tell the folder, it says
-so, and that one holds none.
+**FLD-4** Which piece a work is for, whoever begins it says by its ID; a title that sounds like it is no sign. Somebody holds the folder of
+the piece named in the task, else the one where it began, until it is over; and besides it each other one in which it was seen to change a
+file. To read or to build elsewhere lets go of nothing. Of whom foreman cannot tell the folder, it says so, and that one holds none.
 *Why:* if everybody of unknown place held every folder, nothing would ever go on. So this is the one gap that is left, and it is shown.
 
 **FLD-5** What cut itself loose from the one who started it, so that neither the host nor its process tells whose it is, holds nothing.
@@ -92,11 +92,11 @@ its place in the line is not meant: the line says itself what it waits for.
 
 ## Rules on steps
 
-**STP-1** foreman begins a step only while the workflow of its piece goes. It goes from when somebody has it go, until it stops or the piece
-lands, is dropped, or is taken out of it. A workflow that stopped goes on only when the person or whoever coordinates says so, and they are
-told why it stopped; after a step failed for the second time, only when the person or the lead does. A chat without a role can say so for a
-piece of its own, but not after that. To tell the doer of its last step to go on says so too. A result that is put right later makes them
-hear of it, and no more.
+**STP-1** foreman begins a step only while the workflow of its piece goes. It goes from when somebody has it go, until it stops, or the
+piece lands, is dropped, or is taken out of it, or the person switches foreman off for the project (CAP-8). A workflow that stopped goes on
+only when the person or whoever coordinates says so, and they are told why it stopped; after a step failed for the second time, only when
+the person or the lead does. A chat without a role can say so for a piece of its own, but not after that. To tell the doer of its last step
+to go on says so too. A result that is put right later makes them hear of it, and no more.
 *Why:* whoever stopped something, or took it into their own hands, must not find that it went on.
 
 **STP-2** It is the turn of the first step, in their order, that has no success on the code as it is now. Did that step fail in its last

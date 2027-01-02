@@ -80,16 +80,16 @@ which the person is told.
 *Why:* if it were written down before the question is put, one that the session forgot would never be put.
 
 **LED-4** Each open decision is with the chat that put it, or whose agent did; holds that chat a place, it is with the place. Did foreman
-put it, or somebody whom foreman started, whatever their role, it is with the lead for the piece. Has the project no place of the lead that
-a chat can hold, it is with the session that asked for the piece or the worker, and where there was none, with the chat of the project in
-which the person wrote last. What is with a place is with whoever holds it. Each question that is not with the person is with the one
-session that it was given to as they wrote it: the one they wrote it to, or, where that is a worker of foreman's, the one that asked for the
-worker. Did they write it to a role, it is with that place: with whoever holds it, now or later, and is a warning while nobody is there for
-it (ROL-7). Has the role several places alike, MSG-15 holds. Did they write it to the project, that is the lead, and where no chat can be
-that, the chat of the project in which they wrote last; to a topic, the session of the topic in which they were last. Only sessions that are
-there count for a topic. Is none there, it goes to the first that opens in it, and is a warning until then. Once a question to a topic was
-given, it stays with that session. The person sees with whom it is as they write it, and whether that one is there. This is worked out in
-one place.
+put it, or somebody whom foreman started, a caller from outside or a command that comes from no session, whatever their role, it is with the
+lead for the piece. Has the project no place of the lead that a chat can hold, it is with the session that asked for the piece or the
+worker, and where there was none, with the chat of the project in which the person wrote last. What is with a place is with whoever holds
+it. Each question that is not with the person is with the one session that it was given to as they wrote it: the one they wrote it to, or,
+where that is a worker of foreman's, the one that asked for the worker. Did they write it to a role, it is with that place: with whoever
+holds it, now or later, and is a warning while nobody is there for it (ROL-7). Has the role several places alike, MSG-15 holds. Did they
+write it to the project, that is the lead, and where no chat can be that, the chat of the project in which they wrote last; to a topic, the
+session of the topic in which they were last. Only sessions that are there count for a topic. Is none there, it goes to the first that opens
+in it, and is a warning until then. Once a question to a topic was given, it stays with that session. The person sees with whom it is as
+they write it, and whether that one is there. This is worked out in one place.
 *Why:* what goes to all is done by none, or by two.
 
 **LED-5** What is orphaned is shown as that from the moment in which it is so, in the list of warnings of its project (TLD-18): what it is,

@@ -102,12 +102,12 @@ since, or that says something else now, is not covered and has to be asked for; 
 kind of work it counts for all that its words name, also later.
 *Why:* a yes to one question would else approve whatever a session holds it up to.
 
-**WRD-8** No program goes by how a reply is worded. That the marked option was picked is certain, and approves by itself. All else that the
-person wrote, also beside an option, is read by the session, which says when it settles what it took it for: a yes, a yes with a condition,
-or a no. Is there a condition, it puts the question anew as they meant it. Is the reply unclear to the session, or could it be to more than
-one thing that was asked, it does not settle but asks the person what they meant; only what rests on that decision waits. Does the person
-settle it themselves, they do so by picking an option. Their whole reply, and what it was taken for, stand beside each approval, in the
-page, the view and the ledger.
+**WRD-8** No program goes by how a reply is worded. That the marked option was picked is certain, and approves by itself; a reply that is
+the number of an option and nothing else is a pick too. All else that the person wrote, also beside an option, is read by the session, which
+says when it settles what it took it for: a yes, a yes with a condition, or a no. Is there a condition, it puts the question anew as they
+meant it. Is the reply unclear to the session, or could it be to more than one thing that was asked, it does not settle but asks the person
+what they meant; only what rests on that decision waits. Does the person settle it themselves, they do so by picking an option. Their whole
+reply, and what it was taken for, stand beside each approval, in the page, the view and the ledger.
 *Why:* a list of words that mean yes is a guess, wrong in each language that it does not know and in each sentence that goes on after the
 word. A session can read, and can ask. And the person has to be able to see what was made of their words.
 
@@ -130,8 +130,8 @@ wherever a decision is shown, their words stand first and what was made of them 
 
 **WRD-11** A session settles a decision only by what the person said, and its name stands with it. Did they say nothing, or nothing that
 decides it, as a question back, it can only drop it once it is no longer needed, with a reason. Only a chat can settle, drop or tie, and no
-agent or worker, also where these take events: the chat that the decision is with (LED-4), or the one in which the person answered, also
-where that is one of another project.
+agent, worker or caller from outside, also where these take events: the chat that the decision is with (LED-4), or the one in which the
+person answered, also where that is one of another project.
 *Why:* it was asked because it was theirs to decide. Silence is no answer.
 
 **WRD-12** Each reply of theirs, by the ID or in a pane or view, to a decision that is settled or dropped opens it again, whatever it says.
@@ -151,10 +151,8 @@ No tool that a session has does any of it, or changes their settings. What someb
 good or to leave a step out, is done in its own name, and is never shown as the person's.
 *Why:* a session decides much, and that is meant so. But it has to be seen who decided.
 
-**WRD-15** Is the ledger switched off (ARC-18), all rules of this part hold as before. What only the person can decide, they answer in
-foreman's view or by a command that they type, and a refusal names these. Work that waits for a decision goes on waiting until it is
-answered there, or until the lead lets it go on in its own name, as far as WRD-5 allows that. Approvals that were given before go on
-counting.
+**WRD-15** That the ledger is switched off (ARC-18) changes nothing in this part. What needs a yes of the person's is put to them as a
+decision all the same, they answer it in any chat or view, and it is settled like any other.
 *Why:* who does without the ledger has not given up the say in their own work.
 
 ### What is kept

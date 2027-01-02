@@ -28,7 +28,7 @@ A role is an address. What is written to it waits there for whoever holds it, no
 | **Standing** | One that holds until something happens or somebody ends it: "merge nothing today". |
 | **Reading** | What whoever got an instruction took it for: a line in words, and from a list that a program can go by: for which piece, row, area or project it holds, and when it is over (once it was carried out, at a time, when a piece, a row or a decision is over, or when its writer ends it). |
 | **Request** | What a role hands up, or asks of another. It is between roles, and not the person's. |
-| **Writer** | The person, or the shift that wrote it. Is that shift over, whoever holds its place now stands for it: they can end what it ordered, and hear what comes back. |
+| **Writer** | The person, or the shift that wrote it. Is that shift over, somebody stands for it, who can end what it ordered and hears what comes back: for an agent or a worker on a piece whoever coordinates that piece, and else whoever holds its place now. |
 
 ## What a message has
 
@@ -129,7 +129,7 @@ foreman can neither hold it back nor order it. The state page says so.
 
 **MSG-13** What one role hands up to another or asks of it is a request. It is with the place that it was written to. It is over once it was
 answered and the one who asked has received that, or once what it is about is over; nobody has to close it, and it never waits with the
-person. Is the one who asked over, the answer goes to whoever coordinates the piece. The person sees all requests in foreman's view, with
+person. Is the one who asked over, the answer goes to whoever stands for it (*Writer*). The person sees all requests in foreman's view, with
 their answers, and can answer one in the role's place.
 *Why:* what the roles settle among themselves must not fill the list of what waits for the person. But they should be able to read along.
 

@@ -45,7 +45,7 @@ places and shifts](020-roles-and-places.md).
 | a job, an agent or a worker for no piece | the session that asked for it, or the one that took its work over. Where that one is over or unheard, the person |
 | a plan, a release, or the main branch | the lead. Where none is there that hears, the person |
 | what was written or handed up to a role | whoever holds that place (MSG-10). Is it empty, it is a warning, and the person gets a line for what would have woken the holder |
-| what came back on something that somebody wrote (MSG-14), or that it still holds (MSG-9) | the one who wrote it. Is that one over, whoever holds its place now; where nobody does, the person |
+| what came back on something that somebody wrote (MSG-14), or that it still holds (MSG-9) | the one who wrote it. Is that one over, whoever stands for it (*Writer* in [Messages](340-messages.md)); where nobody does, the person |
 | a piece that has landed or was dropped; the checks of the line of finished work | the lead. Where none is there that hears, the person |
 | a piece that a chat without a role began | whoever coordinates it; to that chat what became of it goes along: that it was joined, stopped or dropped |
 | the context of a session | that session, where it holds a place |

@@ -112,10 +112,12 @@ on it.
 *Why:* to the person it is one thing. What two write by rules of their own goes wrong in a way that neither sees. And if each module had to
 do without the others, each rule would need a second one for that case, and the weaker of the two would be what holds.
 
-**ARC-18** The ledger, the reviews and the plan can each be switched off, by the person or by a project. Then no session there is asked to
-use it, and nothing of it is brought up by itself. What it holds stays, can be read and goes on counting, and the rest of foreman goes on
-using it: what only the person can decide is put to them all the same, and is answered in foreman's view. That it is off is shown there.
-*Why:* somebody who does not want to be bothered by something has not asked for holes in the rest.
+**ARC-18** The person or a project can switch the ledger, the reviews or the plan off. That means one thing: sessions there are not asked to
+use it of their own accord, and it opens no pane by itself. All rules go on holding for what is in it and for what somebody or foreman puts
+there: it is given to whoever it is for, wakes, counts, and is a warning as ever. A step that the workflow names, as a review, is wanted as
+before; who does not want it takes it out of the workflow, where that can be seen.
+*Why:* who does not want to be asked about everything has not asked that what is open stands still, or that a check falls away without
+anybody noticing.
 
 **ARC-17** What can be done in foreman is one list, with one name for each action, whoever does it and by whatever way. What of it is public
 is documented, and has a version of its own ([060](060-the-public-api.md)). What is special to a host, the program in which agents live,

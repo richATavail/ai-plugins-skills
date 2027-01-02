@@ -166,8 +166,8 @@ chat. foreman never gives a held place to anybody by itself, and no session can 
 
 **ROL-12** What a chat without a role may do is for the settings as well. In the set that comes along it can look at everything, talk with
 the person, write to a role, and do what the person asks of it. What of that is work on the project goes into a piece of its own, and the
-piece goes the same way as any other: its checks, its review, and whoever coordinates. It does not change the plan, judge findings, hold
-results good, or join.
+piece goes the same way as any other: its checks, its review, and whoever coordinates. It does not change the plan, hold results good, or
+join, and judges findings only of a review for no piece that it had made.
 *Why:* the person must be able to have something done anywhere. But what comes of it has to be seen and judged in the same way.
 
 ### Agents and workers

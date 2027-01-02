@@ -75,10 +75,11 @@ code; and the earlier findings that it is to look at again. It is not told that 
 the code is, nor that somebody else looks at the same. What the person wants it to look at besides, it gets only after its first conclusion.
 *Why:* who knows what others think finds what they found.
 
-**REV-3** A reviewer writes only to its own review: findings, checks, gaps, its conclusion, and what it found of earlier findings. Until its
+**REV-3** A review is made by an agent, a worker or a caller from outside that did not write the code; a chat has one made, and makes none
+itself. A reviewer writes only to its own review: findings, checks, gaps, its conclusion, and what it found of earlier findings. Until its
 look is over it can correct what it wrote, and what stood there before is kept. It settles nothing, closes nothing and ends no review, and
 the tools refuse it that.
-*Why:* whoever is only asked not to do something does it one day.
+*Why:* whoever is only asked not to do something does it one day. And a chat knows too much of how the code came about to see it fresh.
 
 ### How it stands
 
