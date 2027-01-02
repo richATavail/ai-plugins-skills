@@ -31,5 +31,19 @@ Read in this order. Each part begins with its idea in a few sentences, and the r
 | **4xx** | **The computer** | |
 | [410 The line](410-the-line.md) | How jobs wait for their turn, and what limits them | LIN |
 
+## Planned, and not yet agreed
+
+Drafts for features that are on the plan. They rest on the parts above, and change nothing in them: each says at its end what it would change
+elsewhere, and what is for the person to decide. Nothing is built by them before the person has said yes to the part.
+
+| Part | What it says | Rules |
+| --- | --- | --- |
+| [150 Budgets, and how important a piece is](150-budgets-and-importance.md) | How much may go on at once and be used, and how much care a piece is worth | BUD |
+| [160 Workflows](160-workflows.md) | The sorts of step: also one that waits for a yes, a workflow for a wave, steps after the joining, tests known to fail | WFL |
+| [350 Reminders](350-reminders.md) | What somebody wants to be told later, for whom, and when it comes | RMD |
+| [420 The disk](420-the-disk.md) | How foreman notices that it fills up, and what can be cleaned up | DSK |
+| [510 Settings](510-settings.md) | Where they stand, what holds, how they are changed, and the window for them | SET |
+| [520 Screens and commands](520-screens-and-commands.md) | What holds for every screen, key and typed line, also on the phone | SCR |
+
 **The numbers.** The first digit is the subject, and the gaps are for parts to come. Below 100 is the architecture, which all others build
 on. A file keeps its number, and a rule keeps its name: one that falls away is not given again.
