@@ -33,6 +33,7 @@ a task, the first prompt that a program starts a chat with. Claude reads all of 
 | **Reply** | Words of theirs to a decision, whatever they say. |
 | **Clear yes** | To a decision that asks for an approval (WRD-7): that they picked the option which is marked as the one that approves, and wrote nothing beside it; or that the session which settles it read what they wrote as a yes without a condition, and said so (WRD-8). |
 | **Order** | A line of theirs that nobody asked for and that the session read as telling it to do a certain thing, as "Build and release version 1.0", and said so. |
+| **Instruction** | A line of theirs that they wrote to a role as one ([Messages](340-messages.md)). It lets work go on as far as it says, and approves nothing unless it was asked for as an approval (MSG-4). |
 | **Settled** | The person or a session said how the decision was made. |
 | **Dropped** | It was said, with a reason, that the question is no longer needed. Nobody decided anything by that. |
 | **Approval** | A yes that binds: one that goes on counting, as of a plan, of a change to a closed list, or for all work of one kind; or one to something that cannot be taken back, as a release. |
@@ -142,9 +143,9 @@ reply does not answer it. They are told so, and it is shown with the words that 
 *Why:* a yes to another question is no yes.
 
 **WRD-14** Only the person, by a door that is theirs, can: open a settled decision again, close a question of theirs, end an approval, open
-a closed list, give work to another session, and delete a project's record. No tool that a session has does any of it, or changes their
-settings. What whoever coordinates may do in their place, as to hold a result good or to leave a step out, is done in its own name, and is
-never shown as the person's.
+a closed list, clock a chat in or out, give a place or work to another session, end an instruction of theirs, and delete a project's record.
+No tool that a session has does any of it, or changes their settings. What the lead or the coordinator may do in their place, as to hold a
+result good or to leave a step out, is done in its own name, and is never shown as the person's.
 *Why:* a session decides much, and that is meant so. But it has to be seen who decided.
 
 **WRD-15** Is the ledger turned off, doors are still told apart by the same judge, and commands of the person's go on. Work that waits for a
@@ -170,9 +171,9 @@ that was, as far as it is known.
 *Why:* the person looks for their own words by it, to find a chat again.
 
 **WRD-19** What an older program kept without a door counts as it was kept: an answer as theirs, if it was written down as the person's. An
-approval for a kind of work from then the session that coordinates reads once, what was asked with its options and what the person replied
-or picked, and says what it takes it for, as in WRD-8; until then, and where it is unclear, it does not count. An approval of a plan, which
-nobody checked, counts no more. The person is told once which count no more and why, and can give them anew.
+approval for a kind of work from then the lead reads once, what was asked with its options and what the person replied or picked, and says
+what it takes it for, as in WRD-8; until then, and where it is unclear, it does not count. An approval of a plan, which nobody checked,
+counts no more. The person is told once which count no more and why, and can give them anew.
 *Why:* to have all of it answered anew would cost more than the few wrong ones.
 
 ## What the programs cannot tell

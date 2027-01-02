@@ -28,7 +28,7 @@ Whether it still *counts* is another question, and is asked anew each time someb
 | **Wanted** | What the project wants done for a piece or a wave: its steps, and of a step each part, each system and each command that the settings name. Each of these is a thing by itself. |
 | **Check** | A command that says of the code whether it is good. |
 | **Maker** | A step that makes the code and does not judge it, as in [Folders and steps](120-folders-and-steps.md). Its success stays when the code changes (STP-3), and nothing below speaks of it. |
-| **Held good** | The person or whoever coordinates said of a result, with a reason, that it is good all the same (STP-6). |
+| **Held good** | The person or the lead said of a result, with a reason, that it is good all the same (STP-6). |
 | **Tried fault** | A fault that is put into the code on purpose, to see whether a check finds it. It is registered with foreman before (CNT-14). |
 
 ## What each result speaks of
@@ -127,8 +127,8 @@ one found. One review never does for both steps.
 *Why:* everybody reads a check mark as a yes. And to pay for the whole again for three mended lines helps nobody.
 
 **CNT-12** An agent or a worker that does a step has passed it only if its word says so, and failed it if that says so; where it said
-several, the last of them stands, as in [Folders and steps](120-folders-and-steps.md). Without such a word it is no result, and whoever
-coordinates reads the report and can hold the step good.
+several, the last of them stands, as in [Folders and steps](120-folders-and-steps.md). Without such a word it is no result: the report goes
+to whoever coordinates, and the lead can hold the step good.
 *Why:* "three tests fail" is a report too.
 
 ### By somebody's word

@@ -31,7 +31,8 @@ count](310-whose-words.md).
 | **Topic** | A name that the person gave to work that goes on over several sessions. |
 | **With** | The one session that is to see to an open item. |
 | **Attended** | The person was seen in it, as in [Whose words count](310-whose-words.md) (WRD-3). |
-| **The leading session** of a project | The one that has the plan in hand; has none, of those that coordinate pieces there the one in which the person was last. |
+| **The lead** of a project | The holder of the general place of that role, and for what is in an area the holder of that place ([Roles, places and shifts](020-roles-and-places.md)). |
+| **Instruction** | What the person, or the lead, orders a role to do. It is kept like a question, and is over by [Messages](340-messages.md). |
 | **Orphaned** | An open decision, an open question that is not with the person, or a reply that was not settled, whose session is over or unheard, or went on in another project. |
 | **To take over** | To take on all the work of another session, as by `/foreman take`. |
 | **Rests on it** | A row, a piece, a follow-up or an approval names the item, or another open item does; or an answer of the person's to it was not sent, or not received. |
@@ -80,10 +81,10 @@ which the person is told.
 
 **LED-4** Each open decision is with the session that put it. Each question that is not with the person is with the one session that it was
 given to as they wrote it: the one they wrote it to, or, where that is a worker of foreman's, the one that asked for the worker. Did they
-write it to the project, that is the leading session, and where there is none, the one of the project in which they were last; to a topic,
-the one of the topic in which they were last. Only sessions that are there count for that. Is none there, it goes to the first that opens in
-that project or topic, and is a warning until then. Once it was given, it stays with that one, whoever leads later. The person sees with
-whom it is as they write it, and whether that one is there. All programs work this out in one place.
+write it to a role, it is with that place: with whoever holds it, now or later, and is a warning while nobody does (ROL-5). Did they write
+it to the project, that is the lead; to a topic, the session of the topic in which they were last. Only sessions that are there count for a
+topic. Is none there, it goes to the first that opens in it, and is a warning until then. Once a question to a topic was given, it stays
+with that session. The person sees with whom it is as they write it, and whether that one is there. All programs work this out in one place.
 *Why:* what goes to all is done by none, or by two.
 
 **LED-5** What is orphaned is shown as that from the moment in which it is so, in the list of warnings of its project (TLD-18): what it is,
@@ -116,7 +117,7 @@ one, the tracker is asked for it; can it not be asked just then, it is at the ne
 
 **LED-9** A session answers a question with an answer, asks back, says later with a time or with the piece, row or decision that it waits
 for, or names the ticket that it made of it. These are four different things, and it says which. Only the session that a question is with
-answers it, and the leading one; what an agent or a worker found out is handed to that one.
+answers it, and the lead; what an agent or a worker found out is handed to that one.
 *Why:* "I will look" is no answer, and today it ends the wait.
 
 ### How long it stays

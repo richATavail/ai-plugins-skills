@@ -24,7 +24,7 @@ it is now. So nothing has to be taken back where a file is changed by hand or a 
 | **The code as it is** | All files of the folder with their content, committed or not, also new ones that git does not know yet; without what git is told to ignore and what the person's settings leave out. See [When a result counts](210-what-counts.md). |
 | **Given free** | The person or whoever coordinates said of somebody, or of something left running, that it holds the folder no longer. |
 | **Let go of** | A job that a doer started and did not wait for. |
-| **Whoever coordinates** | The session of the piece; where that is over or unheard, the one that took the piece over; where there is none that hears, the person. |
+| **Whoever coordinates** | The one who decides how the piece goes on: the coordinator or the lead, by the seven questions of [The coordinator](040-the-coordinator.md). Where no coordinator can be started, it is the lead. Is the place of the lead empty, or its holder unheard, what is due waits there, and the person hears of it. What each of them may do of what is said here stands in [Capabilities](030-capabilities.md). |
 
 ## Who holds a folder
 
@@ -117,9 +117,9 @@ mends, the workflow stops and says so.
 **STP-5** What a doer says of its step makes the result worse, and never better than what is recorded.
 *Why:* `passed` at the end of a review only says that somebody has reviewed.
 
-**STP-6** A step is left out, or a result is held good, only by the person or whoever coordinates, with a reason; a review with an open
-reserved finding only by the person (REV-17). That is kept beside the result, which stays as it was. What was held good counts as a success
-for the code that was there when it was said, or for a review the own change (CNT-13); what is left out, for the whole piece.
+**STP-6** A step is left out, or a result is held good, only by the person or the lead, with a reason; a review with an open reserved
+finding as REV-17 says. That is kept beside the result, which stays as it was. What was held good counts as a success for the code that was
+there when it was said, or for a review the own change (CNT-13); what is left out, for the whole piece.
 *Why:* later it has to be seen what a check found, and who decided that it does not matter.
 
 **STP-7** Is a doer woken, told to go on, or found at work again, before the next step has begun, its try goes on with that stretch. Once
@@ -127,8 +127,8 @@ the next one has begun, it changes nothing in the step, and FLD-1 holds for it.
 *Why:* to go on after a restart is the usual way, and should lead on. But nothing may change under a step that is at work.
 
 **STP-8** Do all steps have a success on the code as it is, and is all of it committed, the piece is ready, and whoever coordinates is told.
-Where something is not committed, or a file is there that git does not follow, they are told that. foreman merges nothing. Does the code
-change after that, STP-2 holds as before.
+Where something is not committed, or a file is there that git does not follow, they are told that. foreman merges nothing; who joins the
+piece is said in ESC-10. Does the code change after that, STP-2 holds as before.
 *Why:* to merge is a judgment.
 
 **STP-9** A wish to end the doer of a step is also one that its workflow does not go on, also where the doer was done before it came to

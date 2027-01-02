@@ -21,7 +21,8 @@ From this it follows by itself that nothing is lost when a chat is closed, and t
 
 ## Words
 
-Whoever coordinates, and all words on who is at work, are as in the two parts named above.
+Whoever coordinates, and all words on who is at work, are as in the two parts named above; the lead, a place and its holder as in [Roles,
+places and shifts](020-roles-and-places.md).
 
 | Word | Meaning |
 | --- | --- |
@@ -39,16 +40,20 @@ Whoever coordinates, and all words on who is at work, are as in the two parts na
 
 | The fact is about | Who hears it |
 | --- | --- |
-| a piece or a wave, or a job, an agent or a worker for it | whoever coordinates it. Where no session does that hears, that is the person |
+| a piece or a wave, or a job, an agent or a worker for it | whoever coordinates it. Is that the lead, and no lead there that hears, it is the person |
 | a job, an agent or a worker for no piece | the session that asked for it, or the one that took its work over. Where that one is over or unheard, the person |
-| a plan, a release, or the main branch | the session that has the plan in hand. Where none that hears does, the person |
-| the context of a session | that session, where it coordinates something |
+| a plan, a release, or the main branch | the lead. Where none is there that hears, the person |
+| what was written or handed up to a role | whoever holds that place (MSG-10). Is it empty, the person sees it as a warning, and gets no line |
+| the context of a session | that session, where it holds a place |
 | what a session had set itself for a time, or a usage limit that had cut it off | that session, or the one that took its work over. Where that one is over or unheard, the person |
 | an item of the ledger | the session that it is with (LED-4, LED-5). Is it orphaned, nobody until a session has it: the person sees it as a warning, and gets no line |
 | the whole computer, the account, or foreman itself | whom the table below names |
 
-A session that coordinates nothing hears only of jobs that it ordered itself, and of the items of the ledger that are with it. Nothing else
-of foreman's reaches it.
+A coordinator is not woken: for what it has to decide, a fresh one is started (ESC-5), and is given what it has to know. Where "wakes"
+stands in the table below and the coordinator hears it, that is meant.
+
+A session without a role hears only of jobs that it ordered itself, of its own pieces, and of the items of the ledger that are with it.
+Nothing else of foreman's reaches it.
 
 Where the person hears in place of a session, they get a line only for what would have woken it. What would only have gone along stays due
 for whoever takes the work over.
@@ -93,8 +98,8 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 11 | they wrote on a flag, or changed a release that is under way | wakes |
 | | **Time, limits, and the session itself** | |
 | 13 | the usage limit that cut the session off has started anew; or the time came for what it had set itself | wakes; goes along where the person switched that off |
-| 14 | a usage limit is nearly used up | each session that coordinates: wakes where something of it is at work or not committed, else goes along |
-| 15 | the budget is reached | person: a line, with the amount and with what stands still for it. Each session that coordinates: goes along, without the amount |
+| 14 | a usage limit is nearly used up | each session that holds a place: wakes where something of it is at work or not committed, else goes along |
+| 15 | the budget is reached | person: a line, with the amount and with what stands still for it. Each session that holds a place: goes along, without the amount |
 | 16 | the compaction that the session asked for is done, or was not done | wakes, with the state page where it was done. Could only the person do it: a line too |
 | 17 | the session's context passed a mark; an agent was compacted again and again | goes along |
 | | **Good to know** | |
@@ -106,7 +111,11 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 31 | a decision was not touched for long (LED-6) | goes along |
 | 29 | a finding is open of a piece that landed or was dropped, or of a review that the session did not start and that is with it now (REV-11) | goes along. Person: a line |
 | 30 | the person replied to a decision, or wrote a question, or one that was put off for later waits again (LED-12) | wakes, when and how as said there |
+| 32 | something was handed up to the lead, or asked of it (ESC-8, CAP-5), or an instruction or question was written to its place | wakes, by its level (MSG-10) |
+| 33 | whoever registered an action is gone, and it is not over (INT-7) | wakes where something is held up for it, else goes along |
+| 34 | something was found that nobody registered (INT-9) | goes along. Person: a line |
 | | **Only the person can do something** | |
+| 35 | a place that they wanted for a chat is empty now (ROL-8) | person: a line in that chat |
 | 22 | a worker waits for their answer or permission | person: a line, and the phone where they have it switched on. Session: goes along, as nothing to do for it. To send it to the phone, the first session of the project is woken that stands still, if need be another one: it is given the words to send and no more |
 | 23 | a chat has to load foreman again | person: a line in that chat |
 | 24 | foreman has to be updated, there is a mistake in the settings, or the ledger or the reviews cannot be read | person: a line |
@@ -202,7 +211,7 @@ of the whole, and whoever reads it does not see that.
 and in the terminal agrees.
 *Why:* today a helper is told to hand over what takes more than five minutes, and is sent away after four.
 
-**TLD-17** After any compaction a session that coordinates is given the state page, or is told that it could not be made, and then what is
+**TLD-17** After any compaction a session that holds a place is given the state page, or is told that it could not be made, and then what is
 due; what the page says already is received with it. A compaction that the session did not ask for wakes nobody by itself.
 *Why:* the page replaces what was forgotten; the messages say what is new.
 
@@ -216,6 +225,8 @@ due; what the page says already is received with it. A compaction that the sessi
 | a decision is open for long (LED-6) | it is settled or dropped |
 | a fact of which the person gets a line by the tables above, because it names them or because no session hears it | it no longer holds, or a session that took the work over has received it |
 | a reserved finding is open of a piece that landed (REV-17) | it is over |
+| something waits at a place that is empty (ROL-5), or an instruction was taken up by nobody (MSG-9) | somebody holds the place and was given it, or it is over |
+| something was found that nobody registered, or was registered and is not over while nobody is there for it (INT-7, INT-9) | somebody said what it was, or it is over |
 
 foreman has a view for each project that shows all its warnings, and with them those that are about the whole computer. Each says what it
 is, since when, whom it was with, and what can be done, and that can be done from there, as to give an item to a session. What is a warning
