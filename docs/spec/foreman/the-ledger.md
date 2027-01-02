@@ -12,8 +12,8 @@ what, and when, is in [Who is told what](who-is-told.md).
 
 The ledger holds what nobody may forget: what the person is asked, what they ask, and the tickets of the work.
 
-1. **Each open decision and question is with somebody** who can do something about it now. What is with nobody is open for ever. A ticket is
-   in the plan or in its tracker, and goes by those.
+1. **Each open decision and question is with somebody** who can do something about it. Where that one is gone, this is shown until somebody
+   takes it on, and nobody is given it in silence. A ticket is in the plan or in its tracker, and goes by those.
 2. **Nothing comes to an end by itself.** Not by its age, nor since a program did not find it. Somebody says it, or its tracker does.
 3. **What is not known is said to be not known.** It is neither open nor closed for that.
 4. **What is over stays as long as something rests on it.** An answer that was forgotten is asked for again, and by then nobody knows why.
@@ -32,12 +32,13 @@ count](whose-words.md).
 | **With** | The one session that is to see to an open item. |
 | **Attended** | The person was seen in it, as in [Whose words count](whose-words.md) (WRD-3). |
 | **The leading session** of a project | The one that has the plan in hand; has none, of those that coordinate pieces there the one in which the person was last. |
-| **Left behind** | An open decision or question, and with a session that is over or unheard for the time *left behind*; or with one that went on in another project, and then at once. |
+| **Orphaned** | An open decision or question, or a reply that was not settled, and with a session that is over or unheard, or that went on in another project; or a question with no session at all. |
+| **To take over** | To take on all the work of another session, as by `/foreman take`. |
 | **Rests on it** | A row, a piece, a follow-up or an approval names the item, or another open item does; or an answer of the person's to it was not sent, or not received. |
 
 | Time | How long | Whose to set |
 | --- | --- | --- |
-| **Left behind:** after it an open item goes to another session | 1 day | the person |
+| **Open for long:** after it an open decision is a warning | 1 day | the person |
 | **Untouched:** after it is asked whether a decision is still needed | 14 days | the person |
 | **Kept:** how long what is over stays when nothing rests on it | 30 days | the person |
 
@@ -72,30 +73,32 @@ in the topic of the session that asked for it, and what it puts there is with th
 
 **LED-3** In which topic a session is, is said by the person, or by the session with the name of the topic, and never read from how a
 question was worded. A session that is in none is asked once. That it was asked is written down only when the person had the question before
-them. Do they say no to it, it is in none and is not asked again.
-Merges the person two topics, all goes to the one that stays; do they clear one, what was in it is in none. An archived one takes nothing
-new, and is open again once a session is put into it or goes on in it, which the person is told.
+them. Do they say no to it, it is in none and is not asked again. Merges the person two topics, all goes to the one that stays; do they
+clear one, what was in it is in none. An archived one takes nothing new, and is open again once a session is put into it or goes on in it,
+which the person is told.
 *Why:* today it is written down before the question is put, and a question that Claude forgot is never put.
 
 **LED-4** Each open decision is with the session that put it. Each question that is not with the person is with the session that they wrote
-it to, if that one is attended. Else it is with the leading session, if they wrote it to the project; with the one of the topic in which
-they were last, if they wrote it to a topic; and with the next one of these two that is there, where that one is missing or not attended; is
-there none at all, with the next one that opens. The person sees with whom it is as they write it. Who that is, is worked out in one place
-for all programs.
+it to, or, where that is a worker of foreman's, with the one that asked for the worker. One written to a topic is with the session of that
+topic in which they were last, and one written to the project is with the leading session; is there none, it is orphaned until there is one.
+The person sees with whom it is as they write it, and whether that one is there. Who that is, is worked out in one place for all programs.
 *Why:* what goes to all is done by none, or by two.
 
-**LED-5** What was left behind goes to the leading session of the project, and where there is none, to the next one in the same topic, or
-else of the project, in which the person is. With an item go all replies to it that were not settled, also those that the session before had
-received. It is told where it came from, and that by this nothing was settled. The person sees with whom each item is, and can give it to
-another at any time. Nothing goes to another project. Does the session that had it come back, it is told what is with another now, and
-leaves that alone.
-*Why:* the person wrote it to have something done, and not to one chat. Today their answer waits for a chat that they closed weeks ago.
+**LED-5** What is orphaned is shown as that from the moment in which it is so, in the list of warnings of its project (TLD-18): what it is,
+with whom it was, and since when. It is not given to another session by itself, however long it lasts. Three things end it. A session takes
+over the work of the one that it was with: then all its open items go along, with all replies to them that were not settled, also those that
+the one before had received, and it is given them at once (LED-12). Or the person gives that one item to a session of the project. Or the
+session that it was with is there again. Whoever gets it is told where it came from, and that by this nothing was settled. Nothing goes to
+another project. Does a session come back whose items are with another now, it is told so, and leaves them alone.
+*Why:* foreman is there to make things known and plain to see. What is moved in silence is as good as hidden, and a session that did not
+take the work over does not know what the question is about.
 
 ### What is open, and what becomes of it
 
-**LED-6** Nothing is moved by its age, and nothing since it was not found. A decision that nobody touched for the time *untouched* is
-brought up once to the session it is with: it drops it with a reason if it is no longer needed, or else puts it anew in the words that hold
-now. That counts as a touch.
+**LED-6** Nothing is moved by its age, and nothing since it was not found. An open decision that was put, or put anew, longer ago than *open
+for long* is a warning (TLD-18). One that nobody touched for the time *untouched* is besides brought up once to the session it is with: it
+drops it with a reason if it is no longer needed, or else puts it anew in the words that hold now. That counts as a touch. Is it orphaned,
+it stays a warning, and is brought up to the session that takes it on.
 *Why:* silence is no answer. But nobody reads a list in which half is dead.
 
 **LED-7** What a tracker says of a ticket holds, and nothing else does; its words for closed stand in the settings of that tracker. Shown
@@ -128,8 +131,8 @@ coordinates is told.
 
 **LED-12** A reply of the person's is given to the session that the decision is with as soon as no turn of it runs, and wakes it. So is a
 question, also one for later that waits again; one that is to be seen at once is given also into a turn that runs, and any other goes along
-with what comes, or wakes once the session has stood still for two minutes. After a compaction, and when it took over from another session,
-by `/clear` or by LED-5, a session gets what is with it: its open decisions, the replies to them that it has not settled, and the open
+with what comes, or wakes once the session has stood still for two minutes. After a compaction, and when it goes on for another session, by
+`/clear` or by LED-5, a session gets what is with it: its open decisions, the replies to them that it has not settled, and the open
 questions, with those for later. At the end of a turn in which it had a reply and did not settle the decision, it is reminded once for each
 such reply, also where there is only one, and whatever else was in the same dialog.
 *Why:* only what it reads again is there for it.

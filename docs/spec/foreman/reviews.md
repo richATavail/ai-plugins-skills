@@ -25,6 +25,8 @@ A review is the word of somebody who did not write the code, on exactly the code
 | **State** | The code as it was at one moment, all of it, as in [When a result counts](what-counts.md), and what it is compared with. |
 | **Conclusion** | What the reviewer says at the end: *ready*; *ready after* certain findings; *not yet*. Of several reviewers the strictest holds, and of several by one reviewer, as after it was given more to look at, the last; the earlier ones are kept. |
 | **Condition** | A finding that the conclusion names as one to be dealt with first. |
+| **Reserved** | A condition of which the reviewer says, with the reason, that whoever coordinates must not put it off alone. |
+| **The deciding one** | Who is asked about a reserved condition: the session to which the project gave the say over its design, or the person. It is never the one that coordinates the piece, nor one that wrote its code; is there no other such session, it is the person. |
 | **Gap** | What the reviewer says it did not check. |
 | **Going on from** | A later review that looks at what came since, and again at every finding of the one before, and of those that that one goes on from, which no look found gone. |
 | **Trials** | All that a reviewer wrote or built to try something, in the review's folder or in its copy of the code. |
@@ -53,8 +55,8 @@ And each finding:
 | **open** | it was recorded; or a later look found it still there; or somebody says that it is not over after all, as where a mend was lost in a merge | a reviewer, whoever coordinates, the person |
 | **mended** | the code was changed for it; named is the state with the change, by its commit where there is one | whoever mended it, whoever coordinates, the person |
 | **gone** | a later review that goes on from this one looked at it and did not find it any more | that reviewer |
-| **put off** | it is true and is not mended now; named is where it is kept, as a ticket | whoever coordinates, the person |
-| **not right** | what it says is not so; named is what shows that | whoever coordinates, the person |
+| **put off** | it is true and is not mended now; named is where it is kept, as a ticket | whoever coordinates, the person; where it is reserved, the deciding one |
+| **not right** | what it says is not so; named is what shows that | whoever coordinates, the person; where it is reserved, the deciding one |
 | **without its code** | its piece was dropped | foreman, as the piece is dropped |
 
 All but the first are over. Who coordinates is said in [Folders and steps](folders-and-steps.md). Of a review for no piece it is the session
@@ -109,6 +111,14 @@ the same holds for whoever wants to hold the review good or to leave it out (STP
 *Why:* a writer who releases themselves from what the reviewer asked is what a review is there to prevent. And to put off is often right, if
 it is seen.
 
+**REV-17** The reviewer alone says whether a condition is reserved, by its own judgment, as a mark with a reason and not in the words of the
+finding; it is told of this mark in its brief. Whoever coordinates can have a reserved condition mended like any other. Does it want to put
+it off, call it not right, or go on without it, it brings it to the deciding one, with the finding in the reviewer's words, the reviewer's
+reason, and its own. That is refused to it otherwise. To the person it goes as a decision in the ledger. What was answered is kept with the
+finding, with who decided. Until then the condition is open. The deciding one can also pass it on to the person. The mark stays when the
+finding is looked at again.
+*Why:* whoever coordinates wants to get on. Where the reviewer thinks that much depends on it, somebody decides who does not.
+
 **REV-9** A review that goes on from others writes what it found to the findings of those, once its look is whole: gone, still there, or
 that it could not tell. That is said of the state that it looked at. Was something said of a finding for a later state meanwhile, as that it
 was mended, that holds, and the answer stands beside it. Else this follows, and nothing else:
@@ -145,7 +155,7 @@ along.
 change and the report stay. The trials and the copy of the code go when it is closed, and what the reviewer wrote of them in the finding
 stays. Before that the builds in the copy go as soon as the look is over. Who wants to keep a trial says so before it is closed. What cannot
 be deleted is named with its size, and is tried again when the next review begins.
-*Why:* 109 reviews hold 42 GB, and nearly all of that is what was built for trials in closed ones. What is read later is the finding.
+*Why:* 107 closed reviews held 57 GB, and all but 20 MB of that was what was built for trials. What is read later is the finding.
 
 **REV-14** A review that cannot be read is named as such, with its file, wherever reviews are counted or shown. Nobody knows then whether
 one of its findings is open. So the review of its piece is not known, whatever others say, until whoever coordinates says with a reason that
@@ -154,7 +164,7 @@ this one is not to count. That is kept with the piece, and the review goes on be
 
 **REV-16** What older programs kept goes on counting. Reviews that lie in a worktree are read there, and are brought to the one place at the
 next look, or at the latest before the worktree goes. Was a finding put off without a name or a ticket, it stays so, and both are shown as
-not known. Of reviews that were closed before, trials are deleted only as the person said for these.
+not known. Reviews that were closed before keep of their trials as much as any other closed one: nothing.
 *Why:* an open finding must not get lost by the rule that is to keep it.
 
 ### Who may, and what it costs
