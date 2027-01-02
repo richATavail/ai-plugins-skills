@@ -32,14 +32,14 @@ count](whose-words.md).
 | **With** | The one session that is to see to an open item. |
 | **Attended** | The person was seen in it, as in [Whose words count](whose-words.md) (WRD-3). |
 | **The leading session** of a project | The one that has the plan in hand; has none, of those that coordinate pieces there the one in which the person was last. |
-| **Orphaned** | An open decision or question, or a reply that was not settled, and with a session that is over or unheard, or that went on in another project; or a question with no session at all. |
+| **Orphaned** | An open decision, an open question that is not with the person, or a reply that was not settled, whose session is over or unheard, or went on in another project. |
 | **To take over** | To take on all the work of another session, as by `/foreman take`. |
 | **Rests on it** | A row, a piece, a follow-up or an approval names the item, or another open item does; or an answer of the person's to it was not sent, or not received. |
 
 | Time | How long | Whose to set |
 | --- | --- | --- |
-| **Open for long:** after it an open decision is a warning | 1 day | the person |
-| **Untouched:** after it is asked whether a decision is still needed | 14 days | the person |
+| **Open for long:** after it an open decision is a warning. It runs from when the person was first asked, or opened it again; a decision that is put anew is no younger for it | 1 day | the person |
+| **Untouched:** after it is asked whether a decision is still needed. It runs from when the decision was last put, put anew, opened again or replied to | 14 days | the person |
 | **Kept:** how long what is over stays when nothing rests on it | 30 days | the person |
 
 These go by the calendar, and not only while the computer is awake.
@@ -78,27 +78,30 @@ clear one, what was in it is in none. An archived one takes nothing new, and is 
 which the person is told.
 *Why:* today it is written down before the question is put, and a question that Claude forgot is never put.
 
-**LED-4** Each open decision is with the session that put it. Each question that is not with the person is with the session that they wrote
-it to, or, where that is a worker of foreman's, with the one that asked for the worker. One written to a topic is with the session of that
-topic in which they were last, and one written to the project is with the leading session; is there none, it is orphaned until there is one.
-The person sees with whom it is as they write it, and whether that one is there. Who that is, is worked out in one place for all programs.
+**LED-4** Each open decision is with the session that put it. Each question that is not with the person is with the one session that it was
+given to as they wrote it: the one they wrote it to, or, where that is a worker of foreman's, the one that asked for the worker. Did they
+write it to the project, that is the leading session, and where there is none, the one of the project in which they were last; to a topic,
+the one of the topic in which they were last. Only sessions that are there count for that. Is none there, it goes to the first that opens in
+that project or topic, and is a warning until then. Once it was given, it stays with that one, whoever leads later. The person sees with
+whom it is as they write it, and whether that one is there. All programs work this out in one place.
 *Why:* what goes to all is done by none, or by two.
 
 **LED-5** What is orphaned is shown as that from the moment in which it is so, in the list of warnings of its project (TLD-18): what it is,
 with whom it was, and since when. It is not given to another session by itself, however long it lasts. Three things end it. A session takes
 over the work of the one that it was with: then all its open items go along, with all replies to them that were not settled, also those that
-the one before had received, and it is given them at once (LED-12). Or the person gives that one item to a session of the project. Or the
-session that it was with is there again. Whoever gets it is told where it came from, and that by this nothing was settled. Nothing goes to
-another project. Does a session come back whose items are with another now, it is told so, and leaves them alone.
+the one before had received, and it is given them at once, as a question that is to be seen at once (LED-12). Or the person gives that one
+item to a session of the project. Or the session that it was with is there again. Whoever gets it is told where it came from, and that by
+this nothing was settled. Nothing goes to another project. Does a session come back whose items are with another now, it is told so, and
+leaves them alone.
 *Why:* foreman is there to make things known and plain to see. What is moved in silence is as good as hidden, and a session that did not
 take the work over does not know what the question is about.
 
 ### What is open, and what becomes of it
 
-**LED-6** Nothing is moved by its age, and nothing since it was not found. An open decision that was put, or put anew, longer ago than *open
-for long* is a warning (TLD-18). One that nobody touched for the time *untouched* is besides brought up once to the session it is with: it
-drops it with a reason if it is no longer needed, or else puts it anew in the words that hold now. That counts as a touch. Is it orphaned,
-it stays a warning, and is brought up to the session that takes it on.
+**LED-6** Nothing is moved by its age, and nothing since it was not found. An open decision is a warning (TLD-18) once it is *open for
+long*, until it is settled or dropped. One that nobody touched for the time *untouched* is besides brought up once to the session it is
+with: it drops it with a reason if it is no longer needed, or else puts it anew in the words that hold now. Is it orphaned, it is brought up
+to the session that takes it on.
 *Why:* silence is no answer. But nobody reads a list in which half is dead.
 
 **LED-7** What a tracker says of a ticket holds, and nothing else does; its words for closed stand in the settings of that tracker. Shown

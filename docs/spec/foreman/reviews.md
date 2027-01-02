@@ -24,9 +24,8 @@ A review is the word of somebody who did not write the code, on exactly the code
 | **Review** | One look by one reviewer or several at one state. |
 | **State** | The code as it was at one moment, all of it, as in [When a result counts](what-counts.md), and what it is compared with. |
 | **Conclusion** | What the reviewer says at the end: *ready*; *ready after* certain findings; *not yet*. Of several reviewers the strictest holds, and of several by one reviewer, as after it was given more to look at, the last; the earlier ones are kept. |
-| **Condition** | A finding that the conclusion names as one to be dealt with first. |
-| **Reserved** | A condition of which the reviewer says, with the reason, that whoever coordinates must not put it off alone. |
-| **The deciding one** | Who is asked about a reserved condition: the session to which the project gave the say over its design, or the person. It is never the one that coordinates the piece, nor one that wrote its code; is there no other such session, it is the person. |
+| **Condition** | A finding that the conclusion names as one to be dealt with first, and each that is reserved, whatever the conclusion is. |
+| **Reserved** | A finding of which the reviewer says, with the reason, that whoever coordinates must not decide alone to go on without its mend. |
 | **Gap** | What the reviewer says it did not check. |
 | **Going on from** | A later review that looks at what came since, and again at every finding of the one before, and of those that that one goes on from, which no look found gone. |
 | **Trials** | All that a reviewer wrote or built to try something, in the review's folder or in its copy of the code. |
@@ -55,8 +54,8 @@ And each finding:
 | **open** | it was recorded; or a later look found it still there; or somebody says that it is not over after all, as where a mend was lost in a merge | a reviewer, whoever coordinates, the person |
 | **mended** | the code was changed for it; named is the state with the change, by its commit where there is one | whoever mended it, whoever coordinates, the person |
 | **gone** | a later review that goes on from this one looked at it and did not find it any more | that reviewer |
-| **put off** | it is true and is not mended now; named is where it is kept, as a ticket | whoever coordinates, the person; where it is reserved, the deciding one |
-| **not right** | what it says is not so; named is what shows that | whoever coordinates, the person; where it is reserved, the deciding one |
+| **put off** | it is true and is not mended now; named is where it is kept, as a ticket | whoever coordinates, the person; where it is reserved, the person alone (REV-17) |
+| **not right** | what it says is not so; named is what shows that | whoever coordinates, the person; where it is reserved, the person alone (REV-17) |
 | **without its code** | its piece was dropped | foreman, as the piece is dropped |
 
 All but the first are over. Who coordinates is said in [Folders and steps](folders-and-steps.md). Of a review for no piece it is the session
@@ -111,12 +110,16 @@ the same holds for whoever wants to hold the review good or to leave it out (STP
 *Why:* a writer who releases themselves from what the reviewer asked is what a review is there to prevent. And to put off is often right, if
 it is seen.
 
-**REV-17** The reviewer alone says whether a condition is reserved, by its own judgment, as a mark with a reason and not in the words of the
-finding; it is told of this mark in its brief. Whoever coordinates can have a reserved condition mended like any other. Does it want to put
-it off, call it not right, or go on without it, it brings it to the deciding one, with the finding in the reviewer's words, the reviewer's
-reason, and its own. That is refused to it otherwise. To the person it goes as a decision in the ledger. What was answered is kept with the
-finding, with who decided. Until then the condition is open. The deciding one can also pass it on to the person. The mark stays when the
-finding is looked at again.
+**REV-17** The reviewer alone says whether a finding is reserved, by its own judgment, as a mark with a reason and not in the words of the
+finding; its brief tells it of the mark. Whoever coordinates can have it mended like any other. To put it off, to call it not right, or to
+hold the review good or leave it out while it is open, is for the person: whoever coordinates puts that to them as a decision in the ledger,
+with the finding and the reason in the reviewer's words, and with its own reason. That binds (WRD-5): it needs a clear yes, and without one,
+also where the decision was dropped or the ledger is off, the finding stays open. What they decided is kept with the finding. Where two
+findings are one (REV-10), the mark holds for both, and it stays when the finding is looked at again. Is the finding open as its piece
+lands, that holds up nothing (CNT-10), and is a warning until it is over.
+A project will be able to give the say over its design to a session, which then decides here in place of the person. That session is never
+the one that coordinates the piece, nor one that wrote its code. How a session comes to have that say is part of the rules for roles, and
+until there are such rules, nobody has it.
 *Why:* whoever coordinates wants to get on. Where the reviewer thinks that much depends on it, somebody decides who does not.
 
 **REV-9** A review that goes on from others writes what it found to the findings of those, once its look is whole: gone, still there, or
@@ -143,7 +146,7 @@ what is said of one later holds for both. Is that taken back, each goes on from 
 **REV-11** A review is closed by whoever coordinates or by the person, unless its look is under way or a finding of it is open. foreman
 closes it by itself when neither is so and its piece has landed or was dropped, or, where it is for no piece, when nothing was said of it
 for 30 days. Is a finding of a closed one open again, the review is closed no more. An open finding does not go with a piece that lands: it
-is named to whoever coordinates, who mends it, puts it off or calls it not right.
+is named to whoever coordinates, who mends it, puts it off or calls it not right, as far as it may (REV-17).
 *Why:* 105 of 109 were closed by hand until now. That is work without a decision in it.
 
 **REV-12** Reviews of all worktrees of a repository stand in one place, and git does not see them: in the main checkout, and where there is
