@@ -19,7 +19,7 @@ by each part for its subject, and what it may set by itself in [Capabilities](03
 
 | File | For | Counts |
 | --- | --- | --- |
-| **the person's** | all projects, and with a section for one project that one | as it stands |
+| **the person's** | all projects, and with a section for one project that one | as it stands, but for what SET-8 holds back |
 | **the project's** | everybody who works on it; it is in git | as CAP-9 and CAP-10 say |
 | **the project's on this computer** | this person in this project; it is not in git | as the person's |
 
@@ -70,9 +70,9 @@ as it is: comments, order, and what foreman does not know. Was the file changed 
 *Why:* it is the person's file. foreman only holds the pen.
 
 **SET-8** An agent can put a change of settings to the person: as lines, with what they mean, and from which value to which. It counts once
-the person confirmed it by SET-7. What an agent writes into a file by hand foreman cannot prevent. Was the person's own file changed and
-foreman did not write it, that is a warning with what is different, until the person has said of it "that was me" or "put it back", by a key
-or a typed line. Until then what is new in it and gives a right, or loosens a bound, does not hold.
+the person confirmed it by SET-7. What an agent writes into a file by hand foreman cannot prevent. Was the person's own file, or the
+project's on this computer, changed and foreman did not write it, that is a warning with what is different, until the person has said of it
+"that was me" or "put it back", by a key or a typed line. Until then what is new in it and gives a right, or loosens a bound, does not hold.
 *Why:* to ask Claude is the easiest way to set something up. But the same way must not lead to more rights unseen.
 
 **SET-9** Gets a setting another name, or is one split or taken away, the old name goes on working for 180 days at least. foreman says so
@@ -109,8 +109,9 @@ it waits for the person's yes. A mistake is shown before it is written.
 ## What it would change elsewhere
 
 - [Capabilities](030-capabilities.md): by CAP-9 what stands in the person's own file counts as it stands; by SET-8 what gives a right or
-  loosens a bound there, and was not written by foreman, counts once the person said that it was them. The table of CAP-9 would be made from
-  the descriptions.
+  loosens a bound there, and was not written by foreman, counts once the person said that it was them. The same goes for the project's file
+  on this computer, and for what [Whose words count](310-whose-words.md) says of the person's own file. The table of CAP-9 would be made
+  from the descriptions.
 - [Who is told what](330-who-is-told.md): that the person's own file was changed by another hand is a new fact: a line for the person, and a
   warning until they said what it was. So is a mistake in the settings (number 24), which is there already.
 

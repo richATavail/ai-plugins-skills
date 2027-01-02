@@ -79,7 +79,7 @@ One that cannot wait is not for foreman.
 
 - [Who is told what](330-who-is-told.md): number 13 is for a role and for the person too, as RMD-2 and RMD-3 say; what is due for a session
   that nobody took over is in the list of warnings. In TLD-18 a reminder of the person's is excepted, as number 39 is.
-- [Capabilities](030-capabilities.md): `note.person` in the group *note*.
+- [Capabilities](030-capabilities.md): `note.person`, in no group, and given by itself to the lead and to a chat without a role.
 - [The ideas](010-guiding-ideas.md), ARC-14: the module *the work* keeps the reminders.
 
 ## To decide

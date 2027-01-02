@@ -14,7 +14,8 @@ Agents fill a disk faster than a person does: each worktree has its builds, each
 1. **foreman watches and says so early**, with what grew, and whose it is.
 2. **Whoever needs the room says so before.** Then nobody is told of what is meant to be.
 3. **Watching deletes nothing.** To delete is the person's: each time, or once for a kind of thing.
-4. **What cannot be had back is never on the list.** What foreman cannot tell for certain counts as that.
+4. **What cannot be had back never goes by itself.** Work that is not committed is not on the list at all, and what foreman cannot tell for
+   certain counts as that. The little else that cannot be had back is named as such, and goes only by hand.
 
 ## Words
 
@@ -71,11 +72,13 @@ stays within that size. It is shown in the view, with who said so and why, and t
 its mark, that is said.
 *Why:* a mark is there for what nobody meant. What somebody meant should be on the record, and come to an end.
 
-**DSK-7** While the room is registered by the lead or the person, that holds back *low* too, for everybody, as long as it is that location
-which grew, within its size: what was said before is no news. The view shows the free space all the same. Registered by anybody else, it
-holds back only the mark of the location. *Nearly full* is held back by nobody.
-*Why:* whoever orders the work has to be able to say "this is meant, until Friday". But at the end of the disk all projects stand still, and
-records can break.
+**DSK-7** While the room is registered by the person, that holds back *low* too, for everybody, as long as it is that location which grew,
+within its size. Registered by the lead of a project, it holds *low* back for that project. The person then gets one line when the disk is
+low, which says who needs the room, what for, and until when; the phone stays quiet, and it is no warning until the time is over. Registered
+by anybody else, it holds back only the mark of the location. Other projects hear of *low* as ever, and *nearly full* is held back by
+nobody.
+*Why:* whoever orders the work has to be able to say "this is meant, until Friday". But the disk belongs to all projects, so the person has
+to know once. And at its end all of them stand still, and records can break.
 
 **DSK-8** Because of a mark foreman deletes nothing, ends nothing, and holds up no job. Only to another computer nothing is sent if less is
 free there than its settings say. That order waits, with this as the reason, and the person and whoever ordered it are told as for a
@@ -139,7 +142,7 @@ can put it to the person. It can delete nothing by it.
 - [Registered intent](130-registered-intent.md): a kind *room* comes along, by DSK-6. INT-7 names it with those that are meant to outlast
   whoever registered them.
 - [Who is told what](330-who-is-told.md): three facts, a location past its mark, a disk that is low, and one that is nearly full; the last
-  two in the list of warnings as well.
+  two in the list of warnings as well, *low* with the exception of DSK-7.
 - [The line](410-the-line.md): LIN-5 and LIN-19 get one more reason to wait, for room on the disk of another computer. "Limit the disk"
   stays among what it cannot do.
 
@@ -148,8 +151,8 @@ can put it to the person. It can delete nothing by it.
 1. **Whether jobs wait when a disk is nearly full.** Proposed is no (DSK-8). The other way would keep a build from breaking off in the
    middle, and could hold up all projects over night.
 2. **Whether something goes by itself** (DSK-12). Proposed is yes, once the person switched it on.
-3. **Whether the lead can hold back *low*** (DSK-7). Proposed is yes, since that is what the wish for a pause was about. The other way would
-   be that the person always hears that the disk is low.
+3. **Whether the lead can hold back *low*** (DSK-7). Proposed is for its own project, and that the person gets one quiet line. It could also
+   hold back everything, or nothing.
 
 ## Not proven yet
 

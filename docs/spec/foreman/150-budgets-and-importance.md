@@ -44,8 +44,8 @@ those who hold them might wait for the decision.
 
 **BUD-3** Whoever started helpers and waits for them is counted as the larger of two: its own tokens, or those of its helpers together. For
 one that waits like that a first helper always begins. Who goes on working beside a helper needs tokens for it like anybody else. So is
-somebody who is woken after its end: it goes on at once and is counted, and is not kept waiting. By these two, and by nothing else, more
-tokens can be out for a while than there are, and that is shown.
+somebody who is woken after its end: it goes on at once and is counted, and is not kept waiting. So more tokens can be out for a while than
+there are, as also after a budget was made smaller (BUD-5) or where a host cannot refuse an agent. It is shown, with which of these it is.
 *Why:* else each of several could hold the last tokens and wait for a helper that never gets one. And who is woken is at work already when
 foreman hears of it.
 
@@ -104,8 +104,10 @@ lead's list (ESC-2) is *usual* at least.
 
 **BUD-12** Whoever begins a piece says its level. One below the level that holds where nothing is said takes somebody who may change the
 bounds of a piece (`piece.bounds`), and whose own work it will not be; else it is the person who says it. The same is so for lowering it
-later, with a reason. Anybody who works on it can have it raised. Is it raised, the steps that are new are done as well, from that moment
-on, and what has passed already counts on. Is it lowered, findings that are open stay open.
+later, with a reason. Anybody who works on it can have it raised (`says`). Does a piece become the own work of the one who said a low level,
+as where the lead has it built by an agent of its own, foreman raises it to the level that holds where nothing is said. Is it raised, the
+steps that are new are done as well, from that moment on, and what has passed already counts on. Is it lowered, findings that are open stay
+open.
 *Why:* nobody should be able to escape a review by calling their own piece unimportant, neither before it nor after one that went badly.
 
 **BUD-13** A reviewer is not told the level, and a piece with no review says so wherever it is shown, also after it landed.
@@ -134,8 +136,10 @@ found in what had landed, as far as a ticket for a fault names the piece that it
 
 - [Who is told what](330-who-is-told.md): numbers 4 and 15 mean the usage budget. New: that a worker waits for a token for longer than the
   time *patience* goes along, and the person gets a line.
-- [Capabilities](030-capabilities.md): a level is said with `piece.begin`, and lowered with `piece.bounds`, by BUD-12. In CAP-9 budgets
-  within those of the person's are among what counts at once.
+- [Capabilities](030-capabilities.md): a level is said with `piece.begin`, and lowered with `piece.bounds`, by BUD-12; `says` covers to have
+  it raised. In CAP-9 budgets within those of the person's are among what counts at once.
+- [Roles, places and shifts](020-roles-and-places.md), ROL-14: where there is a work budget, those who wait for a place are taken in the
+  order of BUD-4.
 - [Who is at work](110-at-work-and-over.md): who waits for a token has not been asked for yet (BUD-4).
 - [Tickets and the plan](140-tickets-and-the-plan.md): what a ticket comes *from* can also be a piece.
 
