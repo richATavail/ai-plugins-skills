@@ -33,7 +33,8 @@ jobs:
   build:
     name: ${{ matrix.build }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # The older Mac takes 35 minutes, and now and then half as long again.
+    timeout-minutes: 75
     strategy:
       # Each tells something of its own.
       fail-fast: false
