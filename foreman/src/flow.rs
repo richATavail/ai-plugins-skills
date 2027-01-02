@@ -2468,7 +2468,8 @@ impl Looked<'_> {
 		}
 		if named.len() < left.len() {
 			text += &format!(
-				"\n- all that was found before: foreman's tool state, piece {}",
+				"\n- what other steps found before that: foreman's tool \
+				 state, piece {}, has what is kept of it",
 				self.piece.id
 			);
 		}

@@ -2080,7 +2080,8 @@ fn what_is_left_out_is_named_with_its_place() {
 		!args.contains("- two:") && !args.contains("- one:"),
 		"{args}"
 	);
-	let rest = "- all that was found before: foreman's tool state, piece W-01";
+	let rest = "- what other steps found before that: foreman's tool state, \
+		piece W-01, has what is kept of it";
 	assert!(args.contains(rest), "{args}");
 }
 

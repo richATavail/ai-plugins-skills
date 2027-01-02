@@ -6,6 +6,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 - **Work that is taken over while foreman looks at what landed is told to the chat that has it then.** Where that look took a while to hear from your tickets, a landing could be told to nobody.
 - **A new piece can begin with any of its steps.** Until now the step that Claude named was passed over without a word, and the piece began with the first. A step that it does not have is refused.
+- **A step is not sent to look for what is not there.** Where more was found before a step than it can be told, it was pointed to all of it on a page that may keep only a part.
 - **Work that was taken out of the main branch stays out when git deletes the old commit.** Until now foreman could then count it as landed again.
 
 **New in 0.14.5**
