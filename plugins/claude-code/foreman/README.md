@@ -345,7 +345,8 @@ that build folders take. `o` opens the folder in your editor, and Enter shows it
 - **It is counted when you open the page, or an agent asks,** and never by itself. The sizes are kept with when they were counted;
   `r` counts them anew. Leaving the page ends the counting.
 - **Free** means that all its commits landed, also by a squash that foreman knows of, that nothing is uncommitted, and that no piece, job
-  or Claude session is there. Where that cannot be told, it says so.
+  or Claude session is there. A job for another of your computers counts as there until its code was sent. Where foreman cannot tell, it
+  says so.
 - **`d` on a free one deletes its build folders.** The worktree stays, and the next build makes them anew.
 - **`D` on a free one removes the worktree,** and its branch stays. git does so without force, so it refuses where something is not
   committed.
@@ -740,6 +741,10 @@ if_failed = "build"
 - **A step begins once the one before it passed.** If it fails, the step in `if_failed` gets what it found, and then it is done again. If
   it fails a second time, or no step is named, the piece stops, and the session gets what was found. Findings of a review count as a
   failure only in this, that they are mended first.
+- **A step gets what was found as far as there is room.** Of a long report it gets the end, and is told where all of it stands. Findings of
+  steps that the piece no longer has make room first, the oldest before the others: each such step is then named, with its log, or with
+  foreman's tool `state`, which leads to its report. Where the log of a command is gone, the step is
+  told to run the command again. What the session itself wrote is never cut. It may have 12,000 bytes, and more is refused.
 - **Ready means that the code as it is passed every step.** Where the code is another than the one that a check or a review saw, that is
   done again, in the order of the steps, whoever changed it: a step that mends, a reviewer, or you by hand. A review can so be done twice.
   Steps that make the code are not done again: those that an `if_failed` names, and the first step where an agent does it, unless
@@ -1289,7 +1294,8 @@ instead, and nobody is told.
 
 **Agents that run out of room.** Each agent's line on the state page says how full its context is and at which size it
 compacts, where that is less than its model's window, and how often it did: `context 88k, compacts at 117k (75%), compacted 2×`. The
-sizes are those of the moment at which the session asks for the page, or gets it after a compaction. No session is woken because an
+sizes are those of the moment at which the session asks for the page, or gets it after a compaction or with work that it takes over. Where
+Claude Code gives none for an agent at that moment, as for one of the session before, it says `context not known`, and no older size. No session is woken because an
 agent's context fills up: the agent [is reminded to keep a note](#what-agents-leave-behind), and goes on. Only when one was
 compacted for the third time does the session that started it get a message, once, with what has changed in the worktree since the agent began, so that it can give the
 rest to a fresh one. That does not count for workers in the background, of which foreman knows no compaction. What each

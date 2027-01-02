@@ -1912,6 +1912,243 @@ fn what_was_found_takes_no_room_from_the_sessions_words() {
 	assert!(args.contains("A hole."), "{args}");
 }
 
+/// [`KINDS`] with a check that prints much and fails.
+fn much_is_found() -> String {
+	let long = "é".repeat(4000);
+	KINDS.replace("\"true\"", &format!("\"echo {long}; echo THE-END; false\""))
+}
+
+/// Has W-01 begin with a task that leaves little room for what steps find.
+fn begins_with_a_long_task(site: &Site) -> String {
+	let task = format!("Build it. {} ALL-OF-IT", "x".repeat(11_880));
+	let input = json!({"action": "go_on", "piece": "W-01", "task": task,
+		"prompt": "You do one piece."});
+	piece(site, &input).expect("it goes");
+	task
+}
+
+/// What a step of the old kind found stays in the task for good. Where that has
+/// no room for what the next one finds, the step that mends begins all the same,
+/// and is told where the earlier findings stand.
+#[test]
+fn a_step_that_mends_begins_however_long_the_findings_are() {
+	let site = Site::new();
+	site.set(&much_is_found());
+	let task = begins_with_a_long_task(&site);
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	let hole = format!("{}\nfailed", "A hole. ".repeat(900));
+	ends(&site, "a1", &hole);
+	until(&site, "stopped: look failed");
+	becomes(&site, "chore");
+	goes_on(&site, Some("fix")).expect("it goes on");
+	until(&site, "fix mends what was found before quick");
+	let args = site.file("args.a2");
+	assert!(args.contains("A hole."), "there is room for it: {args}");
+	ends(&site, "a2", "passed");
+	until(&site, "fix mends what quick found");
+	let args = site.file("args.a3");
+	assert!(args.contains(&task), "its own words are whole: {args}");
+	assert!(args.contains("THE-END"), "{args}");
+	assert!(!args.contains("Found by the step look"), "{args}");
+	let named = "- look: foreman's tool state, piece W-01";
+	assert!(args.contains(named), "{args}");
+	// There it stands.
+	let page = site.tool("one", "state", &json!({"piece": "W-01"}));
+	let page = page.expect("a page");
+	assert!(page.contains("A hole."), "{page}");
+}
+
+/// Has W-01, whose build is at work, have a task with what these steps found
+/// that it has no more, each with the log of its job if it was a command: as a
+/// foreman leaves it that put no end to that.
+fn has_lost(site: &Site, own: &str, lost: &[(&str, &str, Option<&str>)]) {
+	let project = site.ground.project();
+	let raw = rusqlite::Connection::open(site.ground.record());
+	let raw = raw.expect("it opens");
+	let (mut task, mut added) = (own.to_owned(), 0);
+	for (step, found, log) in lost {
+		if let Some(log) = log {
+			raw.execute(
+				"INSERT INTO jobs (project, piece, kind, command, folder, host,
+					expects, is_alone, most_seconds, asked_at, ended_at, exit,
+					log)
+				 VALUES (?1, 1, 'step', 'x', '/', '', 1, 0, 1, 1, 1, 1, ?2)",
+				[&project, *log],
+			)
+			.expect("it is there");
+		}
+		raw.execute(
+			"INSERT INTO flow_runs (project, piece, step, began_at, ended_at,
+				result, found, counts, job)
+			 VALUES (?1, 1, ?2, 1, 1, 'failed', ?3, 0, ?4)",
+			rusqlite::params![
+				project,
+				step,
+				found,
+				log.map(|_| raw.last_insert_rowid())
+			],
+		)
+		.expect("it is there");
+		let one = format!(
+			"\n\nFound by the step {step}, which it has no more, and for fix \
+			 to mend:\n{found}"
+		);
+		added += one.len();
+		task += &one;
+	}
+	raw.execute(
+		"UPDATE flows SET task = ?1, found_bytes = ?2",
+		rusqlite::params![task, i64::try_from(added).expect("it fits")],
+	)
+	.expect("it is set");
+}
+
+/// What the step that mends is given where W-01 has such a task and its check
+/// fails.
+fn given_with(own: &str, lost: &[(&str, &str, Option<&str>)]) -> String {
+	let site = Site::new();
+	site.set(&much_is_found());
+	becomes(&site, "chore");
+	go(&site).expect("it goes");
+	has_lost(&site, own, lost);
+	ends(&site, "a0", "passed");
+	until(&site, "fix mends what quick found");
+	let args = site.file("args.a1");
+	assert!(args.contains(own), "its own words are whole: {args}");
+	assert!(args.contains("THE-END"), "{args}");
+	args
+}
+
+/// Of several it is the oldest that goes, and no more of them than has to, also
+/// in a record that is too long already.
+#[test]
+fn the_oldest_findings_make_room_first() {
+	let (hole, crack) = ("A hole. ".repeat(730), "A crack.".repeat(730));
+	let lost = [("look", hole.trim(), None), ("last", &*crack, None)];
+	let args = given_with(&"x".repeat(7000), &lost);
+	assert!(!args.contains("A hole."), "{args}");
+	assert!(args.contains("A crack."), "{args}");
+	assert!(args.contains("- look: foreman's tool state"), "{args}");
+	assert!(!args.contains("- last:"), "{args}");
+
+	let args = given_with(&"x".repeat(11_900), &lost);
+	assert!(!args.contains("A hole."), "{args}");
+	assert!(!args.contains("A crack."), "{args}");
+	assert!(args.contains("- last: "), "{args}");
+	assert!(args.contains("- look: "), "{args}");
+}
+
+/// What a command printed stands in its log, while that is there. After that the
+/// command has to be run again, and no page is named that does not have it. Each
+/// step is named once, the newest five of them, and for the rest it is said where
+/// to look.
+#[test]
+fn what_is_left_out_is_named_with_its_place() {
+	let logs = tempfile::tempdir().expect("a folder is made");
+	let log = logs.path().join("it.log");
+	fs::write(&log, "all of it").expect("it is written");
+	let log = log.to_str().expect("it is text");
+	let gone = format!("{log}.gone");
+	let long = "A hole. ".repeat(700);
+	let long = long.trim();
+	let lost = [
+		("one", long, None),
+		("two", long, None),
+		("three", long, None),
+		("four", long, None),
+		("five", long, Some(&*gone)),
+		("five", long, None),
+		("six", long, Some(&*gone)),
+		("seven", long, Some(log)),
+	];
+	let args = given_with(&"x".repeat(11_900), &lost);
+	assert!(!args.contains("A hole."), "{args}");
+	assert!(
+		args.contains(&format!("- seven: its log {log}\n")),
+		"{args}"
+	);
+	// Its job has the command x.
+	let again = "- six: what its command printed is no longer kept. To see it, \
+		run that again: x\n";
+	assert_eq!(args.matches(again).count(), 1, "{args}");
+	for step in ["five", "four", "three"] {
+		let named = format!("- {step}: foreman's tool state, piece W-01\n");
+		assert_eq!(args.matches(&named).count(), 1, "{step}: {args}");
+	}
+	assert!(
+		!args.contains("- two:") && !args.contains("- one:"),
+		"{args}"
+	);
+	let rest = "- all that was found before: foreman's tool state, piece W-01";
+	assert!(args.contains(rest), "{args}");
+}
+
+/// A command is named whole or not at all, so that it can be run as it stands and
+/// takes no room that the step needs. Of a job that is not in the record any more
+/// it is not known.
+#[test]
+fn a_command_to_run_again_is_named_where_it_is_known_and_short() {
+	let long = "A hole. ".repeat(700);
+	let lost = [("six", long.trim(), Some("/no/such.log"))];
+	let bare = "To see it, its command has to be run again";
+	let most = "y".repeat(300);
+	let named = format!("To see it, run that again: {most}");
+	for (sql, says) in [
+		(format!("UPDATE jobs SET command = '{most}'"), &*named),
+		(format!("UPDATE jobs SET command = '{most}y'"), bare),
+		(
+			"UPDATE jobs SET command = 'a' || char(10) || 'b'".into(),
+			bare,
+		),
+		(
+			"UPDATE flow_runs SET job = 999 WHERE step = 'six'".into(),
+			bare,
+		),
+	] {
+		let site = Site::new();
+		site.set(&much_is_found());
+		becomes(&site, "chore");
+		go(&site).expect("it goes");
+		has_lost(&site, &"x".repeat(11_900), &lost);
+		site.sql(&sql);
+		ends(&site, "a0", "passed");
+		until(&site, "fix mends what quick found");
+		let args = site.file("args.a1");
+		let says = format!(
+			"- six: what its command printed is no longer kept. {says}\n"
+		);
+		assert!(args.contains(&says), "{sql}: {args}");
+		assert!(!args.contains("tool state"), "{sql}: {args}");
+	}
+}
+
+/// A report that is too long is handed on with its end alone, which says so, now
+/// and where it stands in the task later. One that is whole says nothing.
+#[test]
+fn a_report_that_was_cut_says_where_all_of_it_is() {
+	let says = "That is only its end. All of it: foreman's tool state, piece \
+		W-01.";
+	for (count, is_cut) in [(900, true), (10, false)] {
+		let site = looked_at();
+		let report = format!("{}\nfailed", "A hole. ".repeat(count));
+		ends(&site, "a1", &report);
+		until(&site, "build mends what look found");
+		let args = site.file("args.a2");
+		assert_eq!(args.contains(says), is_cut, "{args}");
+	}
+	let cut = format!("…{}", "é".repeat(3000));
+	let site = Site::new();
+	site.set(KINDS);
+	becomes(&site, "chore");
+	go(&site).expect("it goes");
+	has_lost(&site, "Build it.", &[("look", &cut, None)]);
+	ends(&site, "a0", "passed");
+	until(&site, "▶ review");
+	let args = site.file("args.a1");
+	assert!(args.contains(&format!("{cut}\n\n{says}")), "{args}");
+}
+
 /// What the check finds that fails, as it stands in its log and nowhere else.
 const FAULT: &str = "\nUNIQUE-fault\n";
 

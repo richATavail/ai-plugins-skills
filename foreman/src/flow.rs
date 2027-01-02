@@ -53,6 +53,20 @@ const LONGEST: usize = 12_000;
 /// How much is handed on of what a step found.
 const FOUND: usize = 6000;
 
+/// What stands between the name of a step that mends and what it is to mend,
+/// behind [`found_by`].
+const TO_MEND: &str = " to mend:\n";
+
+/// What stands before what whoever coordinates adds to a task.
+const ADDED: &str = "\n\nAdded later: ";
+
+/// How many steps are named whose findings a task has no room for.
+const NAMED: usize = 5;
+
+/// The longest command that a task names to be run again, in bytes: several may
+/// have to fit where there was no room for what they printed.
+const TO_RUN: usize = 300;
+
 /// What stands on a run that ended only since its piece landed.
 const LANDED: &str = "the piece landed";
 
@@ -124,6 +138,60 @@ fn is_only_stopped(step: &str, found: &str) -> bool {
 	let begins = |what| found.starts_with(&stopped_words(what, step, ""));
 	found == STOPPED
 		|| !found.contains('\n') && (begins("worker") || begins("job"))
+}
+
+/// What stands before what a step found that the piece has no more, up to the
+/// name of the step that mends it. [`parts`] finds it in a task by that.
+fn found_by(step: &str) -> String {
+	format!("\n\nFound by the step {step}, which it has no more, and for ")
+}
+
+/// A part of a task.
+enum Part<'a> {
+	/// Words of whoever coordinates.
+	Own(&'a str),
+	/// What foreman put there of a run, with what stands before it.
+	Found(&'a Run, &'a str),
+}
+
+/// Takes a task apart: the words of whoever coordinates, and what [`go_on`] put
+/// there of these runs. That is told by the very words that the run left, and by
+/// what may follow them, so that nothing else is taken for it.
+fn parts<'a>(task: &'a str, runs: &'a [Run]) -> Vec<Part<'a>> {
+	let length = |run: &Run, text: &str| {
+		let found = run.found.as_deref().filter(|it| !it.is_empty())?;
+		let after = text.strip_prefix(&found_by(&run.step))?;
+		let (mender, after) = after.split_once(TO_MEND)?;
+		let rest = after.strip_prefix(found)?;
+		let is_whole = rest.is_empty()
+			|| rest.starts_with(ADDED)
+			|| runs.iter().any(|it| rest.starts_with(&found_by(&it.step)));
+		(is_whole && !mender.contains('\n')).then(|| text.len() - rest.len())
+	};
+	let (mut all, mut own, mut at) = (Vec::new(), 0, 0);
+	while let Some(next) = task[at..].find("\n\n") {
+		at += next;
+		// One may begin as another does: the longest is what stands there. Of two
+		// that are the same it is the newer.
+		let its = runs
+			.iter()
+			.filter_map(|run| Some((length(run, &task[at..])?, run)))
+			.max_by_key(|(length, _)| *length);
+		let Some((length, run)) = its else {
+			at += 1;
+			continue;
+		};
+		if own < at {
+			all.push(Part::Own(&task[own..at]));
+		}
+		all.push(Part::Found(run, &task[at..at + length]));
+		at += length;
+		own = at;
+	}
+	if own < task.len() {
+		all.push(Part::Own(&task[own..]));
+	}
+	all
 }
 
 /// How the steps of a piece stand as a whole.
@@ -708,31 +776,44 @@ pub fn of(
 	let Some(mut flow) = found else {
 		return Ok(None);
 	};
+	flow.runs = runs(read, project, piece, true)?;
+	Ok(Some(flow))
+}
+
+/// What was done of a piece's steps, the oldest first: with `that_count` what
+/// counts still, and else all of it, also of steps that the piece has no more.
+fn runs(
+	read: &Connection,
+	project: &str,
+	piece: PieceId,
+	that_count: bool,
+) -> Result<Vec<Run>> {
 	let mut asked = read.prepare_cached(
 		"SELECT id, step, mends, worker, job, began_at, result, found,
 			began_tree, findings, concluded
-		 FROM flow_runs WHERE project = ?1 AND piece = ?2 AND counts
+		 FROM flow_runs WHERE project = ?1 AND piece = ?2
+			AND (counts OR NOT ?3)
 		 ORDER BY id",
 	)?;
-	let runs = asked.query_map(params![project, piece.0], |row| {
-		Ok(Run {
-			id: row.get(0)?,
-			step: row.get(1)?,
-			mends: row.get(2)?,
-			worker: row.get(3)?,
-			job: row.get(4)?,
-			began_at: Moment(row.get(5)?),
-			outcome: row
-				.get::<_, Option<String>>(6)?
-				.map(|it| Outcome::stored(&it)),
-			found: row.get(7)?,
-			began_tree: row.get(8)?,
-			verdict: Verdict::stored(row.get(9)?, row.get(10)?),
-			is_old: false,
-		})
-	})?;
-	flow.runs = runs.collect::<rusqlite::Result<_>>()?;
-	Ok(Some(flow))
+	let runs =
+		asked.query_map(params![project, piece.0, that_count], |row| {
+			Ok(Run {
+				id: row.get(0)?,
+				step: row.get(1)?,
+				mends: row.get(2)?,
+				worker: row.get(3)?,
+				job: row.get(4)?,
+				began_at: Moment(row.get(5)?),
+				outcome: row
+					.get::<_, Option<String>>(6)?
+					.map(|it| Outcome::stored(&it)),
+				found: row.get(7)?,
+				began_tree: row.get(8)?,
+				verdict: Verdict::stored(row.get(9)?, row.get(10)?),
+				is_old: false,
+			})
+		})?;
+	Ok(runs.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The flow that has a piece in hand: one that goes. A piece that landed or was
@@ -1239,7 +1320,7 @@ pub fn go_on(
 	)?;
 	let (mut task, mut found_bytes) = (flow.task.clone(), flow.found_bytes);
 	if let Some(more) = more.map(str::trim).filter(|it| !it.is_empty()) {
-		task += &format!("\n\nAdded later: {more}");
+		task += &format!("{ADDED}{more}");
 		if task.len().saturating_sub(found_bytes) > LONGEST {
 			return refused(
 				"the task is too long with that: name a file in it",
@@ -1253,11 +1334,7 @@ pub fn go_on(
 		&& !is_only_stopped(&it.step, what)
 		&& !flow.steps.contains(&it.step)
 	{
-		let own = format!(
-			"\n\nFound by the step {}, which it has no more, and for {mender} \
-			 to mend:\n{what}",
-			it.step
-		);
+		let own = format!("{}{mender}{TO_MEND}{what}", found_by(&it.step));
 		found_bytes += own.len();
 		task += &own;
 	}
@@ -2180,50 +2257,171 @@ impl Looked<'_> {
 		}
 	}
 
-	/// The task of a step that an agent does.
-	fn task(&self, step: &str, mends: Option<&str>) -> String {
-		let (id, name) = (self.piece.id, line(&self.piece.name));
-		let steps = self.flow.steps.join(", ");
-		let what = mends.map_or_else(
-			|| {
-				format!(
-					"You do the step {step} of it, and no other: foreman starts \
-					 the others."
-				)
-			},
-			|of| {
-				let last = self.flow.of(of).next_back();
-				let has_found = |it: &&Run| {
-					let found = it.found.as_deref().unwrap_or_default();
-					!it.outcome.is_some_and(Outcome::is_done)
-						&& !is_only_stopped(&it.step, found)
-				};
-				let Some(last) = last.filter(has_found) else {
-					return format!(
-						"Something is to be mended before {of} is done: what \
-						 that is stands above, and last what was added to it. \
-						 After you the checks and reviews go on."
-					);
-				};
-				let found = last.found.as_deref();
-				format!(
-					"The step {of} found something, which is yours to mend. \
-					 After you {of} is done again, and it is the last time: \
-					 look for the cause, and do not make the check pass by \
-					 weakening it. What it found:\n\n{}",
-					found.unwrap_or("it did not say what")
-				)
-			},
+	/// Where all that a run found can be read: for a command in its log, and for
+	/// an agent in what foreman keeps of the piece. That does not have what a
+	/// command printed, so where the log is gone only the command can show it.
+	fn whole(&self, read: &Connection, run: &Run) -> String {
+		let Some(job) = run.job else {
+			return format!("foreman's tool state, piece {}", self.piece.id);
+		};
+		let job = job::find(read, job).ok();
+		let log = job.as_ref().and_then(|it| it.log.as_deref());
+		if let Some(log) = log.filter(|it| Path::new(it).exists()) {
+			return format!("its log {log}");
+		}
+		// Only one that can be run as it stands here, and leaves the step room.
+		let command = job
+			.map(|it| it.command)
+			.filter(|it| it.len() <= TO_RUN && !it.contains(char::is_control));
+		let again = command.map_or_else(
+			|| "its command has to be run again".to_owned(),
+			|it| format!("run that again: {it}"),
 		);
 		format!(
+			"what its command printed is no longer kept. To see it, {again}"
+		)
+	}
+
+	/// What stands in a task in place of these findings, the oldest first. Each
+	/// step is named once, the one that found something last first.
+	fn instead_of(&self, read: &Connection, left: &[&Run]) -> String {
+		let mut named: Vec<&Run> = Vec::new();
+		for run in left.iter().rev() {
+			let is_new = named.iter().all(|it| it.step != run.step);
+			if is_new && named.len() < NAMED {
+				named.push(run);
+			}
+		}
+		let mut text = "\n\nThere is no room here for what these steps found. \
+			Read it before you begin:"
+			.to_owned();
+		for it in &named {
+			let whole = self.whole(read, it);
+			text += &format!("\n- {}: {whole}", it.step);
+		}
+		if named.len() < left.len() {
+			text += &format!(
+				"\n- all that was found before: foreman's tool state, piece {}",
+				self.piece.id
+			);
+		}
+		text
+	}
+
+	/// What a run found, with where all of it can be read if it was cut. What a
+	/// command printed names its log itself.
+	fn with_whole(&self, read: &Connection, run: &Run, text: &str) -> String {
+		let found = run.found.as_deref().unwrap_or_default();
+		let is_cut = found.starts_with('…') && found.len() >= FOUND;
+		if !is_cut || run.job.is_some() {
+			return text.to_owned();
+		}
+		let whole = self.whole(read, run);
+		format!("{text}\n\nThat is only its end. All of it: {whole}.")
+	}
+
+	/// The task of a step that an agent does. Where it has no room for all that
+	/// steps found, it names what it leaves out: first what earlier ones found
+	/// and the piece has no step for any more, the oldest first, and only then
+	/// what is to be mended now. The step begins all the same.
+	fn task(
+		&self,
+		read: &Connection,
+		step: &str,
+		mends: Option<&str>,
+	) -> Result<String> {
+		let last = mends.and_then(|of| {
+			self.flow.of(of).next_back().filter(|it| {
+				let found = it.found.as_deref().unwrap_or_default();
+				!it.outcome.is_some_and(Outcome::is_done)
+					&& !is_only_stopped(&it.step, found)
+			})
+		});
+		let runs = runs(read, self.project, self.piece.id, false)?;
+		let parts = parts(&self.flow.task, &runs);
+		let earlier = parts.iter().filter_map(|it| match it {
+			Part::Found(run, _) => Some(*run),
+			Part::Own(_) => None,
+		});
+		let mut found: Vec<&Run> = earlier.collect();
+		let earlier = found.len();
+		found.extend(last);
+		let mut left = 0;
+		loop {
+			let instead = self.instead_of(read, &found[..left]);
+			let (mut given, mut at) = (String::new(), 0);
+			for part in &parts {
+				match part {
+					Part::Own(text) => given += text,
+					Part::Found(run, text) => {
+						at += 1;
+						if at > left {
+							given += &self.with_whole(read, run, text);
+						} else if at == left.min(earlier) {
+							// So what was added last still stands last.
+							given += &instead;
+						}
+					}
+				}
+			}
+			if earlier == 0 && left > 0 {
+				given += &instead;
+			}
+			let to_mend = last.map(|it| {
+				if left > earlier {
+					return "there is no room for it here. Where it stands is \
+						said above."
+						.to_owned();
+				}
+				let text = it.found.as_deref();
+				let text = text.unwrap_or("it did not say what");
+				self.with_whole(read, it, text)
+			});
+			let task = self.worded(step, mends, &given, to_mend.as_deref());
+			if task.len() <= own::FOR_TASK || left == found.len() {
+				return Ok(task);
+			}
+			left += 1;
+		}
+	}
+
+	/// Puts the task of a step into words: what was given, and what is to be
+	/// mended, where that is what the step is for and something says it.
+	fn worded(
+		&self,
+		step: &str,
+		mends: Option<&str>,
+		given: &str,
+		to_mend: Option<&str>,
+	) -> String {
+		let (id, name) = (self.piece.id, line(&self.piece.name));
+		let steps = self.flow.steps.join(", ");
+		let what = match (mends, to_mend) {
+			(None, _) => format!(
+				"You do the step {step} of it, and no other: foreman starts \
+				 the others."
+			),
+			(Some(of), None) => format!(
+				"Something is to be mended before {of} is done: what \
+				 that is stands above, and last what was added to it. \
+				 After you the checks and reviews go on."
+			),
+			(Some(of), Some(found)) => format!(
+				"The step {of} found something, which is yours to mend. \
+				 After you {of} is done again, and it is the last time: \
+				 look for the cause, and do not make the check pass by \
+				 weakening it. What it found:\n\n{found}"
+			),
+		};
+		format!(
 			"{id} \"{name}\" goes through these steps, one after another: \
-			 {steps}. What it is to do:\n\n{}\n\n{what}\n\nCommit what you \
+			 {steps}. What it is to do:\n\n{given}\n\n{what}\n\nCommit what you \
 			 change to the branch {}, and merge nothing. End your last message \
 			 with one word on a line of its own: passed, where this step is \
 			 done and nothing is left to mend, or failed, with what is to be \
 			 mended above it. Without that word nobody knows how it ended, and \
 			 the work stops there.",
-			self.flow.task, self.piece.branch
+			self.piece.branch
 		)
 	}
 
@@ -2283,7 +2481,7 @@ impl Looked<'_> {
 						|| step.to_owned(),
 						|of| format!("{step}, after {of}"),
 					),
-					task: self.task(step, mends),
+					task: self.task(read, step, mends)?,
 					kind: Some(kind.clone()),
 					model: None,
 					prompt: self.flow.prompt.clone(),
@@ -3226,6 +3424,48 @@ mod tests {
 		let line = "cd app && make";
 		assert_eq!(words_of(line).last().map(String::as_str), Some(line));
 		assert_eq!(words_of("A=1 make").len(), words_of(line).len());
+	}
+
+	/// What was put into a task is told from what whoever coordinates wrote, also
+	/// where one finding begins as another does, or there are two alike.
+	#[test]
+	fn what_steps_found_is_told_from_the_words_around_it() {
+		let found = |step: &str, found: &str| {
+			let mut run = run(1, step, None, Some(Outcome::Failed));
+			run.found = Some(found.into());
+			run
+		};
+		let runs = [
+			found("look", "A hole."),
+			found("look", "A hole. And more\n\nof it."),
+			found("last", ""),
+		];
+		let own = "Build it.\n\nFound by the step look, as I said: A hole.";
+		let of =
+			|found: &str| format!("{}fix{TO_MEND}{found}", found_by("look"));
+		let (short, long) = (of("A hole."), of("A hole. And more\n\nof it."));
+		let more = format!("{ADDED}Look at it.");
+		let quoted = of("A hole. I wrote this.");
+		let task = format!("{own}{long}{short}{more}{short}{quoted}");
+		let told = parts(&task, &runs);
+		let told: Vec<(bool, &str)> = told
+			.iter()
+			.map(|it| match it {
+				Part::Own(text) => (false, *text),
+				Part::Found(_, text) => (true, *text),
+			})
+			.collect();
+		assert_eq!(
+			told,
+			[
+				(false, own),
+				(true, &*long),
+				(true, &*short),
+				(false, &*more),
+				(true, &*short),
+				(false, &*quoted),
+			]
+		);
 	}
 
 	#[test]
