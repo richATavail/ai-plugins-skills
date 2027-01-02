@@ -1,8 +1,7 @@
 # The ledger
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it. Where a program does
-otherwise, the program is wrong until the rule is changed. It is a part for ledger-pane, which keeps the ledger, and for foreman, which goes
-by it.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it. Where the code does
+otherwise, the code is wrong until the rule is changed.
 
 It covers what the ledger keeps, when each thing is open and when it is over, whose it is, and how long it stays. Which words are the
 person's, how a decision is answered and settled, and what may approve something is in [Whose words count](310-whose-words.md). Who hears of
@@ -10,7 +9,8 @@ what, and when, is in [Who is told what](330-who-is-told.md).
 
 ## The idea
 
-The ledger holds what nobody may forget: what the person is asked, what they ask, and the tickets of the work.
+The ledger holds what nobody may forget: what the person is asked, what they ask, what the roles write to each other, and the tickets of the
+work.
 
 1. **Each open decision and question is with somebody** who can do something about it. Where that one is gone, this is shown until somebody
    takes it on, and nobody is given it in silence. A ticket is in the plan or in its tracker, and goes by those.
@@ -32,7 +32,7 @@ count](310-whose-words.md).
 | **With** | The one session that is to see to an open item. |
 | **Attended** | The person was seen in it, as in [Whose words count](310-whose-words.md) (WRD-3). |
 | **The lead** | Whoever is given what goes up, for the area that something belongs to, whatever that role is called ([Roles, places and shifts](020-roles-and-places.md)). |
-| **Instruction** | What the person, or the lead, orders a role to do. It is kept like a question, and is over by [Messages](340-messages.md). |
+| **Instruction, request** | What the person or the lead orders a role to do, and what a role asks of another. They are kept in the ledger too, but are no items: LED-1 and LED-10 hold for them, and else [Messages](340-messages.md). |
 | **Orphaned** | An open decision, an open question that is not with the person, or a reply that was not settled, whose session is over or unheard, or went on in another project. |
 | **To take over** | To take on all the work of another session, as by `/foreman take`. |
 | **Rests on it** | A row, a piece, a follow-up or an approval names the item, or another open item does; or an answer of the person's to it was not sent, or not received. |
@@ -77,19 +77,19 @@ question was worded. A session that is in none is asked once. That it was asked 
 them. Do they say no to it, it is in none and is not asked again. Merges the person two topics, all goes to the one that stays; do they
 clear one, what was in it is in none. An archived one takes nothing new, and is open again once a session is put into it or goes on in it,
 which the person is told.
-*Why:* today it is written down before the question is put, and a question that the session forgot is never put.
+*Why:* if it were written down before the question is put, one that the session forgot would never be put.
 
 **LED-4** Each open decision is with the chat that put it, or whose agent did; holds that chat a place, it is with the place. Did foreman
-put it, or somebody whom foreman started, whatever their role, it is with the lead for the piece. Has the project no place of the lead that
-a chat can hold, it is with the session that asked for the piece or the worker, and where there was none, with the chat of the project in
-which the person wrote last. What is with a place is with whoever holds it. Each question that is not with the person is with the one
-session that it was given to as they wrote it: the one they wrote it to, or, where that is a worker of foreman's, the one that asked for the
-worker. Did they write it to a role, it is with that place: with whoever holds it, now or later, and is a warning while nobody is there for
-it (ROL-7). Has the role several places alike, MSG-15 holds. Did they write it to the project, that is the lead, and where no chat can be
-that, the chat of the project in which they wrote last; to a topic, the session of the topic in which they were last. Only sessions that are
-there count for a topic. Is none there, it goes to the first that opens in it, and is a warning until then. Once a question to a topic was
-given, it stays with that session. The person sees with whom it is as they write it, and whether that one is there. All programs work this
-out in one place.
+put it, or somebody whom foreman started, a caller from outside or a command that comes from no session, whatever their role, it is with the
+lead for the piece. Has the project no place of the lead that a chat can hold, it is with the session that asked for the piece or the
+worker, and where there was none, with the chat of the project in which the person wrote last. What is with a place is with whoever holds
+it. Each question that is not with the person is with the one session that it was given to as they wrote it: the one they wrote it to, or,
+where that is a worker of foreman's, the one that asked for the worker. Did they write it to a role, it is with that place: with whoever
+holds it, now or later, and is a warning while nobody is there for it (ROL-7). Has the role several places alike, MSG-15 holds. Did they
+write it to the project, that is the lead, and where no chat can be that, the chat of the project in which they wrote last; to a topic, the
+session of the topic in which they were last. Only sessions that are there count for a topic. Is none there, it goes to the first that opens
+in it, and is a warning until then. Once a question to a topic was given, it stays with that session. The person sees with whom it is as
+they write it, and whether that one is there. This is worked out in one place.
 *Why:* what goes to all is done by none, or by two.
 
 **LED-5** What is orphaned is shown as that from the moment in which it is so, in the list of warnings of its project (TLD-18): what it is,
@@ -114,7 +114,7 @@ to the session that takes it on.
 with it is when it was last asked. It is asked for every ticket that the ledger has, also for the closed ones. One that is missing from a
 list is asked for by itself. Does the tracker not answer, its last answer holds, with its age. Has a tracker no way to be asked, what the
 person or a session last reported holds, as reported.
-*Why:* today a ticket that is missing from one answer is closed for good, and with the wrong database all of them are.
+*Why:* if a ticket were closed since one answer does not name it, one look into the wrong database would close them all.
 
 **LED-8** What a session did in a shell is no more than a hint to ask the tracker. Does a command look as if it had made a ticket or changed
 one, the tracker is asked for it; can it not be asked just then, it is at the next look. A session can always name a ticket itself.
@@ -124,15 +124,15 @@ one, the tracker is asked for it; can it not be asked just then, it is at the ne
 for, or names the ticket that it made of it. These are four different things, and it says which. Only the one that a question is with
 answers it, which for a role is the holder of its place, also where that is a worker, and the lead; what an agent or a worker found out is
 handed to that one.
-*Why:* "I will look" is no answer, and today it ends the wait.
+*Why:* "I will look" is no answer, and must not end the wait.
 
 ### How long it stays
 
 **LED-10** What is over stays for the time *kept*, and beyond that for as long as something rests on it. What is open stays. Can it not be
-found out whether something rests on it, as where the record of foreman cannot be read, nothing is deleted. The person can clear anything at
-any time, and is told before what rests on it. What rested on something that they cleared is treated as if it had been dropped: whoever
-coordinates is told.
-*Why:* a plan goes on for longer than a month. Today a row then waits for the answer to a question that is nowhere any more.
+found out whether something rests on it, as where the record of another module cannot be read, nothing is deleted. The person can clear
+anything at any time, and is told before what rests on it. What rested on something that they cleared is treated as if it had been dropped:
+whoever coordinates is told.
+*Why:* a plan goes on for longer than a month. Else a row waits for the answer to a question that is nowhere any more.
 
 **LED-11** Is a session cleared from the ledger while its chat is open, that chat goes on with a new one, in the same topic.
 *Why:* what it puts there afterwards must not hang on nothing.
@@ -151,12 +151,12 @@ such reply, also where there is only one, and whatever else was in the same dial
 asked back, and once for several that came within a minute. Can it not be known whether that went out, it is not sent again.
 *Why:* a message too many is worse here than one too few: the item stands in the ledger all the same.
 
-**LED-14** A program by which an agent of a host that has no part here (HST-1) uses the ledger has to name its session, and holds to the
-same rules. What it cannot do, as to be given a question, it says to the one who uses it, and the person sees it where they would pick that
-session.
+**LED-14** Whoever uses the ledger by the public API ([060](060-the-public-api.md)) is known by CAP-7, and the same rules hold. What cannot
+be given to them, as a question where their host cannot be told anything, is said to them, and the person sees it where they would choose
+them.
 *Why:* whoever writes to it has to know that nobody will read it.
 
-## What the programs cannot do
+## What foreman cannot do
 
 - Know of a ticket that somebody made outside a host and that nobody named.
 - Know whether a message reached the phone.

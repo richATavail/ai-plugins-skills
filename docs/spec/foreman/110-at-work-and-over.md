@@ -1,7 +1,7 @@
 # Who is at work, and when something is over
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the program does it. Where the program does
-otherwise, the program is wrong until the rule is changed.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it. Where the code does
+otherwise, the code is wrong until the rule is changed.
 
 It covers agents of a chat, workers in the background, jobs with the commands they start, and sessions. Who holds a folder, and how a piece
 goes from step to step, is in [Folders and steps](120-folders-and-steps.md). Who is told of something is in [Who is told
@@ -23,7 +23,7 @@ Three things are kept apart, and most mistakes come from mixing them:
 
 | Word | Meaning |
 | --- | --- |
-| **Host** | The program in which chats, agents and workers live, where foreman learns something from it ([050](050-hosts.md)). |
+| **Host** | The program in which chats, agents and workers live, where foreman learns something from it. What foreman knows of it is in the **host's part** ([050](050-hosts.md)). |
 | **Session** | One chat in a host. It lives in a process, and one process can speak as one session after another, as after `/clear`. |
 | **Agent** | A helper that a session started inside its own process. |
 | **Worker** | An agent with a process of its own in the background, which foreman started. |
@@ -96,10 +96,10 @@ Waits, silent, unheard and not known are worked out at each look, and are at wor
 
 | What | From | By | To | Who sees it |
 | --- | --- | --- | --- | --- |
-| **Agent** | – | its session starts it, or it is found at work | at work | the session's plugin |
-| | at work | its turn is over without a report, and something it started will wake it | at work, waits | the plugin |
-| | over | it is given something | new stretch | the plugin |
-| | over | something it left running wakes it | new stretch, given nothing | the plugin |
+| **Agent** | – | its session starts it, or it is found at work | at work | the host's part |
+| | at work | its turn is over without a report, and something it started will wake it | at work, waits | the host's part |
+| | over | it is given something | new stretch | the host's part |
+| | over | something it left running wakes it | new stretch, given nothing | the host's part |
 | **Worker** | – | somebody asks for it | at work, begins | foreman, when it is asked |
 | | – | the host lists one of foreman's as at work that has no open stretch | new stretch, beginning not known | any look |
 | | at work, begins | the host lists it | at work | any look |
@@ -113,9 +113,9 @@ Waits, silent, unheard and not known are worked out at each look, and are at wor
 | | at work, waits | it is its turn | at work, its command runs | its runner |
 | | at work, on another computer | its runner here is gone | at work; another runner asks after it | any look |
 | | at work, on another computer | that computer cannot be asked | at work, not known | any look |
-| **Session** | – | it opens, or is heard for the first time | there | its plugin |
+| **Session** | – | it opens, or is heard for the first time | there | the host's part |
 | | there | it passes on no sign for the time *unheard* | there, unheard | any look |
-| | over | it is resumed | new stretch, there | its plugin |
+| | over | it is resumed | new stretch, there | the host's part |
 | **Left running** | part of a stretch | that stretch ends, and this still runs | left running | whoever sees the end |
 | | left running | next to no processor time and no output for the time *idle* | left running, idle | any look |
 

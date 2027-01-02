@@ -1,6 +1,6 @@
 # Deciding on events, and when something goes up
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the program does it.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it.
 
 It covers who decides how a piece of work goes on, by what, and when that is handed up. *The coordinator* and *the lead* are short words
 here for whoever takes events and whoever is given what goes up, whatever their roles are called ([020](020-roles-and-places.md)). What they

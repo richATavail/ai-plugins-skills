@@ -1,6 +1,6 @@
 # The public API: what somebody outside can rely on
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it.
 
 It has the rules for the public API and its documentation. The documentation itself is another thing: it is written for somebody who wants
 to call foreman and does not care how it works. This specification says what must hold inside, and why.
@@ -9,14 +9,14 @@ to call foreman and does not care how it works. This specification says what mus
 
 | | Specification | API documentation |
 | --- | --- | --- |
-| **For** | whoever builds the programs | whoever calls them |
+| **For** | whoever builds foreman | whoever calls it |
 | **Says** | what must hold, and why | what can be called, what goes in, what comes out |
 | **Changes** | whenever a rule turns out to be wrong | with a version, and by rules of its own |
 | **Made** | by hand | from the code, with examples by hand |
 
 1. **The API is a list of actions.** Each has a name of its own, the same everywhere, and says which [capability](030-capabilities.md) it
    needs. Several actions can need the same one. What is promised are the names of the actions and their forms.
-2. **What is documented is promised, and nothing else is.** What the parts of the programs say to each other is internal.
+2. **What is documented is promised, and nothing else is.** What the modules of foreman say to each other is internal.
 3. **It has a version of its own.** Somebody who wrote for it can go on working while foreman changes.
 
 ## Words
@@ -35,11 +35,12 @@ to call foreman and does not care how it works. This specification says what mus
 **API-1** Each public action has a description in one place in the code: its name, what it is for, what goes in, what comes out, which
 refusals there are, which capability it needs, and since which version it is there. The text of a tool, the help in the terminal and the
 documentation are made from it. An action without one cannot be called.
-*Why:* today the same action is described in four places by hand, and they drift apart.
+*Why:* an action that is described in four places by hand is soon described in four ways.
 
-**API-2** There is one way to call, and one documentation, for all three programs, with a part for each. Each program answers for its own
-record alone (ARC-14). If one of them is not installed, its actions say so.
-*Why:* a caller should not have to learn three ways. But who installs the ledger alone must be able to use it.
+**API-2** There is one way to call, one version and one documentation for all of foreman. Its modules are chapters there, and no interfaces
+of their own.
+*Why:* a caller should have to learn one way, and not which module an answer comes from. Then the modules can be cut differently one day
+without breaking anybody.
 
 **API-3** The same question holds for everybody: who asks, and may they (CAP-7). By the API nobody gets what they would not get by a tool.
 What is the person's has no public action, and is named in the documentation as not possible. Nothing that comes in through the API counts
@@ -56,9 +57,9 @@ how the same order given twice is known as one, and what a caller can wait for i
 
 ### Versions
 
-**API-6** The API has a version of its own, apart from that of the programs: a first figure that goes up when something breaks a caller, and
-a second one that goes up when something is added. A caller says for which it was written. A caller that says nothing is told which there
-are, and gets no answer.
+**API-6** The API has a version of its own, apart from that of foreman: a first figure that goes up when something breaks a caller, and a
+second one that goes up when something is added. A caller says for which it was written. A caller that says nothing is told which there are,
+and gets no answer.
 *Why:* foreman gets a new version each week. A caller wants to know whether it has to do something, and mostly the answer is no.
 
 **API-7** A caller must be able to live with what is added: a new action, a new field, and a new value where the documentation says that
@@ -97,5 +98,5 @@ new first figure. None stays on trial for more than two versions: it is promised
 ## Not proven yet
 
 - Whether 180 days are right. Nobody calls the API from outside today.
-- Whether the forms that the three programs use among each other now are good enough to be promised. They are looked through one by one;
+- Whether the forms that the modules of foreman use among each other are good enough to be promised. They are looked through one by one;
   none becomes public only because it is there.

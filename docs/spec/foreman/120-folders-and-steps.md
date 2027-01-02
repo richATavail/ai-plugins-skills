@@ -48,10 +48,10 @@ first line that fits decides:
 | 1 | its doer was stopped by the person or a session | **stopped** | the workflow stops |
 | 2 | a usage limit ended its doer | **stopped** by the limit | another try by itself, once the limit starts anew |
 | 3 | its doer never began | **never began** | another try by itself, once; then the workflow stops |
-| 4 | it is a review, and adversarial-review has findings of this or an earlier review of the piece that nobody has judged | **failed** | STP-2 |
+| 4 | it is a review, and there are findings of this or an earlier review of the piece that nobody has judged | **failed** | STP-2 |
 | 5 | its doer said `failed`, or its command ended by itself with an error | **failed** | STP-2 |
 | 6 | a job that it let go of ended after its last word, and not as passed | **not known** | the workflow stops |
-| 7 | it is a review, and adversarial-review recorded one that was begun in this try, looked at the piece's own change as the try found it, is finished, and came to the conclusion that the change is ready, or is ready now that its findings are judged | **passed** | STP-2 |
+| 7 | it is a review, and one is recorded that was begun in this try, looked at the piece's own change as the try found it, is finished, and came to the conclusion that the change is ready, or is ready now that its findings are judged | **passed** | STP-2 |
 | 8 | its doer passed, and it is no review | **passed** | STP-2 |
 | 9 | anything else, as where a limit on memory or time ended it, or its worker broke | **not known** | the workflow stops |
 
@@ -76,9 +76,9 @@ is told something. Whoever asked is told who holds it.
 then on beside whoever does already, whoever coordinates is told, and the next step waits for both.
 *Why:* what cannot be prevented has at least to be seen.
 
-**FLD-4** Somebody holds the folder of the piece named in the task, else the one where it began, until it is over; and besides it each other
-one in which it was seen to change a file. To read or to build elsewhere lets go of nothing. Of whom foreman cannot tell the folder, it says
-so, and that one holds none.
+**FLD-4** Which piece a work is for, whoever begins it says by its ID; a title that sounds like it is no sign. Somebody holds the folder of
+the piece named in the task, else the one where it began, until it is over; and besides it each other one in which it was seen to change a
+file. To read or to build elsewhere lets go of nothing. Of whom foreman cannot tell the folder, it says so, and that one holds none.
 *Why:* if everybody of unknown place held every folder, nothing would ever go on. So this is the one gap that is left, and it is shown.
 
 **FLD-5** What cut itself loose from the one who started it, so that neither the host nor its process tells whose it is, holds nothing.
@@ -92,11 +92,11 @@ its place in the line is not meant: the line says itself what it waits for.
 
 ## Rules on steps
 
-**STP-1** foreman begins a step only while the workflow of its piece goes. It goes from when somebody has it go, until it stops or the piece
-lands, is dropped, or is taken out of it. A workflow that stopped goes on only when the person or whoever coordinates says so, and they are
-told why it stopped; after a step failed for the second time, only when the person or the lead does. A chat without a role can say so for a
-piece of its own, but not after that. To tell the doer of its last step to go on says so too. A result that is put right later makes them
-hear of it, and no more.
+**STP-1** foreman begins a step only while the workflow of its piece goes. It goes from when somebody has it go, until it stops, or the
+piece lands, is dropped, or is taken out of it, or the person switches foreman off for the project (CAP-8). A workflow that stopped goes on
+only when the person or whoever coordinates says so, and they are told why it stopped; after a step failed for the second time, only when
+the person or the lead does. A chat without a role can say so for a piece of its own, but not after that. To tell the doer of its last step
+to go on says so too. A result that is put right later makes them hear of it, and no more.
 *Why:* whoever stopped something, or took it into their own hands, must not find that it went on.
 
 **STP-2** It is the turn of the first step, in their order, that has no success on the code as it is now. Did that step fail in its last

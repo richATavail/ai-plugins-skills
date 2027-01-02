@@ -1,7 +1,7 @@
 # The ideas that all parts build on
 
-Draft. This is a part of [foreman's specification](README.md), and the one to read first. It says what must hold in foreman, ledger-pane and
-adversarial-review alike, and not how the programs do it.
+Draft. This is a part of [foreman's specification](README.md), and the one to read first. It says what must hold in all of foreman, and not
+how foreman does it.
 
 The other parts say in detail what follows from these ideas for one subject. If a rule of another part goes against one of these, one of the
 two is wrong, and the person decides which. A new feature is first written as a part of this specification, and held against this page.
@@ -21,7 +21,8 @@ what it took them for. What is unclear to the agent is asked, and only what rest
 *Why:* a program that guesses is wrong without knowing it. An agent can see that something is unclear, and a question costs a minute. That
 it says what it understood lets somebody correct it.
 
-**ARC-2** Each question that a program answers is worked out in one place, and all three programs go by that answer.
+**ARC-2** Each question that foreman answers is worked out in one place, and everything goes by that answer: each module, tool, view and
+message.
 *Why:* where two places answer the same question, they disagree one day, and nobody can say which is right.
 
 **ARC-3** "Not known" is an answer of its own. It is said in these words, and is never turned into a yes, a no, or silence.
@@ -71,7 +72,7 @@ Whose work something is, is said in CAP-4.
 | What | That is |
 | --- | --- |
 | **to publish** | a release, a push to where others fetch from, and anything that others can read from then on |
-| **to delete** | files, branches, records or results that somebody made, and that cannot be had back from what is kept. What the programs made for themselves, and what a rule here says goes after a time, is not meant (REV-13, LED-10) |
+| **to delete** | files, branches, records or results that somebody made, and that cannot be had back from what is kept. What foreman made for itself, and what a rule here says goes after a time, is not meant (REV-13, LED-10) |
 | **settings of theirs** | what stands in their own files, and the permissions of a host |
 | **third parties** | to write to somebody, to file something, or to order or pay for something in their name |
 | **new features** | that one is built, and the specification that it is built by |
@@ -95,44 +96,47 @@ default, and it works without any settings. Each part says which of its rules a 
 *Why:* the way in which one person works is an example and no rule. But a list of warnings that can be switched off, or a place with two
 holders, is of no use to anybody.
 
-**ARC-14** Each of the three programs works without the other two. What it then cannot know or do, it says. Each record is written only by
-the code of the program it belongs to, and the others read it by that program's own way of reading.
-*Why:* people install one of them. And a record that two programs write by rules of their own goes wrong in a way that neither sees.
+**ARC-14** foreman is one platform, made of modules, each with a record of its own:
 
-**ARC-17** What can be done in the three programs is one list, with one name for each action, whoever does it and by whatever way. What of
-it is public is documented, and has a version of its own ([060](060-the-public-api.md)). What is special to the program in which agents
-live, their host, stands behind one boundary ([050](050-hosts.md)).
+| Module | Keeps |
+| --- | --- |
+| **the work** | pieces and waves, their steps and results, agents and workers, registered intent, and the plan |
+| **the roles** | places and shifts, keys for callers from outside, and what was refused |
+| **the ledger** | decisions, questions, messages and tickets |
+| **the reviews** | reviews, and what became of their findings |
+| **the line** | orders and jobs |
+
+They come together, with one version, and a rule on one of them relies on all others being there. Each record is written by its own module
+alone; the others ask that module. In which programs and plugins foreman is delivered is not said in this specification, and no rule rests
+on it.
+*Why:* to the person it is one thing. What two write by rules of their own goes wrong in a way that neither sees. And if each module had to
+do without the others, each rule would need a second one for that case, and the weaker of the two would be what holds.
+
+**ARC-18** The person or a project can switch the ledger, the reviews or the plan off. That means one thing: sessions there are not asked to
+use it of their own accord, and it opens no pane by itself. All rules go on holding for what is in it and for what somebody or foreman puts
+there: it is given to whoever it is for, wakes, counts, and is a warning as ever. A step that the workflow names, as a review, is wanted as
+before; who does not want it takes it out of the workflow, where that can be seen.
+*Why:* who does not want to be asked about everything has not asked that what is open stands still, or that a check falls away without
+anybody noticing.
+
+**ARC-17** What can be done in foreman is one list, with one name for each action, whoever does it and by whatever way. What of it is public
+is documented, and has a version of its own ([060](060-the-public-api.md)). What is special to a host, the program in which agents live,
+stands behind one boundary ([050](050-hosts.md)).
 *Why:* then an agent of another maker can take part with a role like any other, and nothing has to be built a second time for it.
 
 ### What a rule is worth
 
 **ARC-15** Of each rule it is said how it is held: **refused**, where foreman can prevent the action; **seen**, where it can only find out
-afterwards and shows it; or **told**, where it can only ask for it. The READMEs say it too. Where a part has no table for that, this holds:
-what it demands of a program, the program keeps to; what it demands of an agent or a session is told, as far as no capability is named with
-it. Nothing that is only told is shown as if it were certain.
+afterwards and shows it; or **told**, where it can only ask for it. The README says it too. Where a part has no table for that, this holds:
+what it demands of foreman, foreman keeps to; what it demands of an agent or a session is told, as far as no capability is named with it.
+Nothing that is only told is shown as if it were certain.
 *Why:* an agent with a free shell can go around nearly everything. Whoever believes in a lock that is none stops looking.
 
 **ARC-16** The rule comes first. Where the code does otherwise, the code is changed; where the rule turns out to be wrong, the rule is
-changed, with the person, and then the code. That something exists already is no reason for either.
+changed, with the person, and then the code. That something exists already, or is delivered in a certain way, is no reason for either.
 *Why:* correct design is worth more than the work that is there.
-
-## Where the programs guess today
-
-By ARC-1 each of these goes. The right column says what takes its place.
-
-| The guess | In its place |
-| --- | --- |
-| a reply means yes since it holds certain words | the session reads it and says what it took it for (WRD-8) |
-| a number at the beginning of a reply is the option | certain only if nothing else stands there; else the session reads it (WRD-8) |
-| a prompt is an answer of the person's since it begins in a certain way | the door by which it came (WRD-1) |
-| a shell command made a ticket since it looks like one that does | the tracker is asked (LED-8) |
-| a ticket is gone since a list does not name it | the tracker is asked for that one (LED-7) |
-| a question is answered since an agent wrote something | the session says whether it answers, asks back, or will see to it later (LED-9) |
-| a review found the code good since its conclusion begins with "ready" | the value that the reviewer gave, and not its words |
-| one of several agents may have stopped a job | foreman says that it does not know which one did (ARC-3) |
-| a piece is meant since a title names it | whoever begins the work says which piece it is for; what was not said is not known |
-| a job needs 8 GB since nobody said how much | what the same command took before; else it is said that the figure is assumed ([410](410-the-line.md)) |
 
 ## What is not decided here
 
-How much work may go on at once by cost, and how important the quality of a piece is, will be a part of its own.
+How much work may go on at once by cost, and how important the quality of a piece is, will be a part of its own. The plan, the screens, the
+settings and cleaning up have no part yet either; what other parts say of them holds.

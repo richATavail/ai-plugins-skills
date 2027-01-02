@@ -1,6 +1,6 @@
 # Registered intent: what an agent says before it does it
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it.
 
 It covers which actions are registered with foreman beforehand, what foreman does meanwhile, and what it says of those that nobody
 registered. The first kind, a fault that is put in on purpose, has its rules in [When a result counts](210-what-counts.md) (CNT-14 to
@@ -103,7 +103,7 @@ or the person has said what it was; where the lead did it, the person:
 | **other folder** | somebody changed a file in the folder of a piece that they are not on (FLD-4) |
 | **join** | the line of finished work or the main branch has commits of a piece that nobody joined through foreman or registered; or something was published by a push from this computer, as the folder itself keeps a list of, without that. What others publish is not meant |
 | **outside** | the piece changed a file that is not among those named for it |
-| **fault**, **end**, **quiet** | nothing: these cannot be found, and the READMEs say so |
+| **fault**, **end**, **quiet** | nothing: these cannot be found, and the README says so |
 
 It names nobody as the doer, unless the record shows who it was. Whoever did it can still say so and what for. That is kept as said
 afterwards and stands beside the warning, but does not end it.
@@ -120,8 +120,8 @@ somebody says so, or when the piece has landed.
 
 **INT-11** A project can switch off kinds that come along, except *fault*, except *join* and *delete* where they need the person's yes, and
 except those that the person's own file demands. What is switched off need not be registered. What foreman finds of it is then shown with
-the piece, and is no warning. That a role may do an action of the three programs only with a reason is a mark on the capability (CAP-11),
-and firm; of all else the agent is told.
+the piece, and is no warning. That a role may do an action of foreman only with a reason is a mark on the capability (CAP-11), and firm; of
+all else the agent is told.
 *Why:* without the fault, each result would be in doubt, for nobody knows whether the code that was checked was the real one.
 
 **INT-12** What is open is shown with its piece and in one list for the project: what, by whom, what for, since when. What is over stays
@@ -130,7 +130,7 @@ with the piece, for as long as that is kept.
 
 ## How each rule is held
 
-| **Refused** | an action of the three programs that has the mark (CAP-11); a registration without the yes that it needs |
+| **Refused** | an action of foreman that has the mark (CAP-11); a registration without the yes that it needs |
 | --- | --- |
 | **Seen** | that it is over, for all kinds but a project's own; and what the table of INT-9 can find |
 | **Told** | that an agent registers what it does in the shell |

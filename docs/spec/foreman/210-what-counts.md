@@ -1,7 +1,7 @@
 # When a result counts
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the program does it. Where the program does
-otherwise, the program is wrong until the rule is changed.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it. Where the code does
+otherwise, the code is wrong until the rule is changed.
 
 It covers checks, reviews, a project's own steps, and faults that are put in on purpose: which code each of them speaks of, and for how
 long. When something is over and how it ended is in [Who is at work, and when something is over](110-at-work-and-over.md); how a workflow
@@ -63,7 +63,7 @@ Whether it still *counts* is another question, and is asked anew each time someb
 **CNT-1** Whether something wanted is done is worked out in one way: by the results that count by the tables above, and by what was held
 good or left out. The state page, the view, the workflow and the landing have the same answer at the same moment. Where [Folders and
 steps](120-folders-and-steps.md) speaks of a success on the code as it is, it means a success that counts.
-*Why:* today the page says "older by two files" and the workflow "ready to merge", of one piece at one moment.
+*Why:* where each judges by itself, the page says "older by two files" and the workflow "ready to merge", of one piece at one moment.
 
 **CNT-2** Of the results of one thing that count, the last one decides. Did it pass, or was it held good, the thing is done. A step is done
 when each of its things is. For reviews CNT-11 holds in place of this.

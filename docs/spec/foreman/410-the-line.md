@@ -1,7 +1,7 @@
 # The line, and what limits it
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the program does it. Where the program does
-otherwise, the program is wrong until the rule is changed.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it. Where the code does
+otherwise, the code is wrong until the rule is changed.
 
 It covers which jobs wait for their turn, which of them is next, how much of the computer each is counted with, when one is ended for want
 of room, and what is said meanwhile. How a job ends and what ends with it is in [Who is at work, and when something is
@@ -25,7 +25,7 @@ them stand in one line.
 
 | Word | Meaning |
 | --- | --- |
-| **Order** | One `foreman run`: its command, its folder, the piece or wave it is for, and what was said with it. Another one is the **same** if all of these are. |
+| **Order** | One command that foreman was asked to run: what it is, its folder, the piece or wave it is for, and what was said with it. Another one is the **same** if all of these are. |
 | **The line** | All orders for one computer that have not begun, in the order in which foreman there wrote them down. |
 | **Share** | How much memory and how many cores all jobs of foreman on a computer may take together: what the person set, else three quarters of the memory and all cores. |
 | **Count** | The memory and the cores that are set aside for a job from its beginning (LIN-6, LIN-7). |
@@ -64,9 +64,8 @@ a workflow. What agents, workers and other programs do without an order is not i
 job is refused, since it would wait for itself.
 *Why:* only what stands in one line can be kept from running all at once.
 
-**LIN-2** Which job begins is worked out in one place, from all that wait and all that run, and nowhere else in the program. The line is
-gone through from its beginning, by the number that each order was given and by no clock, and the first one that may begin does. Nobody is
-preferred.
+**LIN-2** Which job begins is worked out in one place, from all that wait and all that run, and nowhere else. The line is gone through from
+its beginning, by the number that each order was given and by no clock, and the first one that may begin does. Nobody is preferred.
 *Why:* a clock can be set back. And if somebody is to be preferred one day, or is to have a share of their own, that has to be one rule and
 not ten.
 
@@ -87,7 +86,7 @@ needs no room in cores.
 **LIN-4** A job for which there is no room waits. Until it has waited for the time *going before*, a short job that comes after it may begin
 if there is room for that one; no other may. After that nobody who comes later begins before it does.
 *Why:* a small job need not wait an hour behind a large one. But with each that goes before, the large one waits longer, so this has to end,
-and at a time that anybody can read from a clock. Today it is reckoned from the ends of other jobs, which nobody knows.
+and at a time that anybody can read from a clock. It must not rest on when other jobs will end, for that nobody knows.
 
 **LIN-5** A job **waits for others** when there would be no room for it even if nothing of foreman ran, or if there is a shortage. Such a
 one holds up nobody, however long it has waited: whoever comes later begins as if it were not there. One that lacks only room in the share
@@ -131,8 +130,8 @@ for the last minute of a build, and room that was given away is gone by then.
 
 **LIN-8** What a running job uses is measured and written down while it runs, by whoever runs it, for all to go by. Of a job in a container
 foreman can measure nothing: it is taken to use just its count, to its end, and what was learned of the command around it is not its count.
-*Why:* today the cores of a running job are written down only as it ends. Until then they count as those of other programs, and the next job
-waits ten minutes for a program that does not exist.
+*Why:* if the cores of a running job were written down only as it ends, they would count until then as those of other programs, and the next
+job would wait for a program that does not exist.
 
 ### When one is ended
 
@@ -226,22 +225,21 @@ waiting begins, when whoever waits is let go, and on the state page. The person 
 others use and what is free, each by its name.
 *Why:* who sees 20 GB unused beside a job that waits for 8 has to see that they are kept, and for whom.
 
-**LIN-21** Every number in this part stands in one place in the program, by its name here. Where it is the person's to set, the view and the
+**LIN-21** Every number in this part stands in one place in the code, by its name here. Where it is the person's to set, the view and the
 README say what it is set to and what follows from it.
 *Why:* who wants to change how busy the computer is has to find what to turn.
 
-## What the program cannot do
+## What foreman cannot do
 
 - Keep a job from using more than it was counted with, or from taking all cores. It can only keep others from beginning.
 - See peaks of a few seconds, or what a job in a container uses.
 - Hold up what nobody ordered with foreman: an agent that runs a build by itself takes what it takes.
-- Limit the disk. That is for the watcher of the disk, which is planned.
+- Limit the disk.
 
-## Not built before the architecture
+## Not decided here
 
-LIN-18 lets jobs in several folders run beside each other on another computer, which is new, and LIN-6 lets the settings say what a step
-needs. A budget for a project or for whoever coordinates, and levels of importance, are no part of this. LIN-2 and LIN-3 are made so that
-they can be added: as one more kind of room, and as another order in the one place that decides.
+A watch over the disk, a budget for a project or for whoever coordinates, and levels of importance are no part of this. LIN-2 and LIN-3 are
+made so that the last two can be added: as one more kind of room, and as another order in the one place that decides.
 
 ## Not proven yet
 

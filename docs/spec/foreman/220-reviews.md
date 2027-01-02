@@ -1,8 +1,7 @@
 # Reviews
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it. Where a program does
-otherwise, the program is wrong until the rule is changed. It is a part for adversarial-review, which makes the reviews, and for foreman,
-which goes by them.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it. Where the code does
+otherwise, the code is wrong until the rule is changed.
 
 It covers what a review is, when it is over, what becomes of its findings, and what stays of it. When a review is done for a piece, and how
 long it counts, is in [When a result counts](210-what-counts.md).
@@ -76,16 +75,17 @@ code; and the earlier findings that it is to look at again. It is not told that 
 the code is, nor that somebody else looks at the same. What the person wants it to look at besides, it gets only after its first conclusion.
 *Why:* who knows what others think finds what they found.
 
-**REV-3** A reviewer writes only to its own review: findings, checks, gaps, its conclusion, and what it found of earlier findings. Until its
+**REV-3** A review is made by an agent, a worker or a caller from outside that did not write the code; a chat has one made, and makes none
+itself. A reviewer writes only to its own review: findings, checks, gaps, its conclusion, and what it found of earlier findings. Until its
 look is over it can correct what it wrote, and what stood there before is kept. It settles nothing, closes nothing and ends no review, and
 the tools refuse it that.
-*Why:* today it is only asked not to.
+*Why:* whoever is only asked not to do something does it one day. And a chat knows too much of how the code came about to see it fresh.
 
 ### How it stands
 
 **REV-4** How a review stands is worked out in one place, by the table above, and everybody who shows it or acts on it goes by that. What
 others are given of it are values and not words.
-*Why:* today one that broke off is running, pending, over and failed, depending on who looks, and one that failed is listed as resolved.
+*Why:* where each works it out by itself, one that broke off is running, pending, over or failed, depending on who looks.
 
 **REV-5** A conclusion is never changed by what becomes of the findings. Beside it stands what became of each condition. "Ready after F1"
 with F1 mended is no "ready", and is shown as what it is.
@@ -119,10 +119,10 @@ is open, is for somebody who may (`finding.reserved`), whose own work it is not,
 else for the person. Who takes them is whoever decides on them at that time, also where that is the lead, since no coordinator is switched
 on, or since it has the piece in its own hands (ESC-14). They can always leave it to the person. It decides with the finding and the reason
 in the reviewer's words before it, and gives its own reason. To the person it is put as a decision in the ledger with all of that, and their
-answer binds (WRD-5): it needs a clear yes, and without one, also where the decision was dropped or the ledger is off, the finding stays
-open. Is there no lead, it is for the person. What they decided is kept with the finding. Where two findings are one (REV-10), the mark
-holds for both, and it stays when the finding is looked at again. While it is open, the piece is not joined (ESC-10). Was it joined all the
-same, as in a shell, it is a warning until it is over. A project can keep it for the person alone, by giving `finding.reserved` to no role.
+answer binds (WRD-5): it needs a clear yes, and without one, also where the decision was dropped, the finding stays open. Is there no lead,
+it is for the person. What they decided is kept with the finding. Where two findings are one (REV-10), the mark holds for both, and it stays
+when the finding is looked at again. While it is open, the piece is not joined (ESC-10). Was it joined all the same, as in a shell, it is a
+warning until it is over. A project can keep it for the person alone, by giving `finding.reserved` to no role.
 *Why:* whoever coordinates wants to get on. Where the reviewer thinks that much depends on it, somebody decides who does not.
 
 **REV-9** A review that goes on from others writes what it found to the findings of those, once its look is whole: gone, still there, or
@@ -136,8 +136,8 @@ was mended, that holds, and the answer stands beside it. Else this follows, and 
 | put off, or not right | gone | as it was; that it is still there stands beside it | as it was |
 | open | gone | open | open |
 
-It is for the program to see to that, and not for the reviewer to remember. To whom a finding is shown, it is shown with all looks at it.
-*Why:* today the first review says mended for ever, and the second has the same as a new one, or has it nowhere.
+It is for foreman to see to that, and not for the reviewer to remember. To whom a finding is shown, it is shown with all looks at it.
+*Why:* else the first review says mended for ever, and the second has the same as a new one, or has it nowhere.
 
 **REV-10** Two reviews that do not know of each other can find the same. Whoever may (`finding.not-right`) can say that two findings are
 one, with a reason. From then on they stand alike: open if one of them was open at that moment, else as the one of which something was said
@@ -150,10 +150,9 @@ last; and what is said of one later holds for both. Is that taken back, each goe
 closes it by itself when neither is so and its piece has landed or was dropped, or, where it is for no piece, when nothing was said of it
 for 30 days. Is a finding of a closed one open again, the review is closed no more. An open finding does not go with a piece that lands: it
 is named to whoever coordinates, who mends it, puts it off or calls it not right, as far as it may (REV-17).
-*Why:* 105 of 109 were closed by hand until now. That is work without a decision in it.
+*Why:* to close by hand what has nothing open any more is work without a decision in it.
 
-**REV-12** Reviews of all worktrees of a repository stand in one place, and git does not see them: in the main checkout, and where there is
-none, beside the repository's own files. Where there is no git they stand in the folder that was reviewed. A worktree that goes takes none
+**REV-12** The reviews of a project stand in one place, for all its worktrees, and git does not see them. A worktree that goes takes none
 along.
 *Why:* a finding can outlive the folder in which it was found.
 
@@ -179,7 +178,7 @@ not known. Reviews that were closed before keep of their trials as much as any o
 project can only take away from that. Kept is what each review cost: each agent of it, by model, and what is not known of it.
 *Why:* it is what costs most, and whoever decides on the next one has to see that.
 
-## What the programs cannot do
+## What foreman cannot do
 
 - Keep a reviewer from writing elsewhere with its shell. It is asked not to, and what its copy and the worktree looked like before and after
   is compared.

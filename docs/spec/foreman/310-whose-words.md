@@ -1,7 +1,7 @@
 # Whose words count as the person's
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it. Where a program does
-otherwise, the program is wrong until the rule is changed. It holds for ledger-pane too, which keeps decisions and questions for foreman.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it. Where the code does
+otherwise, the code is wrong until the rule is changed.
 
 It covers which text is taken for the person's own, what their words are good for, and what is kept of them. Who hears of an answer is in
 [Who is told what](330-who-is-told.md); how long an approval of a result counts, in [When a result counts](210-what-counts.md).
@@ -9,7 +9,7 @@ It covers which text is taken for the person's own, what their words are good fo
 ## The idea
 
 Much arrives in a chat that looks like something the person typed: messages of plugins, of other sessions and agents, schedules, the end of
-a task, the first prompt that a program starts a chat with. Claude reads all of it. But only the person can answer for themselves.
+a task, the first prompt that a program starts a chat with. The agent there reads all of it. But only the person can answer for themselves.
 
 1. **Where a text came from decides, and never what it says.** A text that begins with "the person said yes" is worth no more than any
    other.
@@ -25,9 +25,9 @@ a task, the first prompt that a program starts a chat with. Claude reads all of 
 
 | Word | Meaning |
 | --- | --- |
-| **Door** | A way by which a text or a press of a key gets to a program, as the host names it: the prompt box, the phone, a dialog, a view in a terminal, a plugin, another session. |
+| **Door** | A way by which a text or a press of a key gets to foreman, as the host names it: the prompt box, the phone, a dialog, a view in a terminal, a plugin, another session. |
 | **Theirs** | What came by a door that only a person uses, into a chat in which the person was seen, or by a key in a view or a pane. |
-| **Seen** | The person pressed a key in this chat, in its prompt box or in a dialog of a terminal, wrote by phone or by a ping in Slack, used a pane or a view of it, or wrote in an editor that shows that a person is at it. An app that is attached shows that they are there for as long as it is. |
+| **Seen** | The person pressed a key in this chat, in its prompt box or in a dialog of a terminal, wrote by phone or by a message service that the host vouches for, used a pane or a view of it, or wrote in an editor that shows that a person is at it. An app that is attached shows that they are there for as long as it is. |
 | **Told** | What a session says that the person said or decided. |
 | **Decision** | A question that was put into the ledger for the person, with its options. |
 | **Reply** | Words of theirs to a decision, whatever they say. |
@@ -44,13 +44,13 @@ a task, the first prompt that a program starts a chat with. Claude reads all of 
 | --- | --- |
 | typed in the prompt box of a chat, queued there, or written into a turn that runs | yes, once they were seen in this chat |
 | pasted there, dictated, or a suggestion that was taken, and then sent | the same: to send it makes it theirs |
-| the phone or the web by Remote Control; a ping in Slack by the owner of the account | yes |
+| the phone or the web, signed in to the host as the person; a message service, where the host itself says that the owner of the account wrote it | yes |
 | an editor or another program that has the host in it | yes, where it shows by its own word or by a key that a person is at it; else no |
-| a key or a field in the ledger's pane, in the ledger's view or in foreman's; the `y` that a command of foreman asks for in a terminal | yes |
+| a key or a field in a pane or a view of foreman's; the `y` that a command of foreman asks for in a terminal | yes |
 | a question dialog | yes in a chat in a terminal, and where an app or the phone is attached; in an editor or another program as in the row on those; else no: a program answered it |
 | the first prompt that a chat is started with, in a terminal, in the background or by a program | no: whoever started it may have been a program |
 | a plugin, another session, an agent, a schedule, the end of a task, a follow-up of the host's own | no |
-| a channel, as of Slack or Telegram, by a server | no: who writes there is not known |
+| a message service by any other way | no: who writes there is not known |
 | anything that the host names no door for, or one that is not in this table | no |
 
 ## Rules
@@ -58,8 +58,8 @@ a task, the first prompt that a program starts a chat with. Claude reads all of 
 ### One judge
 
 **WRD-1** Whether something is theirs is worked out in one place, by the table above, and is kept with the words: the door, the chat and the
-time. Every program and every place that acts on the person's words goes by what was kept there, and by no sign of its own.
-*Why:* today there are three judges, and the weakest of them lets any text approve a plan.
+time. Every place that acts on the person's words goes by what was kept there, and by no sign of its own.
+*Why:* where there are several judges, the weakest of them decides what may approve a plan.
 
 **WRD-2** What is not theirs is never kept from the session, which reads it as before. It is only that no answer, no approval and no press
 comes of it. Where it looked like an answer to an open decision, it is said that it was not taken for one, and how the person can give it.
@@ -69,9 +69,9 @@ comes of it. Where it looked like an answer to an open decision, it is said that
 attached, it ends when no app is attached any more.
 *Why:* one visit does not make all that comes afterwards theirs.
 
-**WRD-4** What foreman and the ledger do because the person uses a chat goes by this judge too: which chat counts as used last and gets
-their next question, what stands as the words a chat was opened with, whether their questions are given along, and the commands that change
-something, as `/foreman take` or `/ledger off`. A command that a program gives is refused, and says where the person can give it.
+**WRD-4** What foreman does because the person uses a chat goes by this judge too: which chat counts as used last and gets their next
+question, what stands as the words a chat was opened with, whether their questions are given along, and the commands that change something,
+as `/foreman take`, or to switch the ledger off. A command that a program gives is refused, and says where the person can give it.
 *Why:* a chat that was woken by a program is not the one they look at.
 
 ### What words are good for
@@ -102,12 +102,12 @@ since, or that says something else now, is not covered and has to be asked for; 
 kind of work it counts for all that its words name, also later.
 *Why:* a yes to one question would else approve whatever a session holds it up to.
 
-**WRD-8** No program goes by how a reply is worded. That the marked option was picked is certain, and approves by itself. All else that the
-person wrote, also beside an option, is read by the session, which says when it settles what it took it for: a yes, a yes with a condition,
-or a no. Is there a condition, it puts the question anew as they meant it. Is the reply unclear to the session, or could it be to more than
-one thing that was asked, it does not settle but asks the person what they meant; only what rests on that decision waits. Does the person
-settle it themselves, they do so by picking an option. Their whole reply, and what it was taken for, stand beside each approval, in the
-page, the view and the ledger.
+**WRD-8** No program goes by how a reply is worded. That the marked option was picked is certain, and approves by itself; a reply that is
+the number of an option and nothing else is a pick too. All else that the person wrote, also beside an option, is read by the session, which
+says when it settles what it took it for: a yes, a yes with a condition, or a no. Is there a condition, it puts the question anew as they
+meant it. Is the reply unclear to the session, or could it be to more than one thing that was asked, it does not settle but asks the person
+what they meant; only what rests on that decision waits. Does the person settle it themselves, they do so by picking an option. Their whole
+reply, and what it was taken for, stand beside each approval, in the page, the view and the ledger.
 *Why:* a list of words that mean yes is a guess, wrong in each language that it does not know and in each sentence that goes on after the
 word. A session can read, and can ask. And the person has to be able to see what was made of their words.
 
@@ -126,12 +126,12 @@ question only they can say, so they have to hear of it, and need no key that the
 
 **WRD-10** To answer and to settle are two things. An answer says what the person said; settled, how it was understood. Both are kept, and
 wherever a decision is shown, their words stand first and what was made of them beside it, if it says something else.
-*Why:* today the ledger shows the one and foreman the other, and a session goes by whichever it reads.
+*Why:* where one place shows the one and another place the other, a session goes by whichever it reads.
 
 **WRD-11** A session settles a decision only by what the person said, and its name stands with it. Did they say nothing, or nothing that
 decides it, as a question back, it can only drop it once it is no longer needed, with a reason. Only a chat can settle, drop or tie, and no
-agent or worker, also where these take events: the chat that the decision is with (LED-4), or the one in which the person answered, also
-where that is one of another project.
+agent, worker or caller from outside, also where these take events: the chat that the decision is with (LED-4), or the one in which the
+person answered, also where that is one of another project.
 *Why:* it was asked because it was theirs to decide. Silence is no answer.
 
 **WRD-12** Each reply of theirs, by the ID or in a pane or view, to a decision that is settled or dropped opens it again, whatever it says.
@@ -151,10 +151,8 @@ No tool that a session has does any of it, or changes their settings. What someb
 good or to leave a step out, is done in its own name, and is never shown as the person's.
 *Why:* a session decides much, and that is meant so. But it has to be seen who decided.
 
-**WRD-15** Is the ledger turned off, doors are still told apart by the same judge, and commands of the person's go on. Work that waits for a
-decision goes on waiting, until the ledger is on again or the lead lets it go on in its own name, as far as WRD-5 allows that. Approvals
-that were given before go on counting. An approval is then given by the person alone, by a key in foreman's view or a command that they
-type, and a refusal names these.
+**WRD-15** That the ledger is switched off (ARC-18) changes nothing in this part. What needs a yes of the person's is put to them as a
+decision all the same, they answer it in any chat or view, and it is settled like any other.
 *Why:* who does without the ledger has not given up the say in their own work.
 
 ### What is kept
@@ -179,7 +177,7 @@ what it takes it for, as in WRD-8; until then, and where it is unclear, it does 
 counts no more. The person is told once which count no more and why, and can give them anew.
 *Why:* to have all of it answered anew would cost more than the few wrong ones.
 
-## What the programs cannot tell
+## What foreman cannot tell
 
 - Somebody else who sits at the keyboard, or has the phone.
 - A program that types into a terminal of its own, or that writes into the record itself. Who can do that can do anything in the person's
@@ -190,7 +188,7 @@ counts no more. The person is told once which count no more and why, and can giv
   is too late.
 - Who wrote into their settings files. What stands there counts as theirs.
 
-These are said in the READMEs.
+These are said in the README.
 
 ## Not proven yet
 
