@@ -26,13 +26,14 @@ part of the project for good. So the two are kept apart, and point to each other
 | **Under, above** | A ticket can stand under one other. What stands under it is a part of it. |
 | **Group** | A ticket with others under it, whatever a project calls it, as an epic or a milestone. |
 | **Plan** | A group with none above it that was named as a plan. It can be approved (WRD-7). |
-| **Waits for** | It cannot begin until that is over: another ticket, a decision, a time, or a release. |
+| **Waits for** | It cannot begin until that is there: another ticket, a decision, a time, or a release. |
 | **Release** | A name, and the tickets that are to go out under it. |
 | **Keeper** | Whoever holds the tickets of a project: foreman, or a tracker. |
 | **Tracker** | A program outside foreman that holds tickets, as beads, GitHub or Jira. |
-| **Outside ticket** | One that a tracker holds while foreman is the keeper, and that one of ours is linked to. |
+| **Ours** | The tickets that the keeper holds, whoever that is. |
+| **Outside ticket** | One in a tracker that is not the keeper, as an issue of GitHub beside tickets in beads. |
 | **Archive** | The whole of some tickets in one text, from which they can be brought back. |
-| **Stub** | What stays here of a ticket that was archived: its ID, title, tags, where it stood, how it ended, its links, and where the archive is. |
+| **Stub** | What stays here of a ticket that was archived: its ID, names, title, tags, what it stood under, how it ended, its links, where the archive is and its sum, and all that could not go along. |
 
 ## What a ticket has
 
@@ -58,22 +59,24 @@ The first line that fits decides:
 
 | It is | When |
 | --- | --- |
-| **dropped** | somebody who may said so, with a reason, or that it is a double or that another takes its place; or the one above it was dropped |
-| **done** | it was said to be done (TKT-5), or a landing showed it |
+| **not known** | its keeper cannot be asked, or has no such ticket. Beside it stands how it stood when it was last asked, and when that was |
+| **dropped** | somebody who may said so, with a reason, or that it is a double or that another takes its place |
+| **done** | TKT-5 says so |
 | **held** | somebody who may said that it is not to begin, with a reason, or until when |
-| **waiting** | something that it waits for, or that one above it waits for, is not over |
+| **waiting** | something that it waits for, or that one above it waits for, is not there yet: a ticket that is not done, a decision that is not settled, a time that has not come, a release that is not out |
 | **under way** | a piece for it has begun, or somebody said that they began; of a group: one under it is under way or done |
 | **ready** | none of these |
-| **not known** | its keeper cannot be asked. Beside it stands how it stood when it was last asked, and when that was |
 
-*Over* is what is done or dropped. All others are *open*.
+*Over* is what is done or dropped. What is not known is neither over nor open, and nothing is begun by it. All others are *open*.
 
 ## Rules
 
 ### One kind of thing
 
-**TKT-1** Everything that is to be done is a ticket, also what was put off from a review, what somebody still owes, and a row of a plan.
-There is no second list of work beside them.
+**TKT-1** Everything that is to be done is a ticket, also what was put off from a review, work that is still owed, and a row of a plan.
+There is no second list of work beside them. A follow-up (`note.keep`) only reminds a session at some time; where it is about work, it names
+the ticket. What an older foreman kept goes on: a row of a plan is a ticket, with those under it that it named, and a ticket that was
+recorded in the ledger is one of the keeper's or an outside one.
 *Why:* two lists of the same work have to be held alike by hand, and one of them is wrong soon.
 
 **TKT-2** What a ticket can have is the table above. To add to it is a change of this part. What a project wants besides, it says with tags,
@@ -81,17 +84,21 @@ and foreman searches and groups by them, and draws nothing else from them.
 *Why:* each program for tickets grew until nobody could see through it. Each field was good for somebody.
 
 **TKT-3** A ticket stands under one other at most. Nothing waits for itself, by whatever way round, and nothing waits for what it stands
-under or for what stands under it. What would make it so is refused, and the circle is named. To wait for a group is to wait until all of it
-is over.
-*Why:* a circle stands still for ever, and nobody finds it by looking at one ticket.
+under or for what stands under it. What would make it so is refused, and the circle is named. Was something dropped that a ticket waits for,
+it goes on waiting: for the one that took its place, if there is one, and else until somebody who may takes that off; for a decision WRD-5
+says who may. Whoever coordinates is told.
+*Why:* a circle stands still for ever, and nobody finds it by looking at one ticket. And what was dropped was not done.
 
 **TKT-4** How a ticket stands is worked out in one place, by the table above, whenever somebody asks (ARC-6). What could begin now, and in
 which order, follows from it: what is ready, the more urgent first, and then by its place in the plan.
 *Why:* "blocked" that somebody set by hand stays when its reason is gone.
 
-**TKT-5** A ticket is done when a piece for it has landed and whoever began that piece said that it covers all of it; or when somebody who
-may (`plan.progress`) says so, and by what it can be seen. A group is done by itself once it was said that nothing more comes under it, and
-all that stands there is over. It can be opened again, with a reason. None is ever done by its age, nor since it was not found.
+**TKT-5** A ticket is done once both are so: all that stands under it is over; and a piece for it has landed of which it was said that it
+covers all of it, or somebody who may (`plan.progress`) said that nothing more is to be done, and by what that can be seen. Is all under a
+group over and nobody said that, the lead is asked once whether more comes, and is woken for it if something waits for that group. To drop a
+group drops all that is open under it, each with an entry of its own; what is done there stays done, and it is refused while a piece works
+on one of them, which is named. What is over can be opened again, with a reason, and with it what it stands under. None is ever over by its
+age, nor since it was not found.
 *Why:* a piece often does half of it. And a group that is done whenever it is empty for a moment is done too early.
 
 **TKT-6** Each change of a ticket is an entry of its own, which names who, by which role, when, and what stood there before. What a ticket
@@ -124,54 +131,66 @@ is written to the ticket as a note, with the person's words as they wrote them, 
 *Why:* what was asked is soon forgotten, and may be. Why the work looks as it does may not.
 
 **TKT-12** A release names its tickets. What one of them waits for, and what is in another release or in none, is shown with it, and nobody
-puts it in by themselves. Once the person closed the list, it is changed only by their yes, which binds (WRD-5), but for a fault that was
-mended on the way; that one is named. foreman publishes nothing by itself (ARC-12).
+puts it in by themselves. Once the person closed the list, it is changed only by their yes, which binds (WRD-5). A fault that was mended on
+the way and is not in the list is named beside it, before the release is begun and with what is said of it afterwards. foreman publishes
+nothing by itself (ARC-12).
 *Why:* who says "release 1.0" means the list that they saw.
 
 ### Who keeps them
 
-**TKT-13** The tickets of a project have one keeper, which the person chooses: foreman, if nothing is said, or a tracker. Everything else in
-foreman asks this module and knows no keeper by name; what is special to a tracker stands behind one boundary, as for a host (HST-1 to
-HST-3). What the keeper cannot do is said, where the keeper is chosen and with each ticket that it concerns:
+**TKT-13** The tickets of a project have one keeper, which the person chooses: foreman or a tracker. Did they choose none, it is the tracker
+in which the project has tickets already, and foreman where there is none. Are there several, the person is asked, and until they have
+answered each goes on holding its own, which is a warning. Everything else in foreman asks this module and knows no keeper by name; what is
+special to a tracker stands behind one boundary, as for a host (HST-1 to HST-3). What the keeper cannot do is said, where the keeper is
+chosen and with each ticket that it concerns:
 
 | If the keeper cannot | This holds |
 | --- | --- |
 | say who changed something, or refuse it to a role | CAP holds for what goes through foreman; what somebody did there by another way stands as by the tracker |
 | keep each change (TKT-6) | what foreman did or saw is kept here; the rest is not known |
-| hold a part of what a ticket has | foreman keeps that part, and names it as its own |
+| hold a part of what a ticket has, or a plan, its order and its releases | foreman keeps that part, and names it as its own |
 | make many at once (TKT-9) | foreman makes them one by one, names those that are missing if it breaks off, and goes on from there |
 | give out its tickets whole | it can be a keeper, and nothing can be archived or moved from it by foreman |
 
 *Why:* who works with a tracker today should have all of foreman, as far as it goes. But two who both hold that they have the truth never
 agree for long.
 
-**TKT-14** What a keeper says of a ticket holds, and nothing else does; its words for what is over stand in its settings. Shown with it is
-when it was last asked. Each ticket that is shown is asked for, also one that is over. One that is missing from a list is asked for by
-itself. Does the keeper not answer, it is not known, with its last answer beside it. What a session did in a shell is no more than a hint to
-ask.
+**TKT-14** Whether a ticket is over, its tracker says, and nobody else: for ours where a tracker is the keeper, and for each outside one.
+Its words for that stand in its settings; that something is blocked, set there by hand, counts as *held*. How an open one stands is worked
+out by the table, from what the tracker holds. Does a landing or TKT-5 say of one that it is done, foreman writes that to the keeper. As
+long as the two do not agree, as where that failed or a group was closed there over open tickets, the tracker's word holds, what speaks
+against it stands beside it, and it is a warning.
+
+Shown with each is when its tracker was last asked. It is asked for each one that is shown, also if it is over, and for one that is missing
+from a list by itself. What a session did in a shell is no more than a hint to ask. Says the tracker that there is no such ticket, that is a
+warning until somebody who may has dropped it here. Can a tracker not be asked at all, what the person or a session last reported holds, as
+reported.
 *Why:* if a ticket were over since one answer does not name it, one look into the wrong database would end them all.
 
 ### Tickets outside
 
-**TKT-15** A ticket of ours can be linked to outside ones, and an outside one to several of ours. If nothing else is set, many of ours hang
-on one outside ticket; a project can have each of ours be one of its own there, or a part of a larger one. Each of the two says how its own
-side stands, and neither ends the other. Is the outside one over and one of ours on it still open, or the other way round, whoever
-coordinates is told, and it is a warning until somebody brought the two together or said that it is to be so.
+**TKT-15** An outside ticket can be named by itself, take a place in the plan and be waited for; it then stands as its tracker says. A
+ticket of ours can be linked to outside ones, and an outside one to several of ours. If nothing else is set, many of ours hang on one
+outside ticket; a project can have each of ours be one of its own there, or a part of a larger one. Each of the two says how its own side
+stands, and neither ends the other. Is the outside one over and one of ours on it still open, or the other way round, the lead is told, and
+it is a warning until somebody brought the two together or said that it is to be so.
 *Why:* a small step of an agent is of no use to a team that looks at its own list. And who closes something there knows only what they see
 there.
 
-**TKT-16** What foreman writes to a tracker is read by others. It writes there only once the person has said yes for that project, that
-tracker and that kind of text (WRD-7, ARC-12), and they see before what it will look like. What the person wrote in the ledger, addresses,
-sign-ins and paths of this computer do not go along, and it is said that they were left out; words of theirs go only where they say so. What
-foreman wrote there bears the IDs of our tickets, and it changes nothing there that it did not write, but for what the person allowed by
-name.
+**TKT-16** What foreman writes to an outside ticket is read by others. It writes there only once the person has said yes for that project,
+that tracker and that kind of text (WRD-7, ARC-12), and they see before what it will look like. What the person wrote in the ledger,
+addresses, sign-ins and paths of this computer do not go along, and it is said that they were left out; words of theirs go only where they
+say so. What foreman wrote there bears the IDs of our tickets, and it changes nothing there that it did not write, but for what the person
+allowed by name. Where a tracker is the keeper, to choose it is that yes, and foreman changes the tickets there as they have to be; but the
+person's words, addresses, sign-ins and paths stay here, as a part that foreman keeps (TKT-13).
 *Why:* what was once public stays so.
 
 ### Out and in again
 
 **TKT-17** There is one form for tickets that leave foreman: as a file, as an archive in an outside ticket, or to another computer. It holds
-all that the tickets have, with their entries, says by which version it was made, and has a sum by which it can be seen whether it is still
-as it was written. A person can read it. Each later foreman can read each earlier form.
+all that the tickets have, with their entries, says by which version it was made, and names what had to be left out of it (TKT-16). Of what
+was written foreman keeps a sum, here and not only there, by which it can be seen whether it is still the same. A person can read it. Each
+later foreman can read each earlier form.
 *Why:* an archive that nobody can open in three years was a deletion.
 
 **TKT-18** What is over can be archived once the person has said where to, and after what time; 90 days if they name none. It goes only if
@@ -179,13 +198,14 @@ nothing that is open rests on it, and a group only as a whole. What goes, when, 
 *Why:* what is done is rarely read, and holds up each search. But nobody should have to find out afterwards that it is gone.
 
 **TKT-19** To archive is done in this order: it is written, read back from where it was written to, and compared; only then is it taken away
-here. Is anything missing or different, all stays here, and that is said. A stub stays for good.
+here. Is anything missing or different, all stays here, and that is said. What had to be left out is never taken away here: it stays with
+the stub, and the stub stays for good.
 *Why:* between "sent" and "is there" lies all that can go wrong. And a link that leads nowhere is hidden work.
 
 **TKT-20** What was archived can be brought back, one ticket or a whole archive, under the same IDs. Is it there already, the entries of
-both are put together, and none is written over. What comes in is a text of others (TLD-15): it approves nothing, also where it names words
-as the person's. Does the sum not fit, foreman shows where it differs from the stub and what it cannot tell, and brings it in only if the
-person wants it so.
+both are put together, and none is written over; what stayed with the stub is joined to it again. The time after which it is archived runs
+anew from that day. What comes in is a text of others (TLD-15): it approves nothing, also where it names words as the person's. Does the sum
+not fit, foreman shows where it differs from the stub and what it cannot tell, and brings it in only if the person wants it so.
 *Why:* others can write where the archive lies.
 
 ### From one keeper to another
@@ -199,10 +219,12 @@ person wants it so.
 | **compare** | each ticket is compared with the old one: what it says, what it stands under, what it waits for, how it stands. What differs is listed, and not only counted |
 | **switch** | the new keeper holds from now on. This is refused while something differs that the person has not said yes to |
 
-The old tracker is not changed by any of this, and nothing in it is deleted. *Bring over* can be done again as often as one likes: what was
+The old keeper is not changed by any of this, and nothing in it is deleted. *Bring over* can be done again as often as one likes: what was
 brought over before is not made twice, and what changed there since is taken in. Is something changed there after the switch, that is a
-warning. Until the person says that the old one is no longer needed, they can switch back, and what was done meanwhile is named.
-*Why:* nobody gives the work of a year to a program that says "done". They want to see that it is all there, and to have a way back.
+warning. The way back is the same one in the other direction, with all four steps, so that what was made and done meanwhile comes along;
+what was brought over from there is known by its old ID, and only what changed is written.
+*Why:* nobody gives the work of a year to a program that says "done". They want to see that it is all there, and to have a way back on which
+nothing is lost either.
 
 **TKT-22** What has no place in the table goes along as a note that names the field that it was in. What cannot be taken along at all, as
 what the old tracker does not give out, is listed before. People are taken over by their name, without their address.
