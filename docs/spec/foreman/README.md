@@ -1,7 +1,8 @@
 # foreman's specification
 
-What must always hold in foreman, ledger-pane and adversarial-review. Each rule has a name, such as LED-5, and says why. Where a program
-does otherwise, the program is wrong until the rule is changed.
+What must always hold in foreman, the platform with all its modules, such as the ledger, the reviews and the line. In which programs and
+plugins it is delivered is not said here (ARC-14). Each rule has a name, such as LED-5, and says why. Where the code does otherwise, the
+code is wrong until the rule is changed.
 
 Read in this order. Each part begins with its idea in a few sentences, and the rules follow from that.
 

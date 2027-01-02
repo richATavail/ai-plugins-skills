@@ -1,6 +1,6 @@
 # Roles, places and shifts
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it.
 
 It covers what a role is, who may take one, how many at once, and how they come and go. The capabilities themselves are in
 [Capabilities](030-capabilities.md), what happens with events in [Deciding on events](040-deciding-on-events.md), and what is written to a
@@ -49,7 +49,7 @@ A project can give both to one role, share each out among several, or to none. W
 | | What | If it is not set |
 | --- | --- | --- |
 | **capabilities** | single ones, or groups, each with where it holds | none but those of everybody |
-| **taken by** | a chat that clocks in; an agent or a worker of a certain type; one that foreman starts for an event; or a caller from outside with a key (HST-6) | an agent or a worker that is started with it |
+| **taken by** | a chat that clocks in; an agent or a worker of a certain type; one that foreman starts for an event; one that is started for a review; or a caller from outside with a key (HST-6) | an agent or a worker that is started with it |
 | **places** | how many may hold it at once: a number for the general place, and one for each area by itself; the sum is shown | any number in the general place, and one in each area |
 | **areas** | the parts of the project for which it has places of their own | none: all its places are general |
 | **host, model, effort** | for those that foreman starts ([050](050-hosts.md)) | what is usual there |
@@ -67,9 +67,11 @@ These are an example that works at once. Each can be changed, renamed, left out,
 | **coder** | to build what needs judgment, and to mend what was found | an agent or a worker | any number |
 | **basic coder** | to build what a brief leaves no choice in | an agent or a worker | any number |
 | **review lead** | to have a piece reviewed | an agent or a worker | any number |
+| **reviewer** | to look at code that it did not write | an agent or a worker that is started for a review | any number |
 | **releaser** | to prepare a release, without publishing it | an agent or a worker | any number |
 
-Who makes a review is no role to choose: adversarial-review gives a reviewer what a reviewer may do, for just that review (REV-3).
+A reviewer is a role like the others, and a project can have several, as one that looks at safety alone. But no reviewer can be given more
+than a review needs (CAP-4, REV-3).
 
 "Any number" means that foreman does not count; the line still decides when their jobs run ([410](410-the-line.md)).
 
@@ -87,7 +89,7 @@ Who makes a review is no role to choose: adversarial-review gives a reviewer wha
 
 ### What a role is
 
-**ROL-1** A role is known by its capabilities alone. No rule of this specification, and no line of a program, goes by what a role is called,
+**ROL-1** A role is known by its capabilities alone. No rule of this specification, and no line of the code, goes by what a role is called,
 and a check in the build looks for that. All that foreman does with the roles that come along, it does with any other that has the same
 capabilities.
 *Why:* roles are a tool for the one who uses them. What only works under the name "lead" would be a rule that nobody can see or change.
@@ -171,8 +173,9 @@ results good, or join.
 ### Agents and workers
 
 **ROL-13** An agent or a worker has the role, or the roles, that the settings name for its type, if whoever started it may start those
-(`role.start`); foreman may, for a step of a workflow and for an event. What is not covered by that it does not have, and that is shown. It
-cannot change its role. Nobody starts somebody in a role that is taken by a chat. What a chat starts is not in the chat's role.
+(`role.start`, and for a reviewer `review.start`); foreman may, for a step of a workflow and for an event. What is not covered by that it
+does not have, and that is shown. It cannot change its role. Nobody starts somebody in a role that is taken by a chat. What a chat starts is
+not in the chat's role.
 *Why:* whoever starts somebody in a stronger role and tells them what to decide would have decided it themselves.
 
 **ROL-14** If all places of its role are held, a worker waits for one, in the order in which they were asked for, and it is shown what it

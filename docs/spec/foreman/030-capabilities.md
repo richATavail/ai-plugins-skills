@@ -1,27 +1,27 @@
 # Capabilities: what can be done, and who may do it
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it.
 
-It covers which actions of foreman, ledger-pane and adversarial-review there are, how they are put together for a role, and what happens
-where one is missing. Who holds a role is in [Roles, places and shifts](020-roles-and-places.md).
+It covers which actions there are in foreman, how they are put together for a role, and what happens where one is missing. Who holds a role
+is in [Roles, places and shifts](020-roles-and-places.md).
 
 ## The idea
 
-All that can be done through one of the three programs is a list of actions. Each has one name, which is the same for a tool, a command in a
-shell, and whatever calls it from outside; the public ones are foreman's [public API](060-the-public-api.md). A **capability** is the right
-to one action, or to a few that are only of use together, as to begin a job, to wait for it and to stop it.
+All that can be done through foreman is a list of actions. Each has one name, which is the same for a tool, a command in a shell, and
+whatever calls it from outside; the public ones are foreman's [public API](060-the-public-api.md). A **capability** is the right to one
+action, or to a few that are only of use together, as to begin a job, to wait for it and to stop it.
 
 Capabilities that belong together are a **group**, and a role is made of groups and single capabilities. A role for a small model is made by
 giving it little, and not by asking it to hold back.
 
-What these programs do not do themselves, as to change a file or to type a command into a shell, they cannot refuse. There only the tools
-and permissions of the host set limits ([050](050-hosts.md)). This is said wherever it matters.
+What foreman does not do itself, as to change a file or to type a command into a shell, it cannot refuse. There only the tools and
+permissions of the host set limits ([050](050-hosts.md)). This is said wherever it matters.
 
 ## Words
 
 | Word | Meaning |
 | --- | --- |
-| **Capability** | The right to one kind of action of one of the three programs, with where it holds. |
+| **Capability** | The right to one kind of action, with where it holds. |
 | **Group** | A name for several capabilities. |
 | **Where** | How far a capability reaches: **own**, **area** or **project**. |
 | **Own** | The piece that somebody works on by their task, and what they began, wrote or asked for themselves, also a review for no piece that they had made. |
@@ -33,7 +33,7 @@ and permissions of the host set limits ([050](050-hosts.md)). This is said where
 
 | Group | Capability | It allows |
 | --- | --- | --- |
-| **look** | `look` | to read everything of the project that the three programs keep: the state page, pieces, results, notes, jobs, the plan, what runs, the ledger, the reviews, the settings |
+| **look** | `look` | to read everything of the project that foreman keeps: the state page, pieces, results, notes, jobs, the plan, what runs, the ledger, the reviews, the settings |
 | | `look.given` | to read only what one was given for the task at hand |
 | **note** | `note.keep` | to write notes, follow-ups, points for a pull request, and why something landed without a check |
 | | `note.ticket` | to record a ticket in the ledger, and to say in which topic one's session is |
@@ -88,19 +88,18 @@ or bring them in; to end an instruction of theirs; and all that is about more th
 | **coordinator** | look, note, run, steer but for `piece.drop`, `piece.bounds` and `role.start`; `event.take`; `review.start`; `finding.put-off` for low ones that are no condition; `piece.join`, `review.close` | the project |
 | **architect**, **coder**, **basic coder**, **releaser** | look, note, run | own |
 | **review lead** | look, note, run, review | own |
+| **reviewer** | `look.given`, `finding.write`, and `job.run` in its copy of the code | the review that it makes |
 | a **chat** without a role | look, note, run, review, context; `piece.begin`, `piece.go`, `worker.start`; `role.start` for the same as the lead; `decision.settle`; and for a review for no piece that it had made, `finding.put-off`, `finding.not-right`, `review.close` | own |
 | an **agent or worker** without a role | look, note, run; and review, if foreman started it for a step that is a review | own |
 
-Everybody who has `look` can look at the whole project: "own" holds for what changes something. What a reviewer has is fixed by
-adversarial-review: `look.given`, finding, `job.run` in its copy, and nothing else.
+Everybody who has `look` can look at the whole project: "own" holds for what changes something.
 
 ## Rules
 
 ### The list
 
-**CAP-1** Each action of the three programs belongs to one capability of this list, or is the person's, but for what a key allows by itself
-(CAP-7). Where a program is built with an action that is in neither, the build fails. The list stands in one place in the code, and the
-table here is held against it.
+**CAP-1** Each action of foreman belongs to one capability of this list, or is the person's, but for what a key allows by itself (CAP-7). An
+action that is in neither fails the build. The list stands in one place in the code, and the table here is held against it.
 *Why:* what nobody sorted would else be open to all, or to none, and nobody would know which.
 
 **CAP-2** Groups and roles only add. None takes something away, and there is no order in which they have to be read. Everybody can make
@@ -125,6 +124,7 @@ for somebody, it stands here too:
 | `piece.go`, and `worker.start` to tell the doer of the last step to go on, after a step failed for the second time | everybody but the lead (STP-1) |
 | `rule.write` | everybody but the lead (ESC-12) |
 | `decision.settle` | each agent and worker (WRD-11) |
+| everything but `look.given`, `finding.write`, and `job.run` in its copy | an agent or a worker that makes a review, whatever other roles it has (REV-3) |
 
 Whether the thing itself allows an action just then, as a worker that is over and cannot be stopped, is another question, and is answered by
 the part on that thing. Of whose work something is, what foreman saw of who changed the code decides; it goes by the chat, and not by its
@@ -144,7 +144,7 @@ request to that role in the same call, with a reason. It is then a request to th
 somebody there does it. If no role has it, it is a decision for the person.
 *Why:* a small model that only hears "no" tries something else. One that hears who can do it asks there.
 
-**CAP-7** Whether somebody may do something is worked out in one place, from the shift that asks. Who asks is found out by the program, and
+**CAP-7** Whether somebody may do something is worked out in one place, from the shift that asks. Who asks is found out by foreman, and
 never taken from what the one who asks says:
 
 | Found out | It may do |
@@ -158,11 +158,12 @@ never taken from what the one who asks says:
 *Why:* who says "I am the lead" would be the lead. And a program that cut itself loose from an agent looks just like the person's own
 terminal, so that must not open more.
 
-**CAP-8** If foreman is not installed or the person turned it off, there are no roles, and ledger-pane and adversarial-review go by rules of
-their own: what is the person's stays theirs, a reviewer settles nothing (REV-3), a session puts off or rejects no finding on code that it
-wrote (REV-8), and a reserved one is for the person alone (REV-17). All else is open to each session of the project. If foreman is there and
-cannot be asked just then, that is "not known", and CAP-7 holds.
-*Why:* what protects the person's word, and the second pair of eyes, must not hang on a third program.
+**CAP-8** Nobody has to set up roles or clock in. A chat without a role can use the ledger, have reviews made and run jobs, as far as the
+table above says, and what is the person's and CAP-4 hold there as anywhere. If the person switched foreman off for a project, no session
+there can do any action of it, and foreman begins and says nothing there by itself; what it kept stays, and the person sees in its view what
+is open. That foreman cannot be asked just then is another thing: that is "not known", and CAP-7 holds.
+*Why:* somebody who only wants to keep their decisions, or to have a change looked at, should not have to learn the rest first. But what
+protects their word, and the second pair of eyes, is there for them too.
 
 ### Who gives them
 
@@ -207,7 +208,7 @@ start others. If a role is meant to do little and its type has a free shell, thi
 
 | How | Rules |
 | --- | --- |
-| **Refused** | CAP-1 to 12: by the three programs, for their own actions |
+| **Refused** | CAP-1 to 12: by foreman, for its own actions |
 | **Seen** | a merge, a rewritten history or a deleted branch that foreman did not hear of (INT-9); CAP-13 and 14 are shown |
 | **Told** | that somebody wrote code in a shell (CAP-4); everything else in the shell and in files; the host's own permissions are the lock there, if the person sets them. Who wrote into the person's own files nobody can tell |
 

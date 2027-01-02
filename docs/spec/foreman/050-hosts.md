@@ -1,6 +1,6 @@
 # Hosts: where agents live
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it.
 
 It covers what foreman needs of the programs that agents live in, what is special to each of them, and what holds where one cannot do
 something.
@@ -28,7 +28,7 @@ are made for any host: they say what foreman has to know, and not how Claude Cod
 | Ability | Needed for | Where the host cannot |
 | --- | --- | --- |
 | to say who asks: which chat, which agent, which worker | capabilities, and who did something (CAP-7, ROL-2) | the less that is known, the less is allowed |
-| to say by which way words came | whose words count (WRD-1) | nothing from there counts as the person's. They answer in foreman's view or in the ledger's |
+| to say by which way words came | whose words count (WRD-1) | nothing from there counts as the person's. They answer in foreman's view |
 | to say that an agent or a worker began, goes on, waits, and ended, and how | who is at work (END) | its process and its last word decide; else *not known* |
 | to start, to tell something, to end an agent or a worker | workflows, events (ESC-6) | no step is given to that host by foreman; somebody can begin one by hand |
 | to refuse to have one started | the number of places (ROL-14) | one too many is seen, and not prevented |
@@ -45,14 +45,14 @@ matters to the person.
 
 ## Rules
 
-**HST-1** No rule and no definition of another part, and no other module of the programs, knows a host by name; a check in the build looks
-for that. What is a fact of one host, as the name of a file, a state or a command, stands in its part. Only where a part says what was tried
-or is not proven yet, it names the host and its version. Where `/clear` or `/foreman on` stands in a rule, the way in which the host at hand
+**HST-1** No rule and no definition of another part, and no other code of foreman, knows a host by name; a check in the build looks for
+that. What is a fact of one host, as the name of a file, a state or a command, stands in its part. Only where a part says what was tried or
+is not proven yet, it names the host and its version. Where `/clear` or `/foreman on` stands in a rule, the way in which the host at hand
 does the same is meant.
 *Why:* what is known in forty places is changed in thirty-nine. And a second host would mean to write half of it anew.
 
 **HST-2** A host's part says for each ability whether the host has it, and since which version. Where it does not, or where it cannot be
-found out, what the table says holds. No other module works around a missing ability by itself.
+found out, what the table says holds. No other code works around a missing ability by itself.
 *Why:* a guess that replaces a missing sign looks like a sign afterwards.
 
 **HST-3** What a host says is turned into the words of this specification at the boundary: begun, at work, waits, over and how. What it says

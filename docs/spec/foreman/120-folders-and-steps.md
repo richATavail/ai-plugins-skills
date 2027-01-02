@@ -48,10 +48,10 @@ first line that fits decides:
 | 1 | its doer was stopped by the person or a session | **stopped** | the workflow stops |
 | 2 | a usage limit ended its doer | **stopped** by the limit | another try by itself, once the limit starts anew |
 | 3 | its doer never began | **never began** | another try by itself, once; then the workflow stops |
-| 4 | it is a review, and adversarial-review has findings of this or an earlier review of the piece that nobody has judged | **failed** | STP-2 |
+| 4 | it is a review, and there are findings of this or an earlier review of the piece that nobody has judged | **failed** | STP-2 |
 | 5 | its doer said `failed`, or its command ended by itself with an error | **failed** | STP-2 |
 | 6 | a job that it let go of ended after its last word, and not as passed | **not known** | the workflow stops |
-| 7 | it is a review, and adversarial-review recorded one that was begun in this try, looked at the piece's own change as the try found it, is finished, and came to the conclusion that the change is ready, or is ready now that its findings are judged | **passed** | STP-2 |
+| 7 | it is a review, and one is recorded that was begun in this try, looked at the piece's own change as the try found it, is finished, and came to the conclusion that the change is ready, or is ready now that its findings are judged | **passed** | STP-2 |
 | 8 | its doer passed, and it is no review | **passed** | STP-2 |
 | 9 | anything else, as where a limit on memory or time ended it, or its worker broke | **not known** | the workflow stops |
 

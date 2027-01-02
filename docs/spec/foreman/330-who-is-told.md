@@ -1,7 +1,7 @@
 # Who is told what
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the program does it. Where the program does
-otherwise, the program is wrong until the rule is changed.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how foreman does it. Where the code does
+otherwise, the code is wrong until the rule is changed.
 
 It covers what foreman says without being asked: to whom, by which way, when, and how often. When work is over, and how it ended, is in [Who
 is at work, and when something is over](110-at-work-and-over.md); who holds a folder and which step comes next, in [Folders and
@@ -130,7 +130,7 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 36 | an answer, a reading or a question back came (MSG-14) | session: wakes if something of it stands still until then, else goes along. An agent or a worker: with its next turn, or as the answer to its call. Person: a line, if something is asked of them |
 | 22 | a worker waits for their answer or permission | person: a line, and the phone where they have it switched on. Session: goes along, as nothing to do for it. To send it to the phone, the first session of the project is woken that stands still, if need be another one: it is given the words to send and no more |
 | 23 | a chat has to load foreman again | person: a line in that chat |
-| 24 | foreman has to be updated, there is a mistake in the settings, or the ledger or the reviews cannot be read | person: a line |
+| 24 | foreman has to be updated, there is a mistake in the settings, or a module's record cannot be read | person: a line |
 | 25 | foreman cannot look any more (TLD-12) | person: a line. Session: wakes |
 | 27 | a job has waited for the time *patience*, and waits for memory that others use, for the end of a shortage, or for a computer that does not answer (LIN-5) | person: a line, and again only once it was there in between. Session: wakes, since it can ask for less, take the order back, or have it run elsewhere |
 
@@ -221,7 +221,7 @@ of the whole, and whoever reads it does not see that.
 
 **TLD-16** A rule for helpers stands in one place, and has the figures that the person set. What a helper is told in its task, by a refusal
 and in the terminal agrees.
-*Why:* today a helper is told to hand over what takes more than five minutes, and is sent away after four.
+*Why:* a helper that is told to hand over what takes more than five minutes, and is sent away after four, cannot do it right.
 
 **TLD-17** After any compaction a session that holds a place is given the state page, or is told that it could not be made, and then what is
 due; what the page says already is received with it. A compaction that the session did not ask for wakes nobody by itself.
@@ -229,7 +229,7 @@ due; what the page says already is received with it. A compaction that the sessi
 
 ### What the person is warned of
 
-**TLD-18** What is a warning is worked out in one place for all programs, and is this and nothing else:
+**TLD-18** What is a warning is worked out in one place, and is this and nothing else:
 
 | Warning | Until |
 | --- | --- |
@@ -245,14 +245,14 @@ due; what the page says already is received with it. A compaction that the sessi
 
 foreman has a view for each project that shows all its warnings, and with them those that are about the whole computer. Each says what it
 is, since when, whom it was with, and what can be done, and that can be done from there, as to give an item to a session. What is a warning
-for two reasons is one, and names both. Their number stands on foreman's first screen, and by each session that one is about. In the
-ledger's pane stands the number of those that are about items of the ledger, the same with foreman and without it, and each such item has
-the look of a warning there. Nobody can hide a warning, and it does not go by being looked at or by being put anew: it goes once its cause
-is gone. Could something not be looked at, that is said in place of a number.
+for two reasons is one, and names both. Their number stands on foreman's first screen, and by each session that one is about. Where foreman
+shows one module by itself, as the ledger beside a chat, the number of those that are about that module stands there, and each thing that
+one is about has the look of a warning. Nobody can hide a warning, and it does not go by being looked at or by being put anew: it goes once
+its cause is gone. Could something not be looked at, that is said in place of a number.
 *Why:* what is not shown is not known to be missing. And a list that can be wiped clean says nothing when it is empty.
 
-**TLD-19** A warning has a look of its own. Each program has it among its named colors as *warning*, comes with the same look for it, and
-uses it for nothing else. It never stands by color alone: a sign or a word goes with it.
+**TLD-19** A warning has a look of its own. It is among the named colors as *warning*, is the same in every view and pane, and is used for
+nothing else. It never stands by color alone: a sign or a word goes with it.
 *Why:* a color that also means "under way" warns of nothing. And not everybody sees it, nor does each terminal.
 
 ## Times and sizes
