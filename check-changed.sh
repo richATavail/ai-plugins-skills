@@ -16,7 +16,8 @@ renice 10 -p $$ >/dev/null 2>&1 || true
 # themselves for a part of this one.
 unset FOREMAN_JOB
 
-base=$(git merge-base HEAD "${1:-main}")
+against=${1:-main}
+base=$(git merge-base HEAD "$against")
 changed=$({
 	git diff --name-only "$base"
 	git ls-files --others --exclude-standard
@@ -29,6 +30,29 @@ failed=0
 
 # Whether a file was changed whose path matches.
 touches() { grep -qE "$1" <<<"$changed"; }
+
+# Refuses a commit of the branch whose message names a co-author or a session,
+# and does so before any check begins: once it is pushed, nothing can change it.
+messages() {
+	local commits commit message line bad=0
+	# What the other branch has is out already, whatever they parted at.
+	commits=$(git rev-list --reverse HEAD --not "$against")
+	for commit in $commits; do
+		# Read whole first: a grep that stops early would break the pipe of git,
+		# and the commit would pass. -a, as a stray byte must not hide the line.
+		message=$(git log -1 --format=%B "$commit")
+		line=$(LC_ALL=C grep -aiE \
+			'^(Co-Authored-By:|Claude-Session:)|Generated with \[Claude Code\]' \
+			<<<"$message") || continue
+		echo "FAILED  commit $(git rev-parse --short "$commit"):" \
+			"its message has the line \"${line%%$'\n'*}\""
+		bad=1
+	done
+	[ "$bad" -eq 0 ] && return
+	echo "Take it out before this goes anywhere:" \
+		"nothing can change it once it is pushed."
+	exit 1
+}
 
 # Begins a check beside the others.
 start() {
@@ -122,6 +146,7 @@ plugin() {
 }
 
 echo "Changed since ${base:0:9}: $(grep -c . <<<"$changed" || true) files"
+messages
 
 # foreman has the other programs built in, and all of them the frame.
 if touches '^tool-screen/'; then program tool-screen; fi
