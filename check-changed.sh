@@ -16,7 +16,8 @@ renice 10 -p $$ >/dev/null 2>&1 || true
 # themselves for a part of this one.
 unset FOREMAN_JOB
 
-base=$(git merge-base HEAD "${1:-main}")
+against=${1:-main}
+base=$(git merge-base HEAD "$against")
 changed=$({
 	git diff --name-only "$base"
 	git ls-files --others --exclude-standard
@@ -34,7 +35,8 @@ touches() { grep -qE "$1" <<<"$changed"; }
 # and does so before any check begins: once it is pushed, nothing can change it.
 messages() {
 	local commits commit message line bad=0
-	commits=$(git rev-list --reverse "$base"..HEAD)
+	# What the other branch has is out already, whatever they parted at.
+	commits=$(git rev-list --reverse HEAD --not "$against")
 	for commit in $commits; do
 		# Read whole first: a grep that stops early would break the pipe of git,
 		# and the commit would pass. -a, as a stray byte must not hide the line.
