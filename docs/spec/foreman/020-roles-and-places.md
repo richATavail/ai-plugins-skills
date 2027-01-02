@@ -186,10 +186,10 @@ the number was made smaller.
 
 ### Areas
 
-**ROL-15** An area is set by what belongs to it: folders, parts of the specification, topics of the ledger, or rows of the plan. What a
-piece or a message belongs to is looked up in this order: what was said of it, its rows, the parts of the specification it names, its
-folders. The first of these that names any area decides. If it names one, it is that; if it names several, or if none of them names any, it
-belongs to the general place.
+**ROL-15** An area is set by what belongs to it: folders, parts of the specification, topics of the ledger, or tickets with all that stands
+under them. What a piece or a message belongs to is looked up in this order: what was said of it, its tickets, the parts of the
+specification it names, its folders. The first of these that names any area decides. If it names one, it is that; if it names several, or if
+none of them names any, it belongs to the general place.
 *Why:* something between two areas is what somebody has to look at who sees both.
 
 **ROL-16** Two areas of one role that name the same thing are a mistake in the settings, and are refused with both lines. A folder within

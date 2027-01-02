@@ -26,7 +26,7 @@ A role is an address. What is written to it waits there for whoever holds it, no
 | **In force** | An instruction was given and is not over. |
 | **For once** | An instruction that is over as soon as it was carried out: "begin W-31 now". |
 | **Standing** | One that holds until something happens or somebody ends it: "merge nothing today". |
-| **Reading** | What whoever got an instruction took it for: a line in words, and from a list that a program can go by: for which piece, row, area or project it holds, and when it is over (once it was carried out, at a time, when a piece, a row or a decision is over, or when its writer ends it). |
+| **Reading** | What whoever got an instruction took it for: a line in words, and from a list that a program can go by: for which piece, ticket, area or project it holds, and when it is over (once it was carried out, at a time, when a piece, a ticket or a decision is over, or when its writer ends it). |
 | **Request** | What a role hands up, or asks of another. It is between roles, and not the person's. |
 | **Writer** | The person, or the shift that wrote it. Is that shift over, what it ordered can be ended by whoever holds its place then, and by the person, and by nobody else. What comes back goes to whoever stands for it: for an agent or a worker on a piece whoever coordinates that piece, and else whoever holds its place. |
 
@@ -35,7 +35,7 @@ A role is an address. What is written to it waits there for whoever holds it, no
 | | Question | Instruction |
 | --- | --- | --- |
 | **To** | a role, a place with an area, one session, or a topic | a role, or a place with an area |
-| **About** | a piece, a row, a decision, or nothing in particular | the same, and it holds for that alone; if nothing is named, for the area or the project |
+| **About** | a piece, a ticket, a decision, or nothing in particular | the same, and it holds for that alone; if nothing is named, for the area or the project |
 | **From** | the person | the person; the lead, to the coordinator |
 | **First comes back** | an answer, a question back, or "later" (LED-9) | its reading, or a question back |
 | **Over when** | the person closes it (LED) | what its reading names has come; its writer ends it; or what it is about is over |

@@ -100,9 +100,10 @@ holders, is of no use to anybody.
 
 | Module | Keeps |
 | --- | --- |
-| **the work** | pieces and waves, their steps and results, agents and workers, registered intent, and the plan |
+| **the work** | pieces and waves, their steps and results, agents and workers, and registered intent |
+| **the plan** | tickets, how they hang together, and releases ([140](140-tickets-and-the-plan.md)) |
 | **the roles** | places and shifts, keys for callers from outside, and what was refused |
-| **the ledger** | decisions, questions, messages and tickets |
+| **the ledger** | decisions, questions and messages |
 | **the reviews** | reviews, and what became of their findings |
 | **the line** | orders and jobs |
 
@@ -138,5 +139,5 @@ changed, with the person, and then the code. That something exists already, or i
 
 ## What is not decided here
 
-How much work may go on at once by cost, and how important the quality of a piece is, will be a part of its own. The plan, the screens, the
-settings and cleaning up have no part yet either; what other parts say of them holds.
+How much work may go on at once by cost, and how important the quality of a piece is, will be a part of its own. The screens, the settings
+and cleaning up have no part yet either; what other parts say of them holds.

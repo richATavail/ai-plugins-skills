@@ -110,7 +110,8 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 17 | the session's context passed a mark; an agent was compacted again and again | goes along |
 | | **Good to know** | |
 | 18 | a piece landed: what it lacked, what in its folder is not committed, what the person wants done after each landing, which of their questions wait | goes along |
-| 19 | by a landing rows and tickets of the plan are closed, and others are ready | goes along |
+| 19 | by a landing tickets are done, and others are ready | goes along |
+| 42 | an outside ticket and ours no longer stand alike (TKT-15); a tracker was changed after a switch (TKT-21); something could not be archived (TKT-19) | goes along. Person: a line, where it was not archived |
 | 20 | the main branch lost what had landed | wakes |
 | 21 | a step was passed over, or quick checks are missing | goes along, and not where the answer to a call said it already |
 | 28 | an orphaned item of the ledger is with this session now (LED-5) | wakes |
@@ -239,6 +240,7 @@ due; what the page says already is received with it. A compaction that the sessi
 | a reserved finding is open of a piece that landed (REV-17) | it is over |
 | something waits at a place where nobody is there for it (ROL-7) | somebody is there and was given it, or it is over |
 | an instruction was given and nobody wrote what they took it for (MSG-9) | its reading is there, or it is over |
+| an outside ticket and ours no longer stand alike, or the old tracker was changed after a switch (TKT-15, TKT-21) | they do again, or somebody said that it is to be so |
 | an event was given to one that stays, twice, and nobody decided on it (ESC-7) | somebody decided on it, or it no longer holds |
 | something was found that nobody registered (INT-9) | the lead or the person said what it was; where the lead did it, the person |
 | something was registered and is not over, and whoever did that is gone (INT-7) | it is over, or whoever coordinates decided on it |
