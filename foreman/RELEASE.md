@@ -2,6 +2,12 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.5**
+
+- **A worktree from which a job for another computer still has to be sent is in use.** It was listed as free while such a job waited for its turn, so you could delete the files that were still to be sent. Once they are sent, the worktree no longer counts as in use for that job.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew. Your settings and the record stay as they are.
+
 **New in 0.14.4**
 
 - **When memory runs out, one job is stopped at a time.** A `break` job goes first, and else the one furthest over what it expected. Until now two could go in the same moment, or none where a small job ran beside a large one. Only while foreman's record cannot be used, as on a full disk, can it still be several.

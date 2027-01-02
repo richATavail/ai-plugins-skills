@@ -270,27 +270,44 @@ fn an_agent_asks_for_them_and_for_their_sizes() {
 	assert!(bad.is_err() || bad.expect("said").to_string().contains("only is"));
 }
 
-/// A job under a name that is no computer's runs in this very folder. What was
-/// sent to another computer does not.
+/// A job for another computer needs the folder until its code was sent from
+/// there, and no longer. One that runs here needs it to its end, whatever name
+/// it was given.
 #[test]
-fn a_job_here_under_another_name_uses_its_folder() {
+fn a_job_needs_its_folder_while_it_reads_from_there() {
 	let it = Project(Ground::new());
 	let spare = it.0.worktree("spare");
 	let mut store = it.0.store();
-	for (process, standing) in
-		[("NULL", Standing::Free), ("'x'", Standing::InUse)]
-	{
+	for (case, host, began, process, token, standing) in [
+		(
+			"waits for it",
+			"ci",
+			"NULL",
+			"NULL",
+			"NULL",
+			Standing::InUse,
+		),
+		("is being sent", "ci", "1", "NULL", "NULL", Standing::InUse),
+		("was sent", "ci", "1", "NULL", "'t'", Standing::Free),
+		("waits here", "", "NULL", "NULL", "NULL", Standing::InUse),
+		("runs here", "ci", "1", "'x'", "NULL", Standing::InUse),
+	] {
 		let write = store.write().expect("it writes");
 		write
 			.execute_batch(&format!(
 				"DELETE FROM jobs;
 				 INSERT INTO jobs (project, kind, command, folder, host,
-					expects, is_alone, most_seconds, asked_at, began_at, process)
-				 VALUES ('p', 'build', 'x', '{}', 'ci', 1, 0, 1, 1, 1, {process})",
+					expects, is_alone, most_seconds, asked_at, began_at, process,
+					token)
+				 VALUES ('p', 'build', 'x', '{}', '{host}', 1, 0, 1, 1, {began},
+					{process}, {token})",
 				written(&spare)
 			))
 			.expect("it is there");
 		write.commit().expect("it is kept");
-		assert_eq!(it.stands(&spare).0, standing, "{process}");
+		let (stands, whose, _) = it.stands(&spare);
+		assert_eq!(stands, standing, "{case}");
+		let is_named = whose.contains("job build");
+		assert_eq!(is_named, standing == Standing::InUse, "{case}: {whose}");
 	}
 }

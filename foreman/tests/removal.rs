@@ -131,7 +131,7 @@ fn a_worktree_goes_and_its_branch_stays() {
 type Taking = fn(&Project);
 
 /// Every way in which one is not free, with what is said of it.
-const TAKEN: [(Taking, &str); 5] = [
+const TAKEN: [(Taking, &str); 6] = [
 	(
 		|it| {
 			fs::write(it.tree.join("half.txt"), "x").expect("written");
@@ -170,6 +170,23 @@ const TAKEN: [(Taking, &str); 5] = [
 				.expect("it is written");
 		},
 		"a Claude session",
+	),
+	// Its files are sent from there once it is its turn.
+	(
+		|it| {
+			let mut store = it.ground.store();
+			let write = store.write().expect("it writes");
+			write
+				.execute(
+					"INSERT INTO jobs (project, kind, command, folder, host,
+						expects, is_alone, most_seconds, asked_at)
+					 VALUES ('p', 'build', 'x', ?1, 'windows', 1, 0, 1, 1)",
+					[written(&it.tree)],
+				)
+				.expect("it is there");
+			write.commit().expect("it is kept");
+		},
+		"job build",
 	),
 ];
 

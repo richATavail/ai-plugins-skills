@@ -345,7 +345,8 @@ that build folders take. `o` opens the folder in your editor, and Enter shows it
 - **It is counted when you open the page, or an agent asks,** and never by itself. The sizes are kept with when they were counted;
   `r` counts them anew. Leaving the page ends the counting.
 - **Free** means that all its commits landed, also by a squash that foreman knows of, that nothing is uncommitted, and that no piece, job
-  or Claude session is there. Where that cannot be told, it says so.
+  or Claude session is there. A job for another of your computers counts as there until its code was sent. Where foreman cannot tell, it
+  says so.
 - **`d` on a free one deletes its build folders.** The worktree stays, and the next build makes them anew.
 - **`D` on a free one removes the worktree,** and its branch stays. git does so without force, so it refuses where something is not
   committed.
