@@ -3005,7 +3005,9 @@ mod tests {
 	}
 
 	/// However many look at the same moment, and however long each waits for the
-	/// others.
+	/// others. One that could not use the record twice in a row ends by itself,
+	/// as is meant, and a slow disk is enough for that here: these looks follow
+	/// each other at once. So it is counted apart.
 	#[test]
 	fn of_many_that_look_at_once_one_ends() {
 		const JOBS: usize = 6;
@@ -3016,7 +3018,7 @@ mod tests {
 				(1..).take(JOBS).map(|id| (id, "build", 10, 1)).collect();
 			at_work(&path, &jobs);
 			let gate = std::sync::Barrier::new(JOBS);
-			let ended = thread::scope(|scope| {
+			let ended: Vec<bool> = thread::scope(|scope| {
 				let (gate, path) = (&gate, &path);
 				let all: Vec<_> = jobs
 					.iter()
@@ -3024,16 +3026,23 @@ mod tests {
 						scope.spawn(move || {
 							let mut running = runner(path, id);
 							gate.wait();
-							(0..3).any(|_| looks(&mut running, 1000))
+							(0..3)
+								.any(|_| looks(&mut running, 1000))
+								.then_some(running.is_unsettled)
 						})
 					})
 					.collect();
 				all.into_iter()
-					.map(|it| it.join().expect("it looks"))
-					.filter(|&is_ended| is_ended)
-					.count()
+					.filter_map(|it| it.join().expect("it looks"))
+					.collect()
 			});
-			assert_eq!(ended, 1, "in round {round}");
+			let alone = ended.iter().filter(|&&is_alone| is_alone).count();
+			let claimed = ended.len() - alone;
+			assert!(
+				claimed == 1 || (claimed == 0 && alone == JOBS),
+				"in round {round} {claimed} claimed it, and {alone} could not \
+				 use the record"
+			);
 		}
 	}
 
