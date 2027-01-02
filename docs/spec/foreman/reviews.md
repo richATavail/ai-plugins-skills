@@ -23,7 +23,7 @@ A review is the word of somebody who did not write the code, on exactly the code
 | --- | --- |
 | **Review** | One look by one reviewer or several at one state. |
 | **State** | The code as it was at one moment, all of it, as in [When a result counts](what-counts.md), and what it is compared with. |
-| **Conclusion** | What the reviewer says at the end: *ready*; *ready after* certain findings; *not yet*. Of several reviewers the strictest holds. |
+| **Conclusion** | What the reviewer says at the end: *ready*; *ready after* certain findings; *not yet*. Of several reviewers the strictest holds, and of several by one reviewer, as after it was given more to look at, the last; the earlier ones are kept. |
 | **Condition** | A finding that the conclusion names as one to be dealt with first. |
 | **Gap** | What the reviewer says it did not check. |
 | **Going on from** | A later review that looks at what came since, and at the findings of the one before. |
@@ -31,27 +31,34 @@ A review is the word of somebody who did not write the code, on exactly the code
 
 ## How a review stands
 
+The first row that is so holds:
+
 | It is | When |
 | --- | --- |
-| **under way** | it began, and none of the rows below holds |
-| **failed** | whoever started it, or the host, says that no reviewer came to an end; or it ended without a conclusion |
-| **broken off** | its reviewer is over, by the rules for agents, and nobody ended the review within the time *silence* |
 | **not known** | its record is there and cannot be read |
-| **with findings** | it ended with a conclusion, and a finding of it is open |
-| **settled** | it ended with a conclusion, and no finding of it is open |
-| **closed** | whoever coordinates, or the person, said that nothing is to be done with it any more, or REV-11 did |
+| **failed** | whoever started it, or the host, says that no reviewer came to an end; or it ended without any conclusion |
+| **broken off** | its reviewers are over, by the rules for agents, and nobody ended the review within the time *silence* |
+| **under way** | it has not ended |
+| **incomplete** | it ended, and one of its reviewers came to no conclusion, or a file of it was read by nobody; named is what is missing |
+| **open** | a finding of it is open; or its conclusion was *not yet*, and no later review of the whole change that goes on from it came to another |
+| **closed** | somebody closed it (REV-11) |
+| **settled** | none of these |
+
+Only one that is open, settled or closed has a conclusion. What an incomplete one lacks can be looked at by another reviewer within the same
+review.
 
 And each finding:
 
 | It is | When | Who can say so |
 | --- | --- | --- |
 | **open** | it was recorded, or a later look found it still there | a reviewer |
-| **mended** | the code was changed for it; named is the commit | whoever mended it, whoever coordinates, the person |
-| **gone** | a later review that goes on from this one looked and did not find it any more | that reviewer |
+| **mended** | the code was changed for it; named is the state with the change, by its commit where there is one | whoever mended it, whoever coordinates, the person |
+| **gone** | a later review that goes on from this one looked at it and did not find it any more | that reviewer |
 | **put off** | it is true and is not mended now; named is where it is kept, as a ticket | whoever coordinates, the person |
 | **not right** | what it says is not so; named is what shows that | whoever coordinates, the person |
 
-All but the first are over. Whoever coordinates is, where no session does, the one that started the review.
+All but the first are over. Who coordinates is said in [Folders and steps](folders-and-steps.md). Of a review for no piece it is the session
+that started it, or the one that took its work over; is that one over or unheard, it is the person.
 
 ## Rules
 
@@ -68,8 +75,9 @@ code; and the earlier findings that it is to look at again. It is not told that 
 the code is, nor that somebody else looks at the same. What the person wants it to look at besides, it gets only after its first conclusion.
 *Why:* who knows what others think finds what they found.
 
-**REV-3** A reviewer writes only to its own review: findings, checks, gaps, its conclusion, and what it found of earlier findings. It
-settles nothing, closes nothing and ends no review, and the tools refuse it that.
+**REV-3** A reviewer writes only to its own review: findings, checks, gaps, its conclusion, and what it found of earlier findings. Until the
+review ends it can correct what it wrote, and what stood there before is kept. It settles nothing, closes nothing and ends no review, and
+the tools refuse it that.
 *Why:* today it is only asked not to.
 
 ### How it stands
@@ -82,8 +90,8 @@ others are given of it are values and not words.
 with F1 mended is no "ready", and is shown as what it is.
 *Why:* whoever reads it has to see whether a reviewer said yes, or whether somebody else did in the end.
 
-**REV-6** A gap holds up nothing. But all gaps stand beside the conclusion wherever that is shown to whoever coordinates, and go into what
-is said at a landing (CNT-10), less those of which somebody said what was done about them.
+**REV-6** A gap holds up nothing. But all gaps stand beside the conclusion wherever that is shown to whoever coordinates, and are said at a
+landing (CNT-10), less those of which whoever coordinates said, with a reason, what was done about them. That is kept as for a finding.
 *Why:* "ready" without "but I could not run it" is another sentence.
 
 ### What becomes of findings
@@ -94,30 +102,40 @@ written.
 *Why:* whoever comes to it a month later has only that.
 
 **REV-8** Who wrote the code can say that a finding was mended, and no more. To put it off or to call it not right is for whoever
-coordinates, in its own name, or for the person. Did one of these write the code itself, another look is needed for a condition, as for one
-that was mended. What was put off is shown with the piece, with the plan and at the landing, for as long as the ticket is open that it went
-into.
+coordinates, in its own name, or for the person. An agent or a worker that worked on the piece can do neither. A session that does it for a
+condition says with it that it did not write that code itself; did it, it leaves this to the person. What was put off is shown with the
+piece and with the plan for as long as the ticket is open that it went into, and is said at the landing (CNT-10).
 *Why:* a writer who releases themselves from what the reviewer asked is what a review is there to prevent. And to put off is often right, if
 it is seen.
 
-**REV-9** A review that goes on from another writes what it found to the findings of that one: gone, still there, or that it could not tell.
-What is still there is open again, where it was, and is no new finding. It is for the program to see to that, and not for the reviewer to
-remember. To whom a finding is shown, it is shown with all looks at it.
+**REV-9** A review that goes on from another writes what it found to the findings of that one, once it ends with a conclusion: gone, still
+there, or that it could not tell. For each finding this follows from it, and from nothing else:
+
+| It was | gone | still there | could not tell, or said nothing |
+| --- | --- | --- | --- |
+| mended | gone | open again, and no new finding | a condition: open again, and only whoever coordinates, in its own name, can then say that it is mended. Any other: as it was |
+| put off, or not right | gone | as it was; that it is still there stands beside it | as it was |
+| open | gone | open | open |
+
+It is for the program to see to that, and not for the reviewer to remember. To whom a finding is shown, it is shown with all looks at it.
 *Why:* today the first review says mended for ever, and the second has the same as a new one, or has it nowhere.
 
-**REV-10** Two reviews of the same state that do not know of each other can find the same. Does whoever coordinates say that two findings
-are one, what becomes of the one holds for both.
+**REV-10** Two reviews that do not know of each other can find the same. Whoever coordinates can say that two findings are one, with a
+reason. From then on they stand alike: open if one of them was open at that moment, else as the one of which something was said last; and
+what is said of one later holds for both. Is that taken back, each stands as it did right before.
 *Why:* to settle it twice is how one of them stays open.
 
 ### What stays
 
-**REV-11** A review is closed by whoever coordinates or the person, once it is settled, failed or broken off. foreman closes it by itself
-once it is settled and its piece has landed or was dropped. What was still open then goes on being open: it is named to whoever coordinates,
-who mends it, puts it off or calls it not right. It can be opened again.
+**REV-11** A review is closed by whoever coordinates or by the person, unless it is under way or open. foreman closes it by itself once it
+is settled and its piece has landed or was dropped. Is a finding of a closed one open again, by a later look or by anybody's word, the
+review is open again. An open finding does not go with its piece: has that landed or was it dropped, the finding is named to whoever
+coordinates, who mends it, puts it off or calls it not right.
 *Why:* 105 of 109 were closed by hand until now. That is work without a decision in it.
 
-**REV-12** Reviews of all worktrees of a repository stand in one place, in the main checkout, and git does not see them. A folder that goes
-takes none along.
+**REV-12** Reviews of all worktrees of a repository stand in one place, and git does not see them: in the main checkout, and where there is
+none, beside the repository's own files. Where there is no git they stand in the folder that was reviewed. A worktree that goes takes none
+along.
 *Why:* a finding can outlive the folder in which it was found.
 
 **REV-13** Of a closed review the brief, the findings with all that became of them, the checks, the gaps, the conclusion, the costs, the
@@ -126,9 +144,15 @@ stays. Before that the builds in the copy go as soon as the review is over. Who 
 cannot be deleted is named with its size, and is tried again when the next review begins.
 *Why:* 109 reviews hold 42 GB, and nearly all of that is what was built for trials in closed ones. What is read later is the finding.
 
-**REV-14** A review that cannot be read is named as one that cannot be read, with its file, wherever reviews are counted or shown, and its
-piece has no done review by it.
+**REV-14** A review that cannot be read is named as such, with its file, wherever reviews are counted or shown. Its piece has no done review
+by it, and while it is there nobody knows whether one of its findings is open: so the review of the piece is not known, whatever others say,
+until whoever coordinates closes it with a reason.
 *Why:* one that is left out without a word looks like one that never was.
+
+**REV-16** What older programs kept goes on counting. Reviews that lie in a worktree are read there, and are brought to the one place at the
+next look, or at the latest before the worktree goes. Was a finding put off without a name or a ticket, it stays so, and both are shown as
+not known. Of reviews that were closed before, trials are deleted only as the person said for these.
+*Why:* an open finding must not get lost by the rule that is to keep it.
 
 ### Who may, and what it costs
 

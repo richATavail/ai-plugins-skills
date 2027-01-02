@@ -102,8 +102,9 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 19 | by a landing rows and tickets of the plan are closed, and others are ready | goes along |
 | 20 | the main branch lost what had landed | wakes |
 | 21 | a step was passed over, or quick checks are missing | goes along, and not where the answer to a call said it already |
-| 28 | an open item of the ledger was left behind and is with this session now (LED-5); a decision was not touched for long (LED-6); what it waits for was cleared from the ledger (LED-10) | goes along; wakes where a reply of the person's is with it that nobody received |
-| 29 | a finding is open of a piece that landed or was dropped (REV-11) | goes along |
+| 28 | an open item of the ledger was left behind and is with this session now (LED-5); a decision was not touched for long (LED-6); what it waits for was cleared from the ledger (LED-10) | goes along; wakes where a reply of the person's is with it that was not settled |
+| 29 | a finding is open of a piece that landed or was dropped, or of a review that the session did not start and that is with it now (REV-11) | goes along |
+| 30 | the person replied to a decision, or wrote a question (LED-12) | wakes, when and how as said there |
 | | **Only the person can do something** | |
 | 22 | a worker waits for their answer or permission | person: a line, and the phone where they have it switched on. Session: goes along, as nothing to do for it. To send it to the phone, the first session of the project is woken that stands still, if need be another one: it is given the words to send and no more |
 | 23 | a chat has to load foreman again | person: a line in that chat |
