@@ -1395,7 +1395,10 @@ fn a_job_that_is_handed_over_goes_on_by_itself() {
 	yard.until("is over", |jobs| jobs[0].ended_at.is_some());
 	let news = tick();
 	assert!(news.contains("handed over for W-01 is over"), "{news}");
-	assert!(news.contains("build: stopped by the person"), "{news}");
+	assert!(
+		news.contains("Job 1: build, stopped by the person"),
+		"{news}"
+	);
 	assert!(news.contains("mend the second bound"), "{news}");
 	assert!(news.contains("branch side at"), "{news}");
 	assert!(!tick().contains("handed over"), "it is told once");
@@ -1435,7 +1438,7 @@ fn a_fresh_agent_is_asked_for_only_if_it_failed() {
 	assert!(!good.contains("Mend what it names"), "{good}");
 	hand("fail 3");
 	let bad = news(2);
-	assert!(bad.contains("build: exit 3"), "{bad}");
+	assert!(bad.contains("Job 2: build, exit 3"), "{bad}");
 	assert!(bad.contains("Mend what it names"), "{bad}");
 	// What is wrong with an order is said at once, by who gave it.
 	let words = ["--as", "dance", "--if-failed", "../notes.md"];

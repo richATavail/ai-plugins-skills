@@ -19,6 +19,7 @@ use serde_json::Value;
 use crate::{
 	agent,
 	agent_notes::{self, Writer},
+	code::{self, Code},
 	flow, git,
 	job::{self, EndedBy, JobKind, RanOn},
 	link::reviews,
@@ -34,6 +35,9 @@ use crate::{
 /// For how many seconds an agent may wait before all it knows has to be loaded
 /// again.
 pub const COLD_AFTER: u64 = 5 * 60;
+
+/// The end of the words on the code of a job, where no file was changed in it.
+const ALL_COMMITTED: &str = "everything was committed";
 
 /// How a command tells which code another computer has, after "the code that".
 pub(crate) const SAYS_CODE: &str = "its command names in a line of its output, \
@@ -73,7 +77,7 @@ fn code_words(folder: &Path) -> String {
 		named += &format!(" and {} more", files.len() - 20);
 	}
 	let left = if files.is_empty() {
-		"everything was committed".to_owned()
+		ALL_COMMITTED.to_owned()
 	} else {
 		format!("{} not committed: {named}", counted(files.len(), "file"))
 	};
@@ -488,7 +492,8 @@ fn settle(write: &Connection, ids: &[i64], now: Moment) -> Result<()> {
 /// What a session is told of the jobs handed over in its work: that somebody
 /// works in a folder that such a job still reads; and one message for each
 /// piece or wave, once none of its handed jobs is under way, with one more on
-/// those that the session ordered itself.
+/// those that the session ordered itself. What it had stopped is in neither, but
+/// for a job with notes that an agent of it may have stopped.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -519,14 +524,23 @@ pub fn news(
 	// All on a piece is told at once, so what waits for one that still runs is
 	// not looked into at each look: that may take long.
 	let mut held: Vec<Subject> = Vec::new();
+	let mut idle = Vec::new();
 	for it in all.iter().filter(|it| !it.notes.is_empty()) {
-		if job::find(write, it.job)?.ended_at.is_none() {
+		let job = job::find(write, it.job)?;
+		if job.ended_at.is_none() {
 			held.push(it.subject.clone());
+			continue;
+		}
+		let ran = it.worker(write, project)?;
+		let own = ran.as_ref().filter(|it| it.session == session);
+		if is_known_there(session, (it, &job), own)
+			&& !may_be_an_agents(write, (project, session), (it, &job))?
+		{
+			idle.push(it.id);
 		}
 	}
 	let mut transcripts = Transcripts::default();
 	let mut nobodys = Vec::new();
-	let mut idle = Vec::new();
 	for it in all.iter_mut().filter(|it| it.notes.is_empty()) {
 		let job = job::find(write, it.job)?;
 		let ran = it.worker(write, project)?;
@@ -551,7 +565,10 @@ pub fn news(
 		}
 	}
 	settle(write, &idle, now)?;
-	all.retain(|it| !it.notes.is_empty() || nobodys.contains(&it.id));
+	all.retain(|it| {
+		!idle.contains(&it.id)
+			&& (!it.notes.is_empty() || nobodys.contains(&it.id))
+	});
 	let mut news = Vec::new();
 	let mut over = Vec::new();
 	let mut done: Vec<&Subject> = Vec::new();
@@ -596,12 +613,56 @@ pub fn news(
 	Ok((news, over))
 }
 
+/// Whether this session or `own`, its worker that ran the job, had it stopped:
+/// then that is known there, and word of it would only wake the session for
+/// what it did itself. An agent of the session has its ID, and [may have been
+/// it](may_be_an_agents). One that ended by itself before the stop reached it was
+/// not stopped, and what came of it is news: so this is to be asked once it is
+/// over, for who asked is written before that.
+fn is_known_there(
+	session: &str,
+	(it, job): (&Handed, &job::Job),
+	own: Option<&Worker>,
+) -> bool {
+	job.ended_by == Some(EndedBy::Session)
+		&& it.stopped_by.as_deref().is_some_and(|by| {
+			by == session || own.is_some() && it.session.as_deref() == Some(by)
+		})
+}
+
+/// Whether an agent may have been the one that stopped a job by the ID of its
+/// session, which both have: then the session may know nothing of it, and the
+/// notes would be lost to it where that agent ends without a report. So it is
+/// where an agent of this session, for one of another has another ID, was at
+/// work at some moment from when the stop was asked for, which may be seconds
+/// before the end, until the job ended: on its piece, or on none that is known,
+/// for it may be this one. For a wave it is so where any agent of the session
+/// was, since nobody knows which work for it. A worker has an ID of its own.
+fn may_be_an_agents(
+	read: &Connection,
+	(project, session): (&str, &str),
+	(it, job): (&Handed, &job::Job),
+) -> Result<bool> {
+	let Some(ended_at) = job.ended_at else {
+		return Ok(false);
+	};
+	if it.stopped_by.as_deref() != Some(session) {
+		return Ok(false);
+	}
+	let on = match &it.subject {
+		Subject::Piece(id) => Some((project, *id)),
+		Subject::Wave(_) => None,
+	};
+	let asked_at = job.stop_asked_at.unwrap_or(ended_at);
+	agent::may_have_been_on(read, session, on, (asked_at, ended_at))
+}
+
 /// Whether nothing can follow from a job that nobody left notes for, so that
 /// word of it would only have an agent started for nothing. What a reviewer ran
-/// went into its findings. What this session or `own`, its worker that ran the
-/// job, had stopped is known there, where it did not end by itself before that.
-/// And once the piece landed, only what did not go as it should still matters:
-/// also from before that, for it may have been held back until then.
+/// went into its findings. What the session or its worker stopped [is
+/// known there](is_known_there). And once the piece landed, only what did not go
+/// as it should still matters: also from before that, for it may have been held
+/// back until then.
 fn is_settled(
 	read: &Connection,
 	(project, session): (&str, &str),
@@ -611,12 +672,9 @@ fn is_settled(
 	if job.ended_at.is_none() {
 		return Ok(false);
 	}
-	let is_stopped = job.ended_by == Some(EndedBy::Session);
-	let is_known_there = is_stopped
-		&& it.stopped_by.as_deref().is_some_and(|by| {
-			by == session || own.is_some() && it.session.as_deref() == Some(by)
-		});
-	if reviews::is_in_copy(Path::new(&job.folder)) || is_known_there {
+	if reviews::is_in_copy(Path::new(&job.folder))
+		|| is_known_there(session, (it, job), own)
+	{
 		return Ok(true);
 	}
 	let landed = match &it.subject {
@@ -759,8 +817,18 @@ fn wants_a_look(job: &job::Job) -> bool {
 		|| matches!(job.code, RanOn::Changed | RanOn::Unconfirmed)
 }
 
+/// Whether a job ran on a commit as it is, with no change beside it. `None` where
+/// that commit is not to be found here.
+fn is_as_committed(job: &job::Job, code: &Code) -> Option<bool> {
+	let commit = code.commit.as_deref()?;
+	let all = code::of_commit(Path::new(&job.project), commit)?;
+	Some(all.tree == code.tree && code.untracked.is_empty())
+}
+
 /// What code the result of a job is for, where that is not simply the code it
-/// was handed over with.
+/// was handed over with. While it waited for its turn, files may have changed
+/// with a commit or without one. Of what was not committed then only the names
+/// were kept, so all that can be told is whether there was anything.
 fn of_code(it: &Handed, job: &job::Job) -> String {
 	match &job.code {
 		RanOn::Changed => {
@@ -773,16 +841,22 @@ fn of_code(it: &Handed, job: &job::Job) -> String {
 			)
 		}
 		RanOn::Known(code) => {
+			const NOT: &str = "that is not the code it was handed over with";
 			let short = code.commit.as_deref().and_then(|it| it.get(..7));
-			short.filter(|short| !it.code.contains(short)).map_or_else(
-				String::new,
-				|short| {
-					format!(
-						", on {short}: that is not the code it was handed \
-						 over with"
-					)
-				},
-			)
+			let other = short.filter(|short| !it.code.contains(short));
+			if let Some(short) = other {
+				return format!(", on {short}: {NOT}");
+			}
+			let was_all = it.code.ends_with(ALL_COMMITTED);
+			match is_as_committed(job, code) {
+				Some(false) if was_all => {
+					format!(", with changes that were not committed: {NOT}")
+				}
+				Some(true) if !was_all => {
+					format!(", with everything committed: {NOT}")
+				}
+				_ => String::new(),
+			}
 		}
 		RanOn::None => String::new(),
 	}
@@ -963,6 +1037,46 @@ fn own_words(its: &[(&Handed, job::Job)]) -> String {
 	)
 }
 
+/// Whether the notes of another repeat those of one, as they are or with lines
+/// added at their end, so that these would only be read twice: a file of notes
+/// is often handed over again so. Of equal ones the first is read. Nothing is
+/// guessed: words that only stand somewhere in others may mean something else
+/// there.
+fn is_repeated_in(it: &Handed, other: &Handed) -> bool {
+	let Some(rest) = other.notes.strip_prefix(&it.notes) else {
+		return false;
+	};
+	if rest.is_empty() {
+		return other.id < it.id;
+	}
+	// The white space at the end of these went as they were read, and in the
+	// others it stands before the new line.
+	rest.split_once('\n')
+		.is_some_and(|(end, _)| end.trim().is_empty())
+}
+
+/// What is said in place of notes that these others repeat: which job has them.
+/// Nothing where the job itself is one of those, as it was handed over twice:
+/// it has its notes beside it then.
+fn in_place_of_notes(
+	(it, job): (&Handed, &job::Job),
+	others: &[&Handed],
+) -> Option<String> {
+	if others.iter().any(|other| other.job == it.job) {
+		return None;
+	}
+	let first = others.first()?;
+	let less = if first.notes == it.notes {
+		""
+	} else {
+		", but for the last lines there"
+	};
+	Some(format!(
+		"\nJob {} has the same notes as job {}{less}.\n",
+		job.id, first.job
+	))
+}
+
 /// The message on jobs that are over, with who is to go on.
 ///
 /// # Errors
@@ -998,13 +1112,22 @@ fn words(
 		format!("A job of {subject} is over that nobody waited for.\n")
 	};
 	let mut listed = Vec::new();
+	// With several jobs nobody could tell else which result is for which code,
+	// so each row says all of its job, and what follows names it by number.
 	for (it, job) in its {
 		// The same command handed over twice may have come to one job.
 		if listed.contains(&job.id) {
 			continue;
 		}
 		listed.push(job.id);
-		text += &format!("- {}: {}\n", job.what(), result(it, job));
+		// Its code is never empty: the words always name the folder.
+		text += &format!(
+			"- Job {}: {}, {}. {}.\n",
+			job.id,
+			job.what(),
+			result(it, job),
+			it.code
+		);
 	}
 	let is_wanted = its
 		.iter()
@@ -1024,7 +1147,16 @@ fn words(
 	} else {
 		"\n"
 	};
-	let mut seen: Vec<&str> = Vec::new();
+	let wanted: Vec<&Handed> = its
+		.iter()
+		.filter(|(it, _)| !it.notes.is_empty())
+		.filter(|(it, job)| !it.only_failed || wants_a_look(job))
+		.map(|(it, _)| *it)
+		.collect();
+	// Not in one that is left out itself.
+	let (left_out, shown): (Vec<&Handed>, Vec<&Handed>) = wanted
+		.iter()
+		.partition(|it| wanted.iter().any(|other| is_repeated_in(it, other)));
 	for (it, job) in its {
 		if it.notes.is_empty() {
 			text += &format!(
@@ -1034,12 +1166,21 @@ fn words(
 			);
 			continue;
 		}
-		if (it.only_failed && !wants_a_look(job)) || seen.contains(&&*it.notes)
-		{
-			continue;
+		if shown.iter().any(|one| one.id == it.id) {
+			text += &format!("\nNotes on job {}:\n{}\n", job.id, it.notes);
+		} else if left_out.iter().any(|one| one.id == it.id) {
+			let others: Vec<&Handed> = shown
+				.iter()
+				.filter(|other| is_repeated_in(it, other))
+				.copied()
+				.collect();
+			// Once, also where it was handed over twice with the same.
+			if let Some(said) = in_place_of_notes((it, job), &others)
+				&& !text.contains(&said)
+			{
+				text += &said;
+			}
 		}
-		seen.push(&it.notes);
-		text += &format!("\n{}.\nNotes:\n{}\n", it.code, it.notes);
 	}
 	Ok(text)
 }

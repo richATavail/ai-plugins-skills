@@ -555,9 +555,11 @@ script and not into it: the script would take the 75 for a failure. `watch_secon
 wait to the end.
 
 foreman does a job that was handed over by itself, in the same line and with the same limits, also when Claude Code is closed. You can stop it in the view.
-The coordinating session gets one message once all that was handed over for a piece is done. It says too when the result counts for
-no code, as when files changed meanwhile, and comes again until the session has it. An agent in the middle of writing should
-rather wait: a fresh one would have to read everything again.
+The coordinating session gets one message once all that was handed over for a piece is done. What it or the worker that ran it stopped is left out,
+unless an agent of it at work on the piece, or on none that is known, may have done so; `foreman notes W-12 --agents` has its notes. Each job
+stands in the message with its number, how it ended and its code, and says so where the result counts for no code, as when files changed
+meanwhile. Notes that come again, also with lines added at their end, are shown once, with the number of the job that has them. The message comes
+again until the session has it. An agent in the middle of writing should rather wait: a fresh one would have to read everything again.
 
 **Without `--piece` and `--wave`** a job is for the open piece whose worktree it is started in: the folder that has the piece's branch checked
 out, or else the one that was given for the piece, unless that has another branch by now. The state page names the same folder. Anywhere else,
