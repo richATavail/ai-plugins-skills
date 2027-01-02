@@ -131,6 +131,14 @@ test('whoever asks now is given every size that is known, and the looks go on as
   expect(watch.look([sized('a', 25_000)], 2)).toEqual([{ what: 'sizes', sizes: [{ id: 'a', tokens: 25_000, window: 1_000_000 }] }])
 })
 
+test('an agent that has used nothing yet has no size, and has one once it has a count', () => {
+  const watch = new Watch()
+  watch.began('a', 0)
+  expect(watch.sizes([sized('a', 0)])).toEqual([])
+  // Also a small one.
+  expect(watch.sizes([sized('a', 1)])).toEqual([{ id: 'a', tokens: 1, window: 1_000_000 }])
+})
+
 test('an agent of before the plugin was loaded is not guessed at', () => {
   expect(new Watch().look([listed('a', 10, 'killed')], 1)).toEqual([])
 })

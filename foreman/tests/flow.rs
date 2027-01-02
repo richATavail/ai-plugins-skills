@@ -2039,8 +2039,10 @@ fn the_oldest_findings_make_room_first() {
 	assert!(args.contains("- look: "), "{args}");
 }
 
-/// What a command printed stands in its log, while that is there. Each step is
-/// named once, the newest five of them, and for the rest it is said where to look.
+/// What a command printed stands in its log, while that is there. After that the
+/// command has to be run again, and no page is named that does not have it. Each
+/// step is named once, the newest five of them, and for the rest it is said where
+/// to look.
 #[test]
 fn what_is_left_out_is_named_with_its_place() {
 	let logs = tempfile::tempdir().expect("a folder is made");
@@ -2066,7 +2068,11 @@ fn what_is_left_out_is_named_with_its_place() {
 		args.contains(&format!("- seven: its log {log}\n")),
 		"{args}"
 	);
-	for step in ["six", "five", "four", "three"] {
+	// Its job has the command x.
+	let again = "- six: what its command printed is no longer kept. To see it, \
+		run that again: x\n";
+	assert_eq!(args.matches(again).count(), 1, "{args}");
+	for step in ["five", "four", "three"] {
 		let named = format!("- {step}: foreman's tool state, piece W-01\n");
 		assert_eq!(args.matches(&named).count(), 1, "{step}: {args}");
 	}
@@ -2076,6 +2082,45 @@ fn what_is_left_out_is_named_with_its_place() {
 	);
 	let rest = "- all that was found before: foreman's tool state, piece W-01";
 	assert!(args.contains(rest), "{args}");
+}
+
+/// A command is named whole or not at all, so that it can be run as it stands and
+/// takes no room that the step needs. Of a job that is not in the record any more
+/// it is not known.
+#[test]
+fn a_command_to_run_again_is_named_where_it_is_known_and_short() {
+	let long = "A hole. ".repeat(700);
+	let lost = [("six", long.trim(), Some("/no/such.log"))];
+	let bare = "To see it, its command has to be run again";
+	let most = "y".repeat(300);
+	let named = format!("To see it, run that again: {most}");
+	for (sql, says) in [
+		(format!("UPDATE jobs SET command = '{most}'"), &*named),
+		(format!("UPDATE jobs SET command = '{most}y'"), bare),
+		(
+			"UPDATE jobs SET command = 'a' || char(10) || 'b'".into(),
+			bare,
+		),
+		(
+			"UPDATE flow_runs SET job = 999 WHERE step = 'six'".into(),
+			bare,
+		),
+	] {
+		let site = Site::new();
+		site.set(&much_is_found());
+		becomes(&site, "chore");
+		go(&site).expect("it goes");
+		has_lost(&site, &"x".repeat(11_900), &lost);
+		site.sql(&sql);
+		ends(&site, "a0", "passed");
+		until(&site, "fix mends what quick found");
+		let args = site.file("args.a1");
+		let says = format!(
+			"- six: what its command printed is no longer kept. {says}\n"
+		);
+		assert!(args.contains(&says), "{sql}: {args}");
+		assert!(!args.contains("tool state"), "{sql}: {args}");
+	}
 }
 
 /// A report that is too long is handed on with its end alone, which says so, now
