@@ -79,7 +79,7 @@ export const TOOLS: readonly Tool[] = [
         leave_out: { type: 'object', additionalProperties: { type: 'string' }, description: `steps it does without, each with the reason, which the person sees: ${STEPS.join(', ')}, or one of the project's own` },
         task: text('start, go_on: what the piece is to do, as a task that stands by itself, where it is to go through its steps by itself. go_on after a stop: what is to be done now. Its workers get the first task and the last one given, and are only told of those between: say again what of them still holds'),
         why: text('drop, stop, holds and explain: the reason, in one line'),
-        step: text('holds and did: which step. go_on: the one to begin with, where not the one it stopped at; also one that only an if_failed names, which mends what was found'),
+        step: text('holds and did: which step. start with task, go_on: the one to begin with; for go_on, where not the one it stopped at, and also one that only an if_failed names, which mends what was found'),
         report: text('did: a file of the project, a review or a decision of the ledger'),
         part: text('holds: which part of the full checks'),
         commit: text('landed: the commit on the main branch'),

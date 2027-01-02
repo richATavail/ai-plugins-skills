@@ -2796,3 +2796,78 @@ fn what_was_found_stays_until_it_is_mended_and_over() {
 	assert!(hole(false), "nobody mended it yet");
 	assert!(!hole(true), "it is over");
 }
+
+/// A piece that never went through steps begins with the one that is named, by
+/// `go_on` as by `start`: those before it are left out.
+#[test]
+fn a_new_piece_begins_with_the_step_that_is_named() {
+	let site = Site::new();
+	site.set(KINDS);
+	becomes(&site, "chore");
+	let said = piece(
+		&site,
+		&json!({"action": "go_on", "piece": "W-01", "step": "quick",
+			"task": "Build the retry."}),
+	)
+	.expect("it goes");
+	let says = "build, quick, review, beginning with quick. foreman";
+	assert!(said.contains(says), "{said}");
+	until(&site, "– build  ✓ quick  ▶ review");
+	let args = site.file("args.a0");
+	assert!(args.contains("--agent\nmy-reviewer"), "{args}");
+	assert_eq!(site.file("args.a1"), "", "no worker for the first");
+
+	let tree = site.ground.worktree("two");
+	let said = piece(
+		&site,
+		&json!({"action": "start", "name": "Two", "kind": "chore",
+			"worktree": tree, "task": "Build more.", "step": "review"}),
+	)
+	.expect("it starts");
+	assert!(said.contains("beginning with review"), "{said}");
+	until(&site, "– build  – quick  ▶ review");
+}
+
+/// A step that the kind lacks, or one that only mends, is no step to begin
+/// with, and nothing is left behind.
+#[test]
+fn a_new_piece_is_not_begun_with_a_wrong_step() {
+	let site = Site::new();
+	site.set(KINDS);
+	becomes(&site, "chore");
+	let tree = site.ground.worktree("two");
+	let wrong = [
+		(
+			"nonsense",
+			"has no step nonsense: its steps are build, quick, review, and to \
+			 mend something fix",
+		),
+		(
+			"fix",
+			"fix mends what a step found, and nothing was found yet: name one \
+			 of build, quick, review",
+		),
+	];
+	for (step, says) in wrong {
+		for input in [
+			json!({"action": "go_on", "piece": "W-01", "step": step,
+				"task": "Build the retry."}),
+			json!({"action": "start", "name": "Two", "kind": "chore",
+				"worktree": tree, "task": "Build more.", "step": step}),
+		] {
+			let why = piece(&site, &input).expect_err("it is refused");
+			assert!(why.contains(says), "{why}");
+		}
+	}
+	let why = goes_on(&site, None).expect_err("nothing was begun");
+	assert!(why.contains("never went through steps"), "{why}");
+	let page = site.tool("one", "state", &json!({})).expect("a page");
+	assert!(!page.contains("W-02"), "{page}");
+	let runs: i64 = site
+		.ground
+		.store()
+		.read()
+		.query_row("SELECT count(*) FROM flow_runs", [], |row| row.get(0))
+		.expect("it is read");
+	assert_eq!(runs, 0);
+}

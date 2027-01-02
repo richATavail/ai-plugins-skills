@@ -1006,14 +1006,18 @@ pub fn assert_by_hand(
 
 /// Has a piece go through the steps of its kind by itself.
 ///
+/// It begins with `step`, where one is named: those before it are left out.
+///
 /// # Errors
 /// That the person set no workflow for its kind or it is not right, that the
-/// piece has no worktree, or that it goes by itself already.
+/// piece has no worktree, that it goes by itself already, or that the step is
+/// none of them or only mends.
 pub fn begin(
 	write: &Connection,
 	(home, project): (&Path, &str),
 	id: PieceId,
 	(task, prompt): (&str, &str),
+	step: Option<&str>,
 	now: Moment,
 ) -> Result<String> {
 	let settings = Settings::of(home, Path::new(project));
@@ -1046,6 +1050,24 @@ pub fn begin(
 			"{id} goes through its steps by itself already"
 		));
 	}
+	let all = steps.join(", ");
+	// How many come before the one it begins with.
+	let before = match step {
+		Some(step) => {
+			let menders = menders(&steps, &settings);
+			if menders.contains(&step) {
+				return refused(format!(
+					"{step} mends what a step found, and nothing was found \
+					 yet: name one of {all}"
+				));
+			}
+			steps
+				.iter()
+				.position(|it| it == step)
+				.ok_or_else(|| no_such_step(id, step, &steps, &menders))?
+		}
+		None => 0,
+	};
 	write.execute(
 		"UPDATE flow_runs SET counts = 0 WHERE project = ?1 AND piece = ?2",
 		params![project, id.0],
@@ -1056,20 +1078,53 @@ pub fn begin(
 			(SELECT busy_at FROM flows WHERE project = ?1 AND piece = ?2))",
 		params![project, id.0, steps.join("\n"), task, prompt, now.0],
 	)?;
+	for step in &steps[..before] {
+		leave_out(write, (project, id), step, now)?;
+	}
 	let on = (Some(id), None);
-	happened::note(
-		write,
-		project,
-		on,
-		now,
-		"goes by itself",
-		&steps.join(", "),
-	)?;
+	happened::note(write, project, on, now, "goes by itself", &all)?;
+	let from =
+		step.map_or_else(String::new, |it| format!(", beginning with {it}"));
 	Ok(format!(
-		"{id} goes through its steps by itself now: {}. foreman starts each, \
+		"{id} goes through its steps by itself now: {all}{from}. foreman \
+		 starts each, \
 		 reads how it ended, and has what one finds mended once. Start nobody \
 		 on it and report nothing of it: you are told when it is ready to \
-		 merge, or when it needs you",
+		 merge, or when it needs you"
+	))
+}
+
+/// Notes a step as passed over, so that the one after it is the next to be done.
+fn leave_out(
+	write: &Connection,
+	(project, id): (&str, PieceId),
+	step: &str,
+	now: Moment,
+) -> Result<()> {
+	write.execute(
+		"INSERT INTO flow_runs (project, piece, step, began_at, ended_at,
+			result) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
+		params![project, id.0, step, now.0, Outcome::Left.word()],
+	)?;
+	Ok(())
+}
+
+/// The refusal of a step that a piece cannot go on with, which says those that
+/// it can.
+fn no_such_step(
+	id: PieceId,
+	step: &str,
+	steps: &[String],
+	menders: &[&str],
+) -> Trouble {
+	let menders = if menders.is_empty() {
+		String::new()
+	} else {
+		format!(", and to mend something {}", menders.join(", "))
+	};
+	Trouble::Refused(format!(
+		"{id} has no step {}: its steps are {}{menders}",
+		line(step),
 		steps.join(", ")
 	))
 }
@@ -1324,15 +1379,7 @@ pub fn go_on(
 			.clone(),
 		Some(from) if flow.steps.iter().any(|it| it == from) => from.to_owned(),
 		Some(from) => {
-			let menders = if menders.is_empty() {
-				String::new()
-			} else {
-				format!(", and to mend something {}", menders.join(", "))
-			};
-			return refused(format!(
-				"{id} has no step {}: its steps are {all}{menders}",
-				line(from),
-			));
+			return Err(no_such_step(id, from, &flow.steps, &menders));
 		}
 		None => flow
 			.first_open(&seen.settled)
@@ -1392,11 +1439,7 @@ pub fn go_on(
 			params![project, id.0, step, AT_LIMIT],
 		)?;
 		if flow.steps.contains(step) {
-			write.execute(
-				"INSERT INTO flow_runs (project, piece, step, began_at, ended_at,
-					result) VALUES (?1, ?2, ?3, ?4, ?4, ?5)",
-				params![project, id.0, step, now.0, Outcome::Left.word()],
-			)?;
+			leave_out(write, (project, id), step, now)?;
 		}
 	}
 	// A step that did not mend for one that is done all the same.

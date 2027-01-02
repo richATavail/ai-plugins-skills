@@ -908,11 +908,12 @@ impl Asking {
 				let at = (&*self.home, &*project);
 				let task = call.task.as_deref();
 				let prompt = call.prompt.as_deref().unwrap_or_default();
+				let step = call.step.as_deref();
 				let write = self.store.write()?;
 				let id = piece::start(&write, whose, &given, now)?;
 				if let Some(task) = task {
 					let said =
-						flow::begin(&write, at, id, (task, prompt), now)?;
+						flow::begin(&write, at, id, (task, prompt), step, now)?;
 					write.commit()?;
 					self.first_step(id)?;
 					return Ok(format!("{id} is started. {said}{holding}"));
@@ -991,8 +992,9 @@ impl Asking {
 				let (said, found) = if let Some(task) = task
 					&& flow::of(&write, &project, id)?.is_none()
 				{
+					let step = call.step.as_deref();
 					let said =
-						flow::begin(&write, at, id, (task, prompt), now)?;
+						flow::begin(&write, at, id, (task, prompt), step, now)?;
 					(said, String::new())
 				} else {
 					let from = (call.step.as_deref(), task);

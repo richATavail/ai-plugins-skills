@@ -790,7 +790,7 @@ if_failed = "build"
   what was done of the steps that stay counts. A piece that goes keeps the steps it began with until it is stopped.
 - **The session can have a stopped piece go on with any step,** also with one that only an `if_failed` names. That one gets what the step
   found at which the piece stopped, also where the piece has another kind now that lacks this step. That the step was stopped is no finding. Then the piece is judged again. So you can leave out the `if_failed` of a review where the session is
-  to see its findings first, and still have them mended by the step that is made for it.
+  to see its findings first, and still have them mended by the step that is made for it. A new piece can begin with any of its steps too, and those before it are left out.
 - **Each time it goes on it can be given a new task,** as often as needed. A worker gets the first task of the piece and the last one given. How
   many lie between is said to it, and where it can read them; they all stay on the piece.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
