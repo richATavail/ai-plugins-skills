@@ -5,6 +5,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 **New in 0.14.5**
 
 - **A worktree from which a job for another computer still has to be sent is in use.** It was listed as free while such a job waited for its turn, so you could delete the files that were still to be sent. Once they are sent, the worktree no longer counts as in use for that job.
+- **A step that mends begins however long the findings are.** After a piece had been given another kind, a long finding of a step that it no longer had could stop it for good, with "the task is too long to be handed over so". Now the oldest of such findings make room, and the step is told of each where all of it stands. It is also told so where it gets only the end of a long report.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew. Your settings and the record stay as they are.
 
