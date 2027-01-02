@@ -52,7 +52,7 @@ And each finding:
 | It is | When | Who can say so |
 | --- | --- | --- |
 | **open** | it was recorded; or a later look found it still there; or somebody says that it is not over after all, as where a mend was lost in a merge | a reviewer, whoever coordinates, the person |
-| **mended** | the code was changed for it; named is the state with the change, by its commit where there is one | whoever mended it, whoever coordinates, the person |
+| **mended** | the code was changed for it; named is the state with the change, by its commit where there is one. Is the own change there the same as the one that was reviewed, it is refused: nothing was mended in this piece, so it is put off or not right | whoever mended it, whoever coordinates, the person |
 | **gone** | a later review that goes on from this one looked at it and did not find it any more | that reviewer |
 | **put off** | it is true and is not mended now; named is where it is kept, as a ticket | the lead, the person; the coordinator by a written rule, where it is low and no condition; where it is reserved, as REV-17 says |
 | **not right** | what it says is not so; named is what shows that | the lead, the person; where it is reserved, as REV-17 says |
@@ -102,23 +102,25 @@ said before stays to be read. Did somebody else change it since the one who spea
 written.
 *Why:* whoever comes to it a month later has only that.
 
-**REV-8** Who wrote the code can say that a finding was mended, and no more. To put it off or to call it not right is for those whom the
-table above names, in their own name. An agent or a worker that worked on the piece can do neither. A session that does it for a condition
-says with it that it did not write that code itself; did it, it leaves this to the person. What was put off is shown with the piece and with
-the plan for as long as the ticket is open that it went into, and is said at the landing (CNT-10). While a condition is open, the same holds
-for whoever wants to hold the review good or to leave it out (STP-6).
+**REV-8** Who wrote the code can say that a finding was mended, or record that they hold it or the brief to be wrong, and no more. The
+second leaves it open, and is a yes to question 5 of [The coordinator](040-the-coordinator.md). To put it off or to call it not right is for
+those whom the table above names, in their own name. An agent or a worker that worked on the piece can do neither. A session that does it
+for a condition says with it that it did not write that code itself; did it, it leaves this to the person. What was put off is shown with
+the piece and with the plan for as long as the ticket is open that it went into, and is said at the landing (CNT-10). While a condition is
+open, the same holds for whoever wants to hold the review good or to leave it out (STP-6).
 *Why:* a writer who releases themselves from what the reviewer asked is what a review is there to prevent. And to put off is often right, if
 it is seen.
 
 **REV-17** The reviewer alone says whether a finding is reserved, by its own judgment, as a mark with a reason and not in the words of the
 finding; its brief tells it of the mark. Whoever coordinates can have it mended like any other. To put it off, to call it not right, or to
-hold the review good or leave it out while it is open, is for the lead, if it did not write that code and did not decide as the coordinator
-on that piece; else for the person. The lead can always leave it to the person. It decides with the finding and the reason in the reviewer's
-words before it, and gives its own reason. To the person it is put as a decision in the ledger with all of that, and their answer binds
-(WRD-5): it needs a clear yes, and without one, also where the decision was dropped or the ledger is off, the finding stays open. Is there
-no lead, it is for the person. What they decided is kept with the finding. Where two findings are one (REV-10), the mark holds for both, and
-it stays when the finding is looked at again. Is the finding open as its piece lands, that holds up nothing (CNT-10), and is a warning until
-it is over. A project can keep it for the person alone, by taking `finding.reserved` from the lead (CAP-8).
+hold the review good or leave it out while it is open, is for the lead, if it is not its own work (CAP-4) and somebody else coordinates the
+piece; else for the person. Nobody else does while no coordinator is switched on, or while the lead has the piece in its own hands (ESC-14)
+or is the coordinator too. The lead can always leave it to the person. It decides with the finding and the reason in the reviewer's words
+before it, and gives its own reason. To the person it is put as a decision in the ledger with all of that, and their answer binds (WRD-5):
+it needs a clear yes, and without one, also where the decision was dropped or the ledger is off, the finding stays open. Is there no lead,
+it is for the person. What they decided is kept with the finding. Where two findings are one (REV-10), the mark holds for both, and it stays
+when the finding is looked at again. Is the finding open as its piece lands, that holds up nothing (CNT-10), and is a warning until it is
+over. A project can keep it for the person alone, by taking `finding.reserved` from the lead (CAP-9).
 *Why:* whoever coordinates wants to get on. Where the reviewer thinks that much depends on it, somebody decides who does not.
 
 **REV-9** A review that goes on from others writes what it found to the findings of those, once its look is whole: gone, still there, or

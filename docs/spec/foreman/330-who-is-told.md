@@ -43,17 +43,22 @@ places and shifts](020-roles-and-places.md).
 | a piece or a wave, or a job, an agent or a worker for it | whoever coordinates it. Is that the lead, and no lead there that hears, it is the person |
 | a job, an agent or a worker for no piece | the session that asked for it, or the one that took its work over. Where that one is over or unheard, the person |
 | a plan, a release, or the main branch | the lead. Where none is there that hears, the person |
-| what was written or handed up to a role | whoever holds that place (MSG-10). Is it empty, the person sees it as a warning, and gets no line |
+| what was written or handed up to a role | whoever holds that place (MSG-10). Is it empty, it is a warning, and the person gets a line for what would have woken the holder |
+| what came back on something that somebody wrote (MSG-14) | the one who wrote it |
+| a piece that has landed or was dropped | the lead |
+| a piece that a chat without a role began | whoever coordinates it; to that chat what became of it goes along: that it was joined, stopped or dropped |
 | the context of a session | that session, where it holds a place |
 | what a session had set itself for a time, or a usage limit that had cut it off | that session, or the one that took its work over. Where that one is over or unheard, the person |
 | an item of the ledger | the session that it is with (LED-4, LED-5). Is it orphaned, nobody until a session has it: the person sees it as a warning, and gets no line |
 | the whole computer, the account, or foreman itself | whom the table below names |
 
-A coordinator is not woken: for what it has to decide, a fresh one is started (ESC-5), and is given what it has to know. Where "wakes"
+A coordinator is not woken: for what it has to decide, a fresh one is started (ESC-6), and is given what it has to know. Where "wakes"
 stands in the table below and the coordinator hears it, that is meant.
 
-A session without a role hears only of jobs that it ordered itself, of its own pieces, and of the items of the ledger that are with it.
-Nothing else of foreman's reaches it.
+What only goes along stands on the page that the next one is given, and with the lead once the piece has landed.
+
+A session without a role hears only of jobs that it ordered itself, of what became of its own pieces, of what it wrote, of the items of the
+ledger that are with it, and of what it asked for itself, as a compaction or a time. Nothing else of foreman's reaches it.
 
 Where the person hears in place of a session, they get a line only for what would have woken it. What would only have gone along stays due
 for whoever takes the work over.
@@ -111,11 +116,12 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 31 | a decision was not touched for long (LED-6) | goes along |
 | 29 | a finding is open of a piece that landed or was dropped, or of a review that the session did not start and that is with it now (REV-11) | goes along. Person: a line |
 | 30 | the person replied to a decision, or wrote a question, or one that was put off for later waits again (LED-12) | wakes, when and how as said there |
-| 32 | something was handed up to the lead, or asked of it (ESC-8, CAP-5), or an instruction or question was written to its place | wakes, by its level (MSG-10) |
+| 32 | something was handed up to the lead, or asked of it (ESC-9, CAP-6), or an instruction or question was written to its place | wakes, by its level (MSG-10) |
 | 33 | whoever registered an action is gone, and it is not over (INT-7) | wakes where something is held up for it, else goes along |
 | 34 | something was found that nobody registered (INT-9) | goes along. Person: a line |
 | | **Only the person can do something** | |
 | 35 | a place that they wanted for a chat is empty now (ROL-8) | person: a line in that chat |
+| 36 | an answer, a reading or a question back came (MSG-14) | session: wakes if something of it stands still until then, else goes along. An agent or a worker: with its next turn, or as the answer to its call. Person: a line, if something is asked of them |
 | 22 | a worker waits for their answer or permission | person: a line, and the phone where they have it switched on. Session: goes along, as nothing to do for it. To send it to the phone, the first session of the project is woken that stands still, if need be another one: it is given the words to send and no more |
 | 23 | a chat has to load foreman again | person: a line in that chat |
 | 24 | foreman has to be updated, there is a mistake in the settings, or the ledger or the reviews cannot be read | person: a line |
@@ -181,7 +187,7 @@ Everything else goes along. A new kind of message is sorted by this, and is adde
 *Why:* each waking reads the whole context again. Ten small ones cost more than the work they are on.
 
 **TLD-11** What is due for a session is given together, and not while a turn runs or a compaction is under way: first what wakes, in the
-order in which it happened, then what goes along.
+order of MSG-10, then what goes along.
 *Why:* each by itself would be a turn of its own.
 
 **TLD-12** Did every look of a chat fail for the time *cannot look*, the chat itself says so once, with the reason and with what to do: a

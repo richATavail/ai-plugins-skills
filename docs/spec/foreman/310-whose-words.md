@@ -33,7 +33,7 @@ a task, the first prompt that a program starts a chat with. Claude reads all of 
 | **Reply** | Words of theirs to a decision, whatever they say. |
 | **Clear yes** | To a decision that asks for an approval (WRD-7): that they picked the option which is marked as the one that approves, and wrote nothing beside it; or that the session which settles it read what they wrote as a yes without a condition, and said so (WRD-8). |
 | **Order** | A line of theirs that nobody asked for and that the session read as telling it to do a certain thing, as "Build and release version 1.0", and said so. |
-| **Instruction** | A line of theirs that they wrote to a role as one ([Messages](340-messages.md)). It lets work go on as far as it says, and approves nothing unless it was asked for as an approval (MSG-4). |
+| **Instruction** | An order that they wrote to a role as one ([Messages](340-messages.md)). What it is good for is as for any order (MSG-4). |
 | **Settled** | The person or a session said how the decision was made. |
 | **Dropped** | It was said, with a reason, that the question is no longer needed. Nobody decided anything by that. |
 | **Approval** | A yes that binds: one that goes on counting, as of a plan, of a change to a closed list, or for all work of one kind; or one to something that cannot be taken back, as a release. |
@@ -81,10 +81,11 @@ something, as `/foreman take` or `/ledger off`. A command that a program gives i
 | Use | Such as | Theirs | Told |
 | --- | --- | --- | --- |
 | **work goes on** | a piece, a row or a reminder that waited for the decision | yes, once it is settled | yes, once it is settled, and it is shown as told, by which session |
-| **it binds** | a plan, a change to a closed list, an approval for all work of one kind, a release that is begun | a clear yes, once it is settled; for a release also an order | no |
+| **it binds** | a plan, a change to a closed list, an approval for all work of one kind, and what ARC-12 names, as a release that is begun or a branch that is deleted | a clear yes, once it is settled; for what ARC-12 names also an order that says just that, by WRD-9 | no |
 
 A decision that is open, that was dropped, that ran out of time or that a program answered is good for neither. Did work wait for one that
-was dropped, whoever coordinates is told, and can have it go on in its own name.
+was dropped, whoever coordinates is told, and the lead can have it go on in its own name; but not where it waited for what is the person's
+alone (ARC-12), or for a step at which the project wants them asked. There the question is put again, or the piece is given up.
 *Why:* to go on can mostly be taken back tomorrow. What binds is read as the person's will by every session that comes after, and what was
 published stays so.
 
@@ -128,7 +129,8 @@ wherever a decision is shown, their words stand first and what was made of them 
 
 **WRD-11** A session settles a decision only by what the person said, and its name stands with it. Did they say nothing, or nothing that
 decides it, as a question back, it can only drop it once it is no longer needed, with a reason. Only a chat of the project itself can
-settle, drop or tie, and none of its agents and workers. One of another project can only where the person answered in it.
+settle, drop or tie, and none of its agents and workers, so also no coordinator: what one of these put, the lead settles. One of another
+project can only where the person answered in it.
 *Why:* it was asked because it was theirs to decide. Silence is no answer.
 
 **WRD-12** Each reply of theirs, by the ID or in a pane or view, to a decision that is settled or dropped opens it again, whatever it says.
@@ -149,9 +151,9 @@ result good or to leave a step out, is done in its own name, and is never shown 
 *Why:* a session decides much, and that is meant so. But it has to be seen who decided.
 
 **WRD-15** Is the ledger turned off, doors are still told apart by the same judge, and commands of the person's go on. Work that waits for a
-decision goes on waiting, until the ledger is on again or whoever coordinates lets it go on in its own name. Approvals that were given
-before go on counting. An approval is then given by the person alone, by a key in foreman's view or a command that they type, and a refusal
-names these.
+decision goes on waiting, until the ledger is on again or the lead lets it go on in its own name, as far as WRD-5 allows that. Approvals
+that were given before go on counting. An approval is then given by the person alone, by a key in foreman's view or a command that they
+type, and a refusal names these.
 *Why:* who does without the ledger has not given up the say in their own work.
 
 ### What is kept

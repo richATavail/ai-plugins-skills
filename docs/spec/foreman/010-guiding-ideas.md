@@ -60,8 +60,9 @@ role and its places. Who did something belongs to the one who did it ([020](020-
 **ARC-10** What a role may do is a list of capabilities, and what is not on the list is refused ([030](030-capabilities.md)).
 *Why:* a text that asks an agent not to do something is overlooked one day, most of all by a small model.
 
-**ARC-11** Whoever did the work never releases it from what a check or a reviewer asked. That is decided by somebody else, and where there
-is nobody else, by the person.
+**ARC-11** Whoever did the work never releases it from what a check or a reviewer asked: they neither put a finding off nor call it not
+right, and neither hold a result good nor leave a step out. That is decided by somebody else, and where there is nobody else, by the person.
+Whose work something is, is said in CAP-4.
 *Why:* whoever did it wants to be done, and sees it with the same eyes that overlooked the mistake.
 
 **ARC-12** These are the person's alone, and need a yes of theirs that binds ([310](310-whose-words.md), WRD-5):
@@ -69,7 +70,7 @@ is nobody else, by the person.
 | What | That is |
 | --- | --- |
 | **to publish** | a release, a push to where others fetch from, and anything that others can read from then on |
-| **to delete** | files, branches, records or results that somebody made, and that cannot be had back from what is kept |
+| **to delete** | files, branches, records or results that somebody made, and that cannot be had back from what is kept. What the programs made for themselves, and what a rule here says goes after a time, is not meant (REV-13, LED-10) |
 | **settings of theirs** | what stands in their own files, and the permissions of Claude Code |
 | **third parties** | to write to somebody, to file something, or to order or pay for something in their name |
 | **new features** | that one is built, and the specification that it is built by |
@@ -84,10 +85,11 @@ default, and it works without any settings. Each part says which of its rules a 
 
 | Fixed | A project's to set |
 | --- | --- |
-| whose words are the person's, and what only they may do | which roles there are, how many places each has, and in which areas |
+| whose words are the person's, and what only they may do | which roles there are, in which areas, and how many places each has, up to what the person's own settings allow |
 | that a place has one holder, and that foreman sees itself when something is over | what a role may do, up to what the person's own settings allow |
 | that nothing is hidden, and that what is not known is called so | what a chat does when it clocks in |
-| that whoever did the work does not release it | the steps of the work, and what has to be registered besides |
+| that whoever did the work does not release it | what its coordinator is, what it decides, and when it hands up |
+| that who decided something, and why, is kept | the steps of the work, and what has to be registered besides |
 
 *Why:* the way in which one person works is an example and no rule. But a list of warnings that can be switched off, or a place with two
 holders, is of no use to anybody.
@@ -99,8 +101,8 @@ the code of the program it belongs to, and the others read it by that program's 
 ### What a rule is worth
 
 **ARC-15** Of each rule it is said how it is held: **refused**, where foreman can prevent the action; **seen**, where it can only find out
-afterwards and shows it; or **told**, where it can only ask for it. The READMEs say it too. Nothing that is only told is shown as if it were
-certain.
+afterwards and shows it; or **told**, where it can only ask for it. The READMEs say it too. Where a part has no table for that, its rules
+are on what the programs do themselves, and they hold to them. Nothing that is only told is shown as if it were certain.
 *Why:* an agent with a free shell can go around nearly everything. Whoever believes in a lock that is none stops looking.
 
 **ARC-16** The rule comes first. Where the code does otherwise, the code is changed; where the rule turns out to be wrong, the rule is

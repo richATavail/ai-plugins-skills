@@ -1,7 +1,7 @@
 # Messages: questions and instructions to a role
 
-Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it. It is a part for
-ledger-pane, which keeps the messages, and for foreman, which sees that they arrive.
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it. What the person writes,
+and what they are asked, is kept by ledger-pane; what the roles write to each other, by foreman, which also sees that all of it arrives.
 
 It covers what the person and the roles write to each other, who sees it, and how long it holds. What foreman tells by itself is in [Who is
 told what](330-who-is-told.md), what the person is asked in [Whose words count](310-whose-words.md), and how long an item stays in [The
@@ -26,7 +26,8 @@ A role is an address. What is written to it waits there for whoever holds it, no
 | **In force** | An instruction was given and is not over. |
 | **For once** | An instruction that is over as soon as it was carried out: "begin W-31 now". |
 | **Standing** | One that holds until something happens or somebody ends it: "merge nothing today". |
-| **Reading** | The line in which whoever got an instruction says what they took it for. |
+| **Reading** | What whoever got an instruction took it for: a line in words, and from a list that a program can go by: for which piece, row, area or project it holds, and when it is over (once it was carried out, at a time, when a piece, a row or a decision is over, or when its writer ends it). |
+| **Request** | What a role hands up, or asks of another. It is between roles, and not the person's. |
 | **Writer** | The person, or the shift that wrote it. |
 
 ## What a message has
@@ -35,9 +36,9 @@ A role is an address. What is written to it waits there for whoever holds it, no
 | --- | --- | --- |
 | **To** | a role, a place with an area, one session, or a topic | a role, or a place with an area |
 | **About** | a piece, a row, a decision, or nothing in particular | the same, and it holds for that alone; if nothing is named, for the area or the project |
-| **From** | the person; any role that has `message.ask` | the person; the lead, to the coordinator |
+| **From** | the person | the person; the lead, to the coordinator |
 | **First comes back** | an answer, a question back, or "later" (LED-9) | its reading, or a question back |
-| **Over when** | it is closed (LED) | it was carried out; what it waited for happened; its writer ends it; or what it is about is over |
+| **Over when** | the person closes it (LED) | what its reading names has come; its writer ends it; or what it is about is over |
 | **Until then** | it waits with whoever holds the place | it is given to everybody who takes the place |
 
 ## Rules
@@ -49,10 +50,10 @@ chat of the project. There they choose to whom it goes and whether it is a quest
 is opened by a key, with that piece filled in. If they choose nothing, it is a question to the lead, and it says so before it is sent.
 *Why:* a second place to write in would be a second place to look for answers. And an order should never be given by accident.
 
-**MSG-2** What the person writes to the coordinator is not given to the lead, and does not wake it. The lead sees it in the list of
-instructions, and the state page names those in force on its pieces.
-*Why:* the context of the lead is the most expensive one there is. But the lead must be able to see why something goes otherwise than
-planned.
+**MSG-2** What the person writes to the coordinator does not wake the lead. The lead sees it in the list of instructions, and is given those
+in force together with whatever it has to decide in the coordinator's place or that is handed up to it; they bind it as they bind the
+coordinator. Is no coordinator switched on, that is said as the person writes, and it goes to the lead.
+*Why:* the context of the lead is the most expensive one there is. But "merge nothing today" must hold whoever it is that would merge.
 
 **MSG-3** With each message, and with each decision that is put to the person, stands who wrote it: the role, its area, the piece, and when
 that shift began. Where it was an agent or a worker without a role, its name stands there. The program fills this in, and nobody can write
@@ -62,18 +63,21 @@ it themselves.
 ### An instruction
 
 **MSG-4** An instruction by the person counts as their word (WRD-1): it must have come by a door that is theirs. It says what is to be done
-within what the role may do, and gives it no new capability. It is no approval that binds (WRD-5), unless it is asked for and given as one.
-*Why:* "merge it all" is an order to the coordinator, and no permission to publish.
+within what the role may do, and gives it no new capability. It is an order (WRD-5): of what is theirs alone it approves just what it names
+in so many words, by the way of WRD-9, and nothing that might follow from it.
+*Why:* "merge it all" is an order to the coordinator, and no permission to publish. "Publish 1.0" is one.
 
 **MSG-5** Before anything is done by an instruction, whoever got it writes its reading: what will be done, for what it holds, and when it is
 over. If it is unclear, they ask back, and do nothing by it. The person can correct the reading; what they write is then the instruction.
-The first who takes the place writes the reading, and all later ones go by it.
+The first who takes the place writes the reading, and all later ones go by it. foreman goes by the list in it: it sees when the instruction
+is over, and everything on which was decided "not now" because of it is then an event again.
 *Why:* a fresh coordinator for each decision would read the same words in another way each time. With a reading there is one meaning, and
 the person has seen it.
 
 **MSG-6** All instructions in force are in one list, with their readings, their writers, and what was done by each so far. They are given to
-everybody who takes the place: those on the piece at hand, on its area, and on the project. If one could not be given, nothing is decided by
-the one who lacks it.
+everybody who takes the place: those on the piece at hand, on its area, and on the project. If one cannot be read, nothing is decided that
+it might hold for, and that is said. That the ledger was turned off ends none: foreman goes on reading those in force, and the person ends
+them by a key in foreman's view, where they can also write a new one.
 *Why:* an instruction that the next one does not know of was not given.
 
 **MSG-7** If two instructions do not agree, the person's goes before the lead's, and of one writer the later one. That this happened is
@@ -114,11 +118,24 @@ once. Everything else stays in the queue until it was dealt with, also over a co
 foreman can neither hold it back nor order it. The state page says so.
 *Why:* somebody who believes that everything is in the queue overlooks the rest.
 
+### Between the roles
+
+**MSG-13** What one role hands up to another or asks of it is a request, and foreman keeps it. It is with the place that it was written to.
+It is over once it was answered and the one who asked has received that, or once what it is about is over; nobody has to close it, and it
+never waits with the person. Is the one who asked over, the answer goes to whoever coordinates the piece. The person sees all requests in
+foreman's view, with their answers, and can answer one in the role's place.
+*Why:* what the roles settle among themselves must not fill the list of what waits for the person. But they should be able to read along.
+
+**MSG-14** Whoever wrote something hears what came back: the answer, the reading, a question back, or that it was handed up. An agent or a
+worker that waits for it is told, and a session is woken if something of it stands still until then. The person sees it in the thread; what
+asks something of them is a question that is with them (LED), with a line in the chat.
+*Why:* an answer that only stands somewhere has not been given.
+
 ## How each rule is held
 
-| **Refused** | MSG-3, 4, 8: the programs fill in the writer, and a missing capability stays missing |
+| **Refused** | MSG-3, 4, 8, 13: the programs fill in the writer, and a missing capability stays missing |
 | --- | --- |
-| **Seen** | MSG-5, 6, 7, 9: the reading, and what was done by it |
+| **Seen** | MSG-2, 5, 6, 7, 9, 14: the reading, and what was done by it |
 | **Told** | that an agent truly goes by an instruction that it was given |
 
 ## Three cases

@@ -24,11 +24,12 @@ Whether it still *counts* is another question, and is asked anew each time someb
 | --- | --- |
 | **Code** | All files of a folder as they are there, whether committed, staged, or not yet known to git. Not part of it is what git is told to ignore, what the person's settings leave out, as the files of a tracker, and what foreman leaves out by itself, as the folders that editors write; the README names these. Two states are the same code if the same files are in them, each with the same content, the same right to be run, and the same target where it is a link. Of a submodule its commit counts. |
 | **The code of a piece** | That of its folder. Has it none, that of the last commit of its branch. That it was merged changes nothing in it; what is done on the piece afterwards does. The same for a wave. |
-| **Own change** | The lines that a piece adds and takes away, compared with what it is built on: the main branch, its wave, or the branch of another piece. What came from there since is not part of it. That the piece was merged changes nothing in it; what is done on it afterwards does. Two own changes are the same only if in the same files the same lines were added and taken away, to the character, white space too, between the same lines around them, with the same rights and links; of a file that is no text, if it is the same before and after. |
+| **The line of finished work** | The branch into which finished pieces and waves are joined before the person publishes anything (ESC-11). In a project that has none it is the main branch. |
+| **Own change** | The lines that a piece adds and takes away, compared with what it is built on: the line of finished work, its wave, or the branch of another piece. What came from there since is not part of it. That the piece was merged changes nothing in it; what is done on it afterwards does. Two own changes are the same only if in the same files the same lines were added and taken away, to the character, white space too, between the same lines around them, with the same rights and links; of a file that is no text, if it is the same before and after. |
 | **Wanted** | What the project wants done for a piece or a wave: its steps, and of a step each part, each system and each command that the settings name. Each of these is a thing by itself. |
 | **Check** | A command that says of the code whether it is good. |
 | **Maker** | A step that makes the code and does not judge it, as in [Folders and steps](120-folders-and-steps.md). Its success stays when the code changes (STP-3), and nothing below speaks of it. |
-| **Held good** | The person or the lead said of a result, with a reason, that it is good all the same (STP-6). |
+| **Held good** | The person, or the lead where the work is not its own (CAP-4), said of a result, with a reason, that it is good all the same (STP-6). |
 | **Tried fault** | A fault that is put into the code on purpose, to see whether a check finds it. It is registered with foreman before (CNT-14). |
 
 ## What each result speaks of
@@ -103,6 +104,13 @@ the review, and is a result of nothing else.
 else is wanted of each piece. The workflow of a piece passes over a step that is not wanted of it, as if it were left out, and the piece is
 ready without it.
 *Why:* to see all together is what a wave is for. A piece that waited for it could never be merged into it.
+
+**CNT-20** The code of the line of finished work is code by itself, and speaks for no piece. After each joining the quick checks are wanted
+of it, and before something is published from it, the full checks and the runs on other systems, of the state that is published. Were they
+done for just that code already, they count (CNT-7). Does one fail, that is an event for the lead, and until it passes, nothing else is
+joined but what mends it. What is open of it is said at a landing (CNT-10).
+*Why:* two pieces that are good by themselves and go together without a conflict can still break each other, and no check of either has seen
+that.
 
 **CNT-9** A review that counts though something was taken in since says so wherever it is shown. Whoever coordinates can ask for another.
 *Why:* a review is what costs most, and it looks at the change. Whether something else goes badly with it now is for the checks to find, and

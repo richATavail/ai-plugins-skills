@@ -164,7 +164,8 @@ whoever hears of its end is told once, and the view shows it. Nothing else follo
 **LIN-12** A place in the line belongs to the order, and not to a process. Was the order handed over, or given by a workflow, it stays until
 it begins or is taken back. Goes somebody away who waited at it and did not hand it over, the place is kept for the time *coming back*:
 whoever gives the same order again has it again. Until then it does not begin and holds up nobody, and after that time it is over as never
-began.
+began. An order that waits and is changed to ask for less memory, fewer cores or a shorter time keeps its place; changed in any other way it
+is another order.
 *Why:* an agent ends and its work goes on. And who was let go after four minutes is not to stand at the end again.
 
 **LIN-13** An order that waits does not end because the process is gone that waited for it, as after a crash or a restart of the computer.

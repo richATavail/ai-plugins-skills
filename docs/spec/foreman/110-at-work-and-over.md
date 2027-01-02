@@ -194,8 +194,9 @@ several. Whether it still runs, its process says; what the host once listed only
 worker's process is gone.
 
 **END-17** What a worker that foreman started left running is ended by foreman once it is idle, and the session is told its name. What an
-agent or a session left running is never ended by foreman. Neither is what the person said may stay, nor a job: the line and its own limits
-hold it. And what a worker still waits for is not left running.
+agent or a session left running is never ended by foreman. Neither is what the person said may stay, nor what was registered to run on until
+the time that was given with it (INT), nor a job: the line and its own limits hold it. And what a worker still waits for is not left
+running.
 *Why:* a command that waits for input which never comes looks like work, and everything after it stands still. A job that waits an hour for
 its place does nothing either, and is right to.
 
@@ -225,9 +226,10 @@ an older version that knows no stretches wrote down is a reason to look, and nev
 *Why:* between the two, a process can break or finish by itself. Whoever reads "cut off" looks for a fault, where the person had simply
 stopped it; and a result that came before the wish did anything is not thrown away.
 
-**END-25** The person may end anything that foreman started, with what that left running; a session, only what belongs to its own work or
-was handed over to it, workers and jobs alike; foreman by itself, only what passed a limit that the person set, or what this specification
-names. What foreman only watches, it never ends.
+**END-25** The person may end anything that foreman started, with what that left running; the lead and the coordinator, what belongs to a
+piece of the project, as far as their role may (CAP); any other session, only what belongs to its own work or was handed over to it, workers
+and jobs alike; foreman by itself, only what passed a limit that the person set, or what this specification names. What foreman only
+watches, it never ends.
 *Why:* to end somebody else's work destroys what nobody here can judge.
 
 ## Not proven yet

@@ -79,21 +79,23 @@ clear one, what was in it is in none. An archived one takes nothing new, and is 
 which the person is told.
 *Why:* today it is written down before the question is put, and a question that Claude forgot is never put.
 
-**LED-4** Each open decision is with the session that put it. Each question that is not with the person is with the one session that it was
-given to as they wrote it: the one they wrote it to, or, where that is a worker of foreman's, the one that asked for the worker. Did they
-write it to a role, it is with that place: with whoever holds it, now or later, and is a warning while nobody does (ROL-5). Did they write
-it to the project, that is the lead; to a topic, the session of the topic in which they were last. Only sessions that are there count for a
-topic. Is none there, it goes to the first that opens in it, and is a warning until then. Once a question to a topic was given, it stays
-with that session. The person sees with whom it is as they write it, and whether that one is there. All programs work this out in one place.
+**LED-4** Each open decision is with the session that put it. Did the lead put it, or foreman, a coordinator, or a worker of a workflow, it
+is with the place of the lead that the piece belongs to, and so with whoever holds that place. Each question that is not with the person is
+with the one session that it was given to as they wrote it: the one they wrote it to, or, where that is a worker of foreman's, the one that
+asked for the worker. Did they write it to a role, it is with that place: with whoever holds it, now or later, and is a warning while nobody
+does (ROL-5). Did they write it to the project, that is the lead; to a topic, the session of the topic in which they were last. Only
+sessions that are there count for a topic. Is none there, it goes to the first that opens in it, and is a warning until then. Once a
+question to a topic was given, it stays with that session. The person sees with whom it is as they write it, and whether that one is there.
+All programs work this out in one place.
 *Why:* what goes to all is done by none, or by two.
 
 **LED-5** What is orphaned is shown as that from the moment in which it is so, in the list of warnings of its project (TLD-18): what it is,
-with whom it was, and since when. It is not given to another session by itself, however long it lasts. Three things end it. A session takes
-over the work of the one that it was with: then all its open items go along, with all replies to them that were not settled, also those that
-the one before had received, and it is given them at once, as a question that is to be seen at once (LED-12). Or the person gives that one
-item to a session of the project. Or the session that it was with is there again. Whoever gets it is told where it came from, and that by
-this nothing was settled. Nothing goes to another project. Does a session come back whose items are with another now, it is told so, and
-leaves them alone.
+with whom it was, and since when. It is not given to another session by itself, however long it lasts. What is with a place is not orphaned:
+it waits there (ROL-5). Three things end it. A session takes over the work of the one that it was with: then all its open items go along,
+with all replies to them that were not settled, also those that the one before had received, and it is given them at once, as a question
+that is to be seen at once (LED-12). Or the person gives that one item to a session of the project. Or the session that it was with is there
+again. Whoever gets it is told where it came from, and that by this nothing was settled. Nothing goes to another project. Does a session
+come back whose items are with another now, it is told so, and leaves them alone.
 *Why:* foreman is there to make things known and plain to see. What is moved in silence is as good as hidden, and a session that did not
 take the work over does not know what the question is about.
 
@@ -116,8 +118,9 @@ one, the tracker is asked for it; can it not be asked just then, it is at the ne
 *Why:* whether a command did what it looks like is known only to the tracker.
 
 **LED-9** A session answers a question with an answer, asks back, says later with a time or with the piece, row or decision that it waits
-for, or names the ticket that it made of it. These are four different things, and it says which. Only the session that a question is with
-answers it, and the lead; what an agent or a worker found out is handed to that one.
+for, or names the ticket that it made of it. These are four different things, and it says which. Only the one that a question is with
+answers it, which for a role is the holder of its place, also where that is a worker, and the lead; what an agent or a worker found out is
+handed to that one.
 *Why:* "I will look" is no answer, and today it ends the wait.
 
 ### How long it stays

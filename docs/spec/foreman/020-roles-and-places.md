@@ -32,7 +32,7 @@ Session, agent, worker, stretch, over and unheard are as in [Who is at work](110
 | **To clock in, to clock out** | To take a place, and to give it back. |
 | **Chat** | A session that a person talks with. |
 | **Lead** | The role that has the say over the design and the plan, and that the person talks with. |
-| **Coordinator** | The role that decides by written rules how the work goes on. |
+| **Coordinator** | The role that decides how the work goes on. What it is and may do is the project's to set; the one that comes along goes by written rules. |
 | **Without a role** | A chat that holds no place, or an agent or a worker of a type for which the settings name no role. |
 
 ## The roles that come along
@@ -56,7 +56,7 @@ Session, agent, worker, stretch, over and unheard are as in [Who is at work](110
 | --- | --- | --- |
 | empty | somebody clocks in | held |
 | held | its holder clocks out, or its stretch ends, however it ends | empty |
-| held | the person gives it to another chat | held by that one; the shift before is over in the same moment |
+| held | the person gives it to another chat (ROL-10) | held by that one; the shift before is over in the same moment |
 | held | its holder is a session that is unheard | held, and shown as unheard |
 | held | the settings have fewer places now | held until that shift is over, and then gone |
 
@@ -78,12 +78,13 @@ place to another, or when the stretch ends by the rules for that (END), with a c
 ever.
 
 **ROL-4** A compaction ends no shift. A chat that goes on by `/clear` keeps its place. One that was closed and is resumed gets its place
-back if it is still empty and the chat did not clock out before; else it is told who has it. One that was forked holds nothing: the place
-stays with the one it was forked from.
+back if that is still empty, and if neither the chat clocked out before nor the person gave the place to another; else it is told how the
+place stands. One that was forked holds nothing: the place stays with the one it was forked from.
 *Why:* to the person it is the same chat. They should not have to clock in again each morning.
 
 **ROL-5** An empty place is shown as empty. That alone is no warning. It is one as soon as something waits there that is addressed to it: a
-message, an instruction, something that was handed up, or a fact that only its holder would hear of.
+message, an instruction, something that was handed up, or a fact that only its holder would hear of. All of that is with the place, and
+whoever takes it next is given it, as are the open decisions that were put from there.
 *Why:* a lead who closes the chat in the evening has done nothing wrong. A question that nobody will read is another matter.
 
 ### A chat clocks in
@@ -96,12 +97,14 @@ the project to set:
 | which place the chat takes: of which role, in which area, or none; or that the person is asked | the lead for the ledger |
 | which steps the agent then goes through: a text, and files that it is to read | read the state page, look through the plan, and name what waits for the person |
 | several ways, each with a name | `/foreman on ledger`, `/foreman on review` |
-| whether a chat's first piece counts as `/foreman on` | no |
+| whether an agent that is about to begin a first piece asks the person for `/foreman on` | yes |
 | which steps it goes through at `/foreman off` | write down what the next one has to know |
 
-If nothing is set, the chat takes the general place of the lead and is given the state page, and a first piece does not count as `/foreman
-on`: the agent is told to ask the person for it.
-*Why:* each project begins its work in another way. But a chat should not become the lead without the person knowing.
+If nothing is set, the chat takes the general place of the lead and is given the state page. That a first piece counts as `/foreman on` by
+itself can be set in the person's own file alone. A chat holds one place of each role at most. If it holds one already and the person types
+`/foreman on` for another of the same role, it moves there, and is told which place is empty now.
+*Why:* each project begins its work in another way. But a chat must not become the lead without the person knowing, and least of all because
+a project was cloned that sets it so.
 
 **ROL-7** The steps are told to the agent, and foreman runs nothing of them. They are shown as the project's words, with the file they come
 from. That they were gone through is not checked, and foreman does not say that they were. A chat that was compacted is not given them
@@ -117,19 +120,26 @@ out when.
 
 **ROL-9** A chat without a role can look at everything, talk with the person, write to a role, and do what the person asks of it. What of
 that is work on the project goes into a piece of its own, and the piece goes the same way as any other: its checks, its review, and whoever
-coordinates. It does not change the plan, judge findings, hold results good, or merge. What it lacks can be asked of a role (CAP-5).
+coordinates. It does not change the plan, judge findings, hold results good, or merge, and once a step of its piece has failed a second
+time, it cannot have that go on by itself (STP-1). What it lacks can be asked of a role (CAP-6).
 *Why:* the person must be able to have something done anywhere. But what comes of it has to be seen and judged in the same way.
 
-**ROL-10** The person gives a place to another chat by `/foreman take` in that chat, or by a key in foreman's view. All that is with the one
-before goes along (LED-5), and that one is told, and goes on without a role. foreman never gives a place to anybody by itself, and no
-session can take one from another.
+**ROL-10** The person gives a place that is held to another chat by `/foreman take` in that chat, or by a key in foreman's view. All that is
+with the place, and the open items of the one before, go along (LED-5); that one is told, and goes on without a role. In the same way
+`/foreman take` with the name of a chat that held no place takes over what was with that chat, and no place. foreman never gives a place to
+anybody by itself, and no session can take one from another.
 *Why:* only the person knows which of the two they are going on with.
 
 ### Agents and workers
 
-**ROL-11** An agent or a worker has the role that the settings name for its type, from its beginning to its end. If there is none, it works
-without a role, and may do what the settings allow to everybody. It cannot change its role. What a chat starts is not in the chat's role.
-*Why:* a helper of the lead is no second lead.
+**ROL-11** An agent or a worker has the role, or the roles, that the settings name for its type, from its beginning to its end, if whoever
+started it may start that role; of several, those that they may start. foreman may, for a step of a workflow and for an event; a role may,
+as far as its settings say, and of those that come along only the lead and a chat without a role can, and only the working roles: architect,
+coder, basic coder, review lead and releaser. In every other case, and if no role is named, it works without a role, and that is shown.
+Nobody but foreman starts a coordinator, nobody but adversarial-review a reviewer, and nobody starts a lead: that is clocked in. What a chat
+starts is not in the chat's role.
+*Why:* a helper of the lead is no second lead. And a coder who starts a coordinator and tells it what to decide would have decided it
+itself.
 
 **ROL-12** If all places of its role are held, a worker waits for one, in the order in which they were asked for, and it is shown what it
 waits for. An agent of a chat is refused, with who holds the places, since it cannot be kept waiting. Nothing that is at work is ended
@@ -139,39 +149,50 @@ because the number was made smaller.
 ### Areas
 
 **ROL-13** An area is set by what belongs to it: folders, parts of the specification, topics of the ledger, or rows of the plan. What a
-piece or a message belongs to is worked out in this order: what was said of it, its rows, the parts of the specification it names, its
-folders. If that gives one area, it is that. If it gives none or several, it belongs to the general place.
+piece or a message belongs to is looked up in this order: what was said of it, its rows, the parts of the specification it names, its
+folders. The first of these that names any area decides. If it names one, it is that; if it names several, or if none of them names any, it
+belongs to the general place.
 *Why:* something between two areas is what one person has to look at who sees both.
 
 **ROL-14** Two areas of one role that name the same thing are a mistake in the settings, and are refused with both lines. A folder within
-the folder of another area is allowed, and the inner one holds. A role that has areas has one general place besides, also where the settings
-do not name it.
+the folder of another area is allowed, and the inner one holds. The lead has one place for each of its areas and one general place besides,
+also where the settings do not name that one, and no second place for the same. Of a role that takes its work from one queue, as the
+coordinator, several places stand side by side, and each takes what comes next.
 *Why:* what belongs to two is done by both or by neither, and what belongs to none is not done.
 
-### One chat in two roles
+### Several roles at once
 
-**ROL-15** A chat may hold places of several roles at once, if the project sets that, as in a small project where the lead coordinates too.
-It may then do what any of them may do. But by that it is no second pair of eyes: where somebody else has to decide (ARC-11), such a chat is
-the same one, and the person decides.
-*Why:* to join two roles should save a chat, and not the second look.
+**ROL-15** A chat, an agent or a worker can have several roles at once, if the settings say so: a small project joins lead and coordinator
+in one chat, and a worker may be coder and releaser. It holds a place of each, is given what is written to any of them, and may do what any
+of them may do. In everything that it does stands the role by which it did it; where several fit, all of them. But by that it is no second
+pair of eyes: where somebody else has to decide (ARC-11, CAP-4), it is the same one in each of its roles, and the person decides if there is
+nobody else.
+*Why:* to join roles should save a chat or an agent, and not the second look.
 
 ### Settings
 
 **ROL-16** Roles, places, areas and ways to clock in stand in the person's own file and in that of the project. The project's goes before
-the person's for its own work, but cannot give a role more than the person's file allows, or, where that says nothing, than what comes along
-([030](030-capabilities.md), CAP-8). foreman can show for each role what holds and from which file it comes. If there is a mistake in a
-file, it is named with its line, and what held before goes on holding.
-*Why:* a project that was just cloned must not give itself rights. And nobody finds out by trying what a role may do.
+the person's for its own work, but within what the person's file allows, or, where that says nothing, what comes along: for what a role may
+do as CAP-9 says, and for the number of places likewise: fewer without being asked, and more once the person has allowed it. foreman can
+show for each role what holds and from which file it comes. If there is a mistake in a file, it is named with its line, and what held before
+goes on holding. If nothing held before, nobody is given a place until it is mended, and all work without a role.
+*Why:* a project that was just cloned must not give itself rights, or have more agents at work than the person wants to pay for. And a file
+that should have taken something away must not by a typing error allow it. And nobody finds out by trying what a role may do.
 
 **ROL-17** The model and the effort of a role hold for whom foreman starts. Those of a chat are the person's to choose. If the chat has
 another model than its role names, that is shown, and nothing is refused.
 *Why:* the person sees with whom they talk.
 
+**ROL-18** When foreman is updated to places, a chat that coordinates in a project holds the general place of the lead from then on, if it
+is the only one there. If there are several, the person is asked which one it is, by a line in each and as a warning. Until they have
+answered, each goes on with its own pieces as before.
+*Why:* an update in the middle of the work must not take it out of anybody's hands, and foreman must not choose between two.
+
 ## How each rule is held
 
-| Refused | ROL-2, 3, 6, 8, 10, 14, 16: foreman gives the places. ROL-9 and 11, as far as the action is one of the three programs (CAP-6) |
+| **Refused** | ROL-2 to 6, 8, 10 to 16 and 18: foreman gives the places and the roles. ROL-9, as far as the action is one of the three programs. ROL-12 for agents only if that can be proven (see below); else it is *seen* |
 | --- | --- |
-| **Seen** | ROL-9, where a chat works in a folder without a piece (FLD-3) |
+| **Seen** | ROL-9, where a chat works in a folder without a piece (FLD-3); ROL-17 |
 | **Told** | the steps of ROL-7, and what a chat does in the shell |
 
 ## Three cases
