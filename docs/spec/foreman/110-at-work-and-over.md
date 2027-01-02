@@ -23,10 +23,10 @@ Three things are kept apart, and most mistakes come from mixing them:
 
 | Word | Meaning |
 | --- | --- |
-| **Host** | Claude Code, where foreman learns something from it. |
-| **Session** | One chat of Claude Code. It lives in a process, and one process can speak as one session after another, as after `/clear`. |
+| **Host** | The program in which chats, agents and workers live, where foreman learns something from it ([050](050-hosts.md)). |
+| **Session** | One chat in a host. It lives in a process, and one process can speak as one session after another, as after `/clear`. |
 | **Agent** | A helper that a session started inside its own process. |
-| **Worker** | A Claude Code of its own in the background, which foreman started. |
+| **Worker** | An agent with a process of its own in the background, which foreman started. |
 | **Watched worker** | A program somebody else started, which foreman only looks at. |
 | **Job** | One command that foreman runs, with everything that command starts. |
 | **Given work** | Told something by a person, a session, or foreman. A notice that its own command has ended is not that, though it can wake an agent or a worker. |
@@ -64,6 +64,7 @@ A stretch is over when one of these is certain, and by nothing else:
 | **Watched worker** | the file that was agreed on is written; or its process is gone |
 | **Job** | its command has ended, and what that started was ended with it, or may stay; or, on this computer, its runner is gone once its command had begun (before that, [the line](410-the-line.md) says when it is over); or the person or whoever coordinates gave it up |
 | **Session** | it says that it closes; or its process speaks as another session; or its process is gone |
+| **Caller from outside** | as HST-6 says |
 | **Left running** | its process is gone |
 | **Asked for, and never there** | the time *beginning* has passed, and the host, which could be asked, does not know it, nor is a process of it there |
 
@@ -194,8 +195,9 @@ several. Whether it still runs, its process says; what the host once listed only
 worker's process is gone.
 
 **END-17** What a worker that foreman started left running is ended by foreman once it is idle, and the session is told its name. What an
-agent or a session left running is never ended by foreman. Neither is what the person said may stay, nor a job: the line and its own limits
-hold it. And what a worker still waits for is not left running.
+agent or a session left running is never ended by foreman. Neither is what the person said may stay, nor what was registered to run on until
+the time that was given with it (INT), nor a job: the line and its own limits hold it. And what a worker still waits for is not left
+running.
 *Why:* a command that waits for input which never comes looks like work, and everything after it stands still. A job that waits an hour for
 its place does nothing either, and is right to.
 
@@ -225,9 +227,10 @@ an older version that knows no stretches wrote down is a reason to look, and nev
 *Why:* between the two, a process can break or finish by itself. Whoever reads "cut off" looks for a fault, where the person had simply
 stopped it; and a result that came before the wish did anything is not thrown away.
 
-**END-25** The person may end anything that foreman started, with what that left running; a session, only what belongs to its own work or
-was handed over to it, workers and jobs alike; foreman by itself, only what passed a limit that the person set, or what this specification
-names. What foreman only watches, it never ends.
+**END-25** The person may end anything that foreman started, with what that left running; the lead and the coordinator, what belongs to a
+piece of the project, as far as their role may (CAP); any other session, only what belongs to its own work or was handed over to it, workers
+and jobs alike; foreman by itself, only what passed a limit that the person set, or what this specification names. What foreman only
+watches, it never ends.
 *Why:* to end somebody else's work destroys what nobody here can judge.
 
 ## Not proven yet

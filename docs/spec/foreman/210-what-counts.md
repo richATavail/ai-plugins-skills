@@ -24,11 +24,12 @@ Whether it still *counts* is another question, and is asked anew each time someb
 | --- | --- |
 | **Code** | All files of a folder as they are there, whether committed, staged, or not yet known to git. Not part of it is what git is told to ignore, what the person's settings leave out, as the files of a tracker, and what foreman leaves out by itself, as the folders that editors write; the README names these. Two states are the same code if the same files are in them, each with the same content, the same right to be run, and the same target where it is a link. Of a submodule its commit counts. |
 | **The code of a piece** | That of its folder. Has it none, that of the last commit of its branch. That it was merged changes nothing in it; what is done on the piece afterwards does. The same for a wave. |
-| **Own change** | The lines that a piece adds and takes away, compared with what it is built on: the main branch, its wave, or the branch of another piece. What came from there since is not part of it. That the piece was merged changes nothing in it; what is done on it afterwards does. Two own changes are the same only if in the same files the same lines were added and taken away, to the character, white space too, between the same lines around them, with the same rights and links; of a file that is no text, if it is the same before and after. |
+| **The line of finished work** | The branch into which finished pieces and waves are joined before the person publishes anything (ESC-11). In a project that has none it is the main branch. |
+| **Own change** | The lines that a piece adds and takes away, compared with what it is built on: the line of finished work, its wave, or the branch of another piece. What came from there since is not part of it. That the piece was merged changes nothing in it; what is done on it afterwards does. Two own changes are the same only if in the same files the same lines were added and taken away, to the character, white space too, between the same lines around them, with the same rights and links; of a file that is no text, if it is the same before and after. |
 | **Wanted** | What the project wants done for a piece or a wave: its steps, and of a step each part, each system and each command that the settings name. Each of these is a thing by itself. |
 | **Check** | A command that says of the code whether it is good. |
 | **Maker** | A step that makes the code and does not judge it, as in [Folders and steps](120-folders-and-steps.md). Its success stays when the code changes (STP-3), and nothing below speaks of it. |
-| **Held good** | The person or whoever coordinates said of a result, with a reason, that it is good all the same (STP-6). |
+| **Held good** | The person, or somebody who may (`result.hold`) and whose own work it is not (CAP-4), said of a result, with a reason, that it is good all the same (STP-6). |
 | **Tried fault** | A fault that is put into the code on purpose, to see whether a check finds it. It is registered with foreman before (CNT-14). |
 
 ## What each result speaks of
@@ -104,15 +105,30 @@ else is wanted of each piece. The workflow of a piece passes over a step that is
 ready without it.
 *Why:* to see all together is what a wave is for. A piece that waited for it could never be merged into it.
 
+**CNT-20** The code of the line of finished work is code by itself, and speaks for no piece. After each joining foreman begins the quick
+checks of it, in the folder of the line or in a copy, as it does the steps of a piece. Until they have passed, nothing else is joined; a
+project can have several ready pieces joined together before, and checked once. Do the settings name no command for them, or did none run
+yet, they hold up nothing, and it is shown that the line is not checked. One that ended in any other way than passed or failed is done again
+once; does that end so too, or was it stopped by somebody, it is like one that failed. Does one fail, that goes to the lead, with the pieces
+that were joined since it last passed, and nothing is joined but what mends it. Before something is published from the line, the full checks
+and the runs on other systems are wanted, of the state that is published. What was done for just that code already counts (CNT-7).
+*Why:* two pieces that are good by themselves and go together without a conflict can still break each other, and no check of either has seen
+that.
+
+**CNT-21** A piece or a wave has landed once it is joined into the line of finished work. That the line is then published is another fact:
+for it is said whether the main branch is the code that the full checks saw, as in CNT-10, and which pieces were in it. In a project that
+has no line of its own, both are one.
+*Why:* the work on a piece is over when it is joined. Whether others can have it already is another question, and may be weeks later.
+
 **CNT-9** A review that counts though something was taken in since says so wherever it is shown. Whoever coordinates can ask for another.
 *Why:* a review is what costs most, and it looks at the change. Whether something else goes badly with it now is for the checks to find, and
 these are done again.
 
 **CNT-10** At a landing four things are said, and none holds it up. What of each piece and of the wave was open right before it was merged,
-and whether a fault is still registered for one of them (CNT-17). Whether the main branch right after it is the code that the full checks
-saw, or else with which files it differs; a file that was never committed is named as such. And in which files lines were written only while
-merging, to settle a conflict, since these are of no piece's own change and no reviewer saw them; that is said also where a piece is merged
-into its wave. And what its reviewers did not check, and which findings were put off, with who did that (REV-6, REV-8).
+and whether a fault is still registered for one of them (CNT-17). Whether the line of finished work right after it is the code that was
+checked, or else with which files it differs; a file that was never committed is named as such. And in which files lines were written only
+while merging, to settle a conflict, since these are of no piece's own change and no reviewer saw them; that is said also where a piece is
+merged into its wave. And what its reviewers did not check, and which findings were put off, with who did that (REV-6, REV-8).
 *Why:* two changes that are good by themselves can be at odds, and the main branch is what everybody builds on next. And everybody forgets a
 new file once: the check passed because it was there.
 
@@ -127,8 +143,8 @@ one found. One review never does for both steps.
 *Why:* everybody reads a check mark as a yes. And to pay for the whole again for three mended lines helps nobody.
 
 **CNT-12** An agent or a worker that does a step has passed it only if its word says so, and failed it if that says so; where it said
-several, the last of them stands, as in [Folders and steps](120-folders-and-steps.md). Without such a word it is no result, and whoever
-coordinates reads the report and can hold the step good.
+several, the last of them stands, as in [Folders and steps](120-folders-and-steps.md). Without such a word it is no result: the report goes
+to whoever coordinates, and somebody who may can hold the step good (STP-6).
 *Why:* "three tests fail" is a report too.
 
 ### By somebody's word
