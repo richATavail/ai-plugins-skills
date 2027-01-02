@@ -19,6 +19,7 @@ use serde_json::Value;
 use crate::{
 	agent,
 	agent_notes::{self, Writer},
+	code::{self, Code},
 	flow, git,
 	job::{self, EndedBy, JobKind, RanOn},
 	link::reviews,
@@ -34,6 +35,9 @@ use crate::{
 /// For how many seconds an agent may wait before all it knows has to be loaded
 /// again.
 pub const COLD_AFTER: u64 = 5 * 60;
+
+/// The end of the words on the code of a job, where no file was changed in it.
+const ALL_COMMITTED: &str = "everything was committed";
 
 /// How a command tells which code another computer has, after "the code that".
 pub(crate) const SAYS_CODE: &str = "its command names in a line of its output, \
@@ -73,7 +77,7 @@ fn code_words(folder: &Path) -> String {
 		named += &format!(" and {} more", files.len() - 20);
 	}
 	let left = if files.is_empty() {
-		"everything was committed".to_owned()
+		ALL_COMMITTED.to_owned()
 	} else {
 		format!("{} not committed: {named}", counted(files.len(), "file"))
 	};
@@ -809,8 +813,18 @@ fn wants_a_look(job: &job::Job) -> bool {
 		|| matches!(job.code, RanOn::Changed | RanOn::Unconfirmed)
 }
 
+/// Whether a job ran on a commit as it is, with no change beside it. `None` where
+/// that commit is not to be found here.
+fn is_as_committed(job: &job::Job, code: &Code) -> Option<bool> {
+	let commit = code.commit.as_deref()?;
+	let all = code::of_commit(Path::new(&job.project), commit)?;
+	Some(all.tree == code.tree && code.untracked.is_empty())
+}
+
 /// What code the result of a job is for, where that is not simply the code it
-/// was handed over with.
+/// was handed over with. While it waited for its turn, files may have changed
+/// with a commit or without one. Of what was not committed then only the names
+/// were kept, so all that can be told is whether there was anything.
 fn of_code(it: &Handed, job: &job::Job) -> String {
 	match &job.code {
 		RanOn::Changed => {
@@ -823,16 +837,22 @@ fn of_code(it: &Handed, job: &job::Job) -> String {
 			)
 		}
 		RanOn::Known(code) => {
+			const NOT: &str = "that is not the code it was handed over with";
 			let short = code.commit.as_deref().and_then(|it| it.get(..7));
-			short.filter(|short| !it.code.contains(short)).map_or_else(
-				String::new,
-				|short| {
-					format!(
-						", on {short}: that is not the code it was handed \
-						 over with"
-					)
-				},
-			)
+			let other = short.filter(|short| !it.code.contains(short));
+			if let Some(short) = other {
+				return format!(", on {short}: {NOT}");
+			}
+			let was_all = it.code.ends_with(ALL_COMMITTED);
+			match is_as_committed(job, code) {
+				Some(false) if was_all => {
+					format!(", with changes that were not committed: {NOT}")
+				}
+				Some(true) if !was_all => {
+					format!(", with everything committed: {NOT}")
+				}
+				_ => String::new(),
+			}
 		}
 		RanOn::None => String::new(),
 	}

@@ -1143,6 +1143,70 @@ fn each_job_of_a_message_has_its_number_its_result_and_its_code_in_one_row() {
 	assert!(!clean.contains("counts for no code"), "{clean}");
 }
 
+/// What a job ran on is only settled when its turn comes, and its row says so
+/// where that is not what it was handed over with.
+#[test]
+fn a_row_says_what_became_of_the_code_while_the_job_waited_for_its_turn() {
+	const NOT: &str = "that is not the code it was handed over with";
+	let file = |site: &Site, text: &str| {
+		fs::write(site.tree.join("first.rs"), text).expect("it is written");
+	};
+	type Act<'a> = &'a dyn Fn(&Site);
+	let nothing: Act<'_> = &|_| {};
+	let changes: Act<'_> = &|site| file(site, "changed");
+	let adds: Act<'_> = &|site| {
+		fs::write(site.tree.join("new.rs"), "x").expect("it is written");
+	};
+	let commits: Act<'_> = &|site| {
+		commit(&site.tree, "second.rs", "x");
+	};
+	let takes_back: Act<'_> = &|site| file(site, "x");
+	for (case, before, meanwhile, says) in [
+		("nothing", nothing, nothing, None),
+		(
+			"a change",
+			nothing,
+			changes,
+			Some("changes that were not committed"),
+		),
+		(
+			"a new file",
+			nothing,
+			adds,
+			Some("changes that were not committed"),
+		),
+		("a commit", nothing, commits, Some(", on ")),
+		(
+			"taken back",
+			changes,
+			takes_back,
+			Some("everything committed"),
+		),
+		("changed still", changes, nothing, None),
+	] {
+		let site = Site::new();
+		site.set(LET_GO);
+		commit(&site.tree, "first.rs", "x");
+		hands(&site, "one", ("--then", "Look."), WAITS);
+		before(&site);
+		let notes = site.home().join("handed.md");
+		let notes = notes.to_str().expect("it is text");
+		let words = [
+			"run", "--alone", "--as", "full", "--piece", "W-01", "--then",
+			notes, "--", "sh", "-c", "exit 1",
+		];
+		let (code, said) = foreman(&site, Some("one"), &words);
+		assert_eq!(code, 0, "{case}: {said}");
+		meanwhile(&site);
+		job_ends(&site, 0);
+		let told = over(&site);
+		let row = told.lines().find(|it| it.starts_with("- Job 2: "));
+		let row = row.unwrap_or_else(|| panic!("{case}: {told}"));
+		assert_eq!(row.contains(NOT), says.is_some(), "{case}: {row}");
+		assert!(says.is_none_or(|it| row.contains(it)), "{case}: {row}");
+	}
+}
+
 /// Hands over job 1 once more, which runs already, with these notes.
 fn hands_again(site: &Site, notes: &str) {
 	let file = site.home().join("handed.md");
