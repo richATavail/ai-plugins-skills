@@ -909,6 +909,19 @@ impl Asking {
 				)
 			}
 			"start_wave" => {
+				// Either of two would be the ID from then on, so none is picked.
+				if let (Some(name), Some(wave)) = (&call.name, &call.wave)
+					&& line(name) != line(wave)
+				{
+					return refused(format!(
+						"a wave has one name, which everything calls it by \
+						 from then on, and two were given: {} and {}. Give \
+						 the short one as name, and leave wave out. So \
+						 nothing was started",
+						line(name),
+						line(wave)
+					));
+				}
 				let name = wanted(call.name.or(call.wave), "the wave's name")?;
 				let branch = wanted(call.branch, "the wave's branch")?;
 				let write = self.store.write()?;
