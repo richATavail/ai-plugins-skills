@@ -1,0 +1,26 @@
+# foreman's specification
+
+What must always hold in foreman, ledger-pane and adversarial-review. Each rule has a name, such as LED-5, and says why. Where a program
+does
+otherwise, the program is wrong until the rule is changed.
+
+Read in this order. Each part begins with its idea in a few sentences, and the rules follow from that.
+
+| Part | What it says | Rules |
+| --- | --- | --- |
+| **1xx** | **The work** | |
+| [110 Who is at work, and when something is over](110-at-work-and-over.md) | The words that all others use; when work begins, waits and ends | END |
+| [120 Folders and steps](120-folders-and-steps.md) | Who holds a folder, and how a piece goes from step to step | FLD, STP |
+| **2xx** | **Its results** | |
+| [210 When a result counts](210-what-counts.md) | For which code a check or a review counts; faults put in on purpose | CNT |
+| [220 Reviews](220-reviews.md) | What a review is, and what becomes of its findings | REV |
+| **3xx** | **The person** | |
+| [310 Whose words count](310-whose-words.md) | What is the person's word, and what may approve something | WRD |
+| [320 The ledger](320-the-ledger.md) | Decisions, questions and tickets: whose they are, and how long they stay | LED |
+| [330 Who is told what](330-who-is-told.md) | Who hears of something, how and when; warnings | TLD |
+| **4xx** | **The computer** | |
+| [410 The line](410-the-line.md) | How jobs wait for their turn, and what limits them | LIN |
+
+**The numbers.** The first digit is the subject, and the gaps are for parts to come. Below 100 is the place of the architecture, which all
+others
+will build on. A file keeps its number, and a rule keeps its name: one that falls away is not given again.

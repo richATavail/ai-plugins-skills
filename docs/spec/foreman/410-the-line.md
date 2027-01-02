@@ -1,12 +1,12 @@
 # The line, and what limits it
 
-Draft. This is the sixth part of foreman's specification. It says what must hold, not how the program does it. Where the program does
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the program does it. Where the program does
 otherwise, the program is wrong until the rule is changed.
 
 It covers which jobs wait for their turn, which of them is next, how much of the computer each is counted with, when one is ended for want
 of room, and what is said meanwhile. How a job ends and what ends with it is in [Who is at work, and when something is
-over](at-work-and-over.md), what its result counts for in [When a result counts](what-counts.md), and who hears of it in [Who is told
-what](who-is-told.md).
+over](110-at-work-and-over.md), what its result counts for in [When a result counts](210-what-counts.md), and who hears of it in [Who is
+told what](330-who-is-told.md).
 
 ## The idea
 

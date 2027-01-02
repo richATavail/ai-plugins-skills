@@ -1,12 +1,12 @@
 # The ledger
 
-Draft. This is the seventh part of foreman's specification. It says what must hold, not how the programs do it. Where a program does
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it. Where a program does
 otherwise, the program is wrong until the rule is changed. It is a part for ledger-pane, which keeps the ledger, and for foreman, which goes
 by it.
 
 It covers what the ledger keeps, when each thing is open and when it is over, whose it is, and how long it stays. Which words are the
-person's, how a decision is answered and settled, and what may approve something is in [Whose words count](whose-words.md). Who hears of
-what, and when, is in [Who is told what](who-is-told.md).
+person's, how a decision is answered and settled, and what may approve something is in [Whose words count](310-whose-words.md). Who hears of
+what, and when, is in [Who is told what](330-who-is-told.md).
 
 ## The idea
 
@@ -20,8 +20,8 @@ The ledger holds what nobody may forget: what the person is asked, what they ask
 
 ## Words
 
-Session, over, and unheard are as in [Who is at work](at-work-and-over.md); decision, reply, settled and dropped as in [Whose words
-count](whose-words.md).
+Session, over, and unheard are as in [Who is at work](110-at-work-and-over.md); decision, reply, settled and dropped as in [Whose words
+count](310-whose-words.md).
 
 | Word | Meaning |
 | --- | --- |
@@ -30,7 +30,7 @@ count](whose-words.md).
 | **Ticket** | A piece of work that a tracker outside the ledger keeps, as beads or GitHub. The ledger only points to it. |
 | **Topic** | A name that the person gave to work that goes on over several sessions. |
 | **With** | The one session that is to see to an open item. |
-| **Attended** | The person was seen in it, as in [Whose words count](whose-words.md) (WRD-3). |
+| **Attended** | The person was seen in it, as in [Whose words count](310-whose-words.md) (WRD-3). |
 | **The leading session** of a project | The one that has the plan in hand; has none, of those that coordinate pieces there the one in which the person was last. |
 | **Orphaned** | An open decision, an open question that is not with the person, or a reply that was not settled, whose session is over or unheard, or went on in another project. |
 | **To take over** | To take on all the work of another session, as by `/foreman take`. |

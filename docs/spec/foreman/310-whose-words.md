@@ -1,10 +1,10 @@
 # Whose words count as the person's
 
-Draft. This is the fifth part of foreman's specification. It says what must hold, not how the programs do it. Where a program does
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it. Where a program does
 otherwise, the program is wrong until the rule is changed. It holds for ledger-pane too, which keeps decisions and questions for foreman.
 
 It covers which text is taken for the person's own, what their words are good for, and what is kept of them. Who hears of an answer is in
-[Who is told what](who-is-told.md); how long an approval of a result counts, in [When a result counts](what-counts.md).
+[Who is told what](330-who-is-told.md); how long an approval of a result counts, in [When a result counts](210-what-counts.md).
 
 ## The idea
 

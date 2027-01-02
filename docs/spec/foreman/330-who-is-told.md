@@ -1,12 +1,12 @@
 # Who is told what
 
-Draft. This is the third part of foreman's specification. It says what must hold, not how the program does it. Where the program does
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the program does it. Where the program does
 otherwise, the program is wrong until the rule is changed.
 
 It covers what foreman says without being asked: to whom, by which way, when, and how often. When work is over, and how it ended, is in [Who
-is at work, and when something is over](at-work-and-over.md); who holds a folder and which step comes next, in [Folders and
-steps](folders-and-steps.md). What an answer or a refusal holds, what the state page and the screens look like, and what the line lets begin
-come later.
+is at work, and when something is over](110-at-work-and-over.md); who holds a folder and which step comes next, in [Folders and
+steps](120-folders-and-steps.md). What the line lets begin is in [The line](410-the-line.md). What an answer or a refusal holds, and what
+the state page and the screens look like, come later.
 
 ## The idea
 
@@ -21,7 +21,7 @@ From this it follows by itself that nothing is lost when a chat is closed, and t
 
 ## Words
 
-Whoever coordinates, and all words on who is at work, are as in the two parts before this one.
+Whoever coordinates, and all words on who is at work, are as in the two parts named above.
 
 | Word | Meaning |
 | --- | --- |

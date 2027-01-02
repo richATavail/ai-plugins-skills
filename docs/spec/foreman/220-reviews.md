@@ -1,11 +1,11 @@
 # Reviews
 
-Draft. This is the eighth part of foreman's specification. It says what must hold, not how the programs do it. Where a program does
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the programs do it. Where a program does
 otherwise, the program is wrong until the rule is changed. It is a part for adversarial-review, which makes the reviews, and for foreman,
 which goes by them.
 
 It covers what a review is, when it is over, what becomes of its findings, and what stays of it. When a review is done for a piece, and how
-long it counts, is in [When a result counts](what-counts.md).
+long it counts, is in [When a result counts](210-what-counts.md).
 
 ## The idea
 
@@ -22,7 +22,7 @@ A review is the word of somebody who did not write the code, on exactly the code
 | Word | Meaning |
 | --- | --- |
 | **Review** | One look by one reviewer or several at one state. |
-| **State** | The code as it was at one moment, all of it, as in [When a result counts](what-counts.md), and what it is compared with. |
+| **State** | The code as it was at one moment, all of it, as in [When a result counts](210-what-counts.md), and what it is compared with. |
 | **Conclusion** | What the reviewer says at the end: *ready*; *ready after* certain findings; *not yet*. Of several reviewers the strictest holds, and of several by one reviewer, as after it was given more to look at, the last; the earlier ones are kept. |
 | **Condition** | A finding that the conclusion names as one to be dealt with first, and each that is reserved, whatever the conclusion is. |
 | **Reserved** | A finding of which the reviewer says, with the reason, that whoever coordinates must not decide alone to go on without its mend. |
@@ -58,8 +58,8 @@ And each finding:
 | **not right** | what it says is not so; named is what shows that | whoever coordinates, the person; where it is reserved, the person alone (REV-17) |
 | **without its code** | its piece was dropped | foreman, as the piece is dropped |
 
-All but the first are over. Who coordinates is said in [Folders and steps](folders-and-steps.md). Of a review for no piece it is the session
-that started it, or the one that took its work over; is that one over or unheard, it is the person.
+All but the first are over. Who coordinates is said in [Folders and steps](120-folders-and-steps.md). Of a review for no piece it is the
+session that started it, or the one that took its work over; is that one over or unheard, it is the person.
 
 ## Rules
 
@@ -116,10 +116,9 @@ hold the review good or leave it out while it is open, is for the person: whoeve
 with the finding and the reason in the reviewer's words, and with its own reason. That binds (WRD-5): it needs a clear yes, and without one,
 also where the decision was dropped or the ledger is off, the finding stays open. What they decided is kept with the finding. Where two
 findings are one (REV-10), the mark holds for both, and it stays when the finding is looked at again. Is the finding open as its piece
-lands, that holds up nothing (CNT-10), and is a warning until it is over.
-A project will be able to give the say over its design to a session, which then decides here in place of the person. That session is never
-the one that coordinates the piece, nor one that wrote its code. How a session comes to have that say is part of the rules for roles, and
-until there are such rules, nobody has it.
+lands, that holds up nothing (CNT-10), and is a warning until it is over. A project will be able to give the say over its design to a
+session, which then decides here in place of the person. That session is never the one that coordinates the piece, nor one that wrote its
+code. How a session comes to have that say is part of the rules for roles, and until there are such rules, nobody has it.
 *Why:* whoever coordinates wants to get on. Where the reviewer thinks that much depends on it, somebody decides who does not.
 
 **REV-9** A review that goes on from others writes what it found to the findings of those, once its look is whole: gone, still there, or

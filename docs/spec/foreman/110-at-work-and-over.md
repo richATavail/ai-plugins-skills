@@ -1,11 +1,11 @@
 # Who is at work, and when something is over
 
-Draft. This is the first part of foreman's specification. It says what must hold, not how the program does it. Where the program does
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the program does it. Where the program does
 otherwise, the program is wrong until the rule is changed.
 
 It covers agents of a chat, workers in the background, jobs with the commands they start, and sessions. Who holds a folder, and how a piece
-goes from step to step, is in [Folders and steps](folders-and-steps.md). Who is told of something, the line and its limits, and what the
-screens look like come later.
+goes from step to step, is in [Folders and steps](120-folders-and-steps.md). Who is told of something is in [Who is told
+what](330-who-is-told.md), the line and its limits in [The line](410-the-line.md). What the screens look like comes later.
 
 ## The idea
 
@@ -17,7 +17,7 @@ Three things are kept apart, and most mistakes come from mixing them:
 1. **What happened.** The stretch began. It ended, in this way, and this sign shows it. This is written down.
 2. **What follows from that at this moment.** It is at work, it waits, it is silent, nobody knows. This is worked out whenever somebody
    asks, and is never written down as if it had happened.
-3. **Who was told.** This belongs to another part, and changes nothing in the first two.
+3. **Who was told.** This belongs to [another part](330-who-is-told.md), and changes nothing in the first two.
 
 ## Words
 
@@ -62,7 +62,7 @@ A stretch is over when one of these is certain, and by nothing else:
 | **Agent** | it gave its last word; or the host says that it ended; or the host, which could be asked, has not listed it for the time *unlisted*; or the process it lives in is gone |
 | **Worker** | its turn is over, nothing is kept for it, and it gave its last word or nothing that it started will wake it; or the host says that it was stopped or broke; or its process is gone |
 | **Watched worker** | the file that was agreed on is written; or its process is gone |
-| **Job** | its command has ended, and what that started was ended with it, or may stay; or, on this computer, its runner is gone once its command had begun (before that, [the line](the-line.md) says when it is over); or the person or whoever coordinates gave it up |
+| **Job** | its command has ended, and what that started was ended with it, or may stay; or, on this computer, its runner is gone once its command had begun (before that, [the line](410-the-line.md) says when it is over); or the person or whoever coordinates gave it up |
 | **Session** | it says that it closes; or its process speaks as another session; or its process is gone |
 | **Left running** | its process is gone |
 | **Asked for, and never there** | the time *beginning* has passed, and the host, which could be asked, does not know it, nor is a process of it there |
@@ -242,4 +242,4 @@ time of an end stands in the conversation. These rest on reading, or on what Cla
 - **END-15, END-17** on Linux and Windows.
 - **END-2** for an agent that is woken after its chat was closed and resumed, and for one that is told something while it is at work.
 
-Numbers that are missing here were moved to [Folders and steps](folders-and-steps.md), and are not given again.
+Numbers that are missing here were moved to [Folders and steps](120-folders-and-steps.md), and are not given again.

@@ -1,7 +1,7 @@
 # Folders and steps
 
-Draft. This part of foreman's specification says who holds a folder, and how a piece goes from one step of its workflow to the next. It
-builds on [Who is at work, and when something is over](at-work-and-over.md): its words are used here as they are defined there.
+Draft. This part of [foreman's specification](README.md) says who holds a folder, and how a piece goes from one step of its workflow to the
+next. It builds on [Who is at work, and when something is over](110-at-work-and-over.md): its words are used here as they are defined there.
 
 ## The idea
 
@@ -21,7 +21,7 @@ it is now. So nothing has to be taken back where a file is changed by hand or a 
 | **Step** | One part of a piece's workflow. A worker or a job does it: its **doer**. |
 | **Try** | One time that a step is done. |
 | **Maker** | A step that makes the code, and does not judge it: one that another step names to mend what it finds, and the first step, where an agent does it, it is no review, and it names nobody to mend. |
-| **The code as it is** | All files of the folder with their content, committed or not, also new ones that git does not know yet; without what git is told to ignore and what the person's settings leave out. See [When a result counts](what-counts.md). |
+| **The code as it is** | All files of the folder with their content, committed or not, also new ones that git does not know yet; without what git is told to ignore and what the person's settings leave out. See [When a result counts](210-what-counts.md). |
 | **Given free** | The person or whoever coordinates said of somebody, or of something left running, that it holds the folder no longer. |
 | **Let go of** | A job that a doer started and did not wait for. |
 | **Whoever coordinates** | The session of the piece; where that is over or unheard, the one that took the piece over; where there is none that hears, the person. |
@@ -60,7 +60,7 @@ Was its doer at work in several stretches during the try, the last one counts. O
 Lines 2 and 3 hold for a mender too: its next try is a mender's.
 
 Did the code change while a check ran, its try proves nothing, however it ended, and line 3 holds for it ([When a result
-counts](what-counts.md), CNT-6).
+counts](210-what-counts.md), CNT-6).
 
 ## Rules on folders
 
@@ -106,8 +106,8 @@ on after that, what failed before no longer counts, and it goes on with the step
 once they did, the count begins anew.
 
 **STP-3** A success of a maker stays one when the code changes. How long that of any other step counts is said in [When a result
-counts](what-counts.md): of a check, as long as the code is the one on which its command ran; of a review, as long as the piece's own change
-is the same.
+counts](210-what-counts.md): of a check, as long as the code is the one on which its command ran; of a review, as long as the piece's own
+change is the same.
 *Why:* a check sees the code; the build made it, and would else begin again after each mend.
 
 **STP-4** Does the code change again and again after the same step passed, so that it would be done more often than there are steps and

@@ -1,11 +1,11 @@
 # When a result counts
 
-Draft. This is the fourth part of foreman's specification. It says what must hold, not how the program does it. Where the program does
+Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the program does it. Where the program does
 otherwise, the program is wrong until the rule is changed.
 
 It covers checks, reviews, a project's own steps, and faults that are put in on purpose: which code each of them speaks of, and for how
-long. When something is over and how it ended is in [Who is at work, and when something is over](at-work-and-over.md); how a workflow goes
-from step to step, in [Folders and steps](folders-and-steps.md); who hears of it, in [Who is told what](who-is-told.md).
+long. When something is over and how it ended is in [Who is at work, and when something is over](110-at-work-and-over.md); how a workflow
+goes from step to step, in [Folders and steps](120-folders-and-steps.md); who hears of it, in [Who is told what](330-who-is-told.md).
 
 ## The idea
 
@@ -27,7 +27,7 @@ Whether it still *counts* is another question, and is asked anew each time someb
 | **Own change** | The lines that a piece adds and takes away, compared with what it is built on: the main branch, its wave, or the branch of another piece. What came from there since is not part of it. That the piece was merged changes nothing in it; what is done on it afterwards does. Two own changes are the same only if in the same files the same lines were added and taken away, to the character, white space too, between the same lines around them, with the same rights and links; of a file that is no text, if it is the same before and after. |
 | **Wanted** | What the project wants done for a piece or a wave: its steps, and of a step each part, each system and each command that the settings name. Each of these is a thing by itself. |
 | **Check** | A command that says of the code whether it is good. |
-| **Maker** | A step that makes the code and does not judge it, as in the part before. Its success stays when the code changes (STP-3), and nothing below speaks of it. |
+| **Maker** | A step that makes the code and does not judge it, as in [Folders and steps](120-folders-and-steps.md). Its success stays when the code changes (STP-3), and nothing below speaks of it. |
 | **Held good** | The person or whoever coordinates said of a result, with a reason, that it is good all the same (STP-6). |
 | **Tried fault** | A fault that is put into the code on purpose, to see whether a check finds it. It is registered with foreman before (CNT-14). |
 
@@ -60,8 +60,8 @@ Whether it still *counts* is another question, and is asked anew each time someb
 ### One judge
 
 **CNT-1** Whether something wanted is done is worked out in one way: by the results that count by the tables above, and by what was held
-good or left out. The state page, the view, the workflow and the landing have the same answer at the same moment. Where the part before
-speaks of a success on the code as it is, it means a success that counts.
+good or left out. The state page, the view, the workflow and the landing have the same answer at the same moment. Where [Folders and
+steps](120-folders-and-steps.md) speaks of a success on the code as it is, it means a success that counts.
 *Why:* today the page says "older by two files" and the workflow "ready to merge", of one piece at one moment.
 
 **CNT-2** Of the results of one thing that count, the last one decides. Did it pass, or was it held good, the thing is done. A step is done
@@ -127,7 +127,7 @@ one found. One review never does for both steps.
 *Why:* everybody reads a check mark as a yes. And to pay for the whole again for three mended lines helps nobody.
 
 **CNT-12** An agent or a worker that does a step has passed it only if its word says so, and failed it if that says so; where it said
-several, the last of them stands, as in [Folders and steps](folders-and-steps.md). Without such a word it is no result, and whoever
+several, the last of them stands, as in [Folders and steps](120-folders-and-steps.md). Without such a word it is no result, and whoever
 coordinates reads the report and can hold the step good.
 *Why:* "three tests fail" is a report too.
 
