@@ -35,7 +35,7 @@ count](310-whose-words.md).
 | **Instruction, request** | What the person or the lead orders a role to do, and what a role asks of another. They are kept in the ledger too, but are no items: LED-1 and LED-10 hold for them, and else [Messages](340-messages.md). |
 | **Orphaned** | An open decision, an open question that is not with the person, or a reply that was not settled, whose session is over or unheard, or went on in another project. |
 | **To take over** | To take on all the work of another session, as by `/foreman take`. |
-| **Rests on it** | A ticket that is open, a piece, a follow-up or an approval names the item, or another open item does; or an answer of the person's to it was not sent, or not received. |
+| **Rests on it** | A ticket that is not over, a piece, a follow-up or an approval names the item, or another open item does; or an answer of the person's to it was not sent, or not received. |
 
 | Time | How long | Whose to set |
 | --- | --- | --- |
