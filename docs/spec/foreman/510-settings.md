@@ -108,7 +108,9 @@ it waits for the person's yes. A mistake is shown before it is written.
 
 ## What it would change elsewhere
 
-- [Capabilities](030-capabilities.md): CAP-9 stays as it is; its table would be made from the descriptions.
+- [Capabilities](030-capabilities.md): by CAP-9 what stands in the person's own file counts as it stands; by SET-8 what gives a right or
+  loosens a bound there, and was not written by foreman, counts once the person said that it was them. The table of CAP-9 would be made from
+  the descriptions.
 - [Who is told what](330-who-is-told.md): that the person's own file was changed by another hand is a new fact: a line for the person, and a
   warning until they said what it was. So is a mistake in the settings (number 24), which is there already.
 
