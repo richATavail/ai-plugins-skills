@@ -69,7 +69,7 @@ that put it there, and by that on the topic of the session. Which agent of the s
 
 **LED-2** A session that is resumed or compacted is the same. One that begins by `/clear` goes on with the topic and all open items of the
 one before it. One that was forked has the same topic, and the items stay with the one that they are with. A worker that foreman started is
-in the topic of the session that asked for it, and what it puts there is with that session.
+in the topic of the session that asked for it. With whom a decision is that it puts, LED-4 says.
 *Why:* to the person it is one line of work.
 
 **LED-3** In which topic a session is, is said by the person, or by the session with the name of the topic, and never read from how a
@@ -77,17 +77,19 @@ question was worded. A session that is in none is asked once. That it was asked 
 them. Do they say no to it, it is in none and is not asked again. Merges the person two topics, all goes to the one that stays; do they
 clear one, what was in it is in none. An archived one takes nothing new, and is open again once a session is put into it or goes on in it,
 which the person is told.
-*Why:* today it is written down before the question is put, and a question that Claude forgot is never put.
+*Why:* today it is written down before the question is put, and a question that the session forgot is never put.
 
-**LED-4** Each open decision is with the session that put it. Did somebody put it who holds a place, it is with that place. Did foreman put
-it, or somebody whom foreman started, it is with the place of the lead that the piece belongs to. What is with a place is with whoever holds
-it. Each question that is not with the person is with the one session that it was given to as they wrote it: the one they wrote it to, or,
-where that is a worker of foreman's, the one that asked for the worker. Did they write it to a role, it is with that place: with whoever
-holds it, now or later, and is a warning while nobody is there for it (ROL-7). Has the role several places alike, MSG-15 holds. Did they
-write it to the project, that is the lead; to a topic, the session of the topic in which they were last. Only sessions that are there count
-for a topic. Is none there, it goes to the first that opens in it, and is a warning until then. Once a question to a topic was given, it
-stays with that session. The person sees with whom it is as they write it, and whether that one is there. All programs work this out in one
-place.
+**LED-4** Each open decision is with the chat that put it, or whose agent did; holds that chat a place, it is with the place. Did foreman
+put it, or somebody whom foreman started, whatever their role, it is with the lead for the piece. Has the project no place of the lead that
+a chat can hold, it is with the session that asked for the piece or the worker, and where there was none, with the chat of the project in
+which the person wrote last. What is with a place is with whoever holds it. Each question that is not with the person is with the one
+session that it was given to as they wrote it: the one they wrote it to, or, where that is a worker of foreman's, the one that asked for the
+worker. Did they write it to a role, it is with that place: with whoever holds it, now or later, and is a warning while nobody is there for
+it (ROL-7). Has the role several places alike, MSG-15 holds. Did they write it to the project, that is the lead, and where no chat can be
+that, the chat of the project in which they wrote last; to a topic, the session of the topic in which they were last. Only sessions that are
+there count for a topic. Is none there, it goes to the first that opens in it, and is a warning until then. Once a question to a topic was
+given, it stays with that session. The person sees with whom it is as they write it, and whether that one is there. All programs work this
+out in one place.
 *Why:* what goes to all is done by none, or by two.
 
 **LED-5** What is orphaned is shown as that from the moment in which it is so, in the list of warnings of its project (TLD-18): what it is,
@@ -149,13 +151,14 @@ such reply, also where there is only one, and whatever else was in the same dial
 asked back, and once for several that came within a minute. Can it not be known whether that went out, it is not sent again.
 *Why:* a message too many is worse here than one too few: the item stands in the ledger all the same.
 
-**LED-14** A program by which another agent than Claude Code uses the ledger has to name its session, and holds to the same rules. What it
-cannot do, as to be given a question, it says to the one who uses it, and the person sees it where they would pick that session.
+**LED-14** A program by which an agent of a host that has no part here (HST-1) uses the ledger has to name its session, and holds to the
+same rules. What it cannot do, as to be given a question, it says to the one who uses it, and the person sees it where they would pick that
+session.
 *Why:* whoever writes to it has to know that nobody will read it.
 
 ## What the programs cannot do
 
-- Know of a ticket that somebody made outside Claude Code and that nobody named.
+- Know of a ticket that somebody made outside a host and that nobody named.
 - Know whether a message reached the phone.
 
 ## Not proven yet

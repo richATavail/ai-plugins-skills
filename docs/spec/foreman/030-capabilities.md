@@ -7,9 +7,9 @@ where one is missing. Who holds a role is in [Roles, places and shifts](020-role
 
 ## The idea
 
-Each thing that can be done through one of the three programs is a **capability**. It has one name, and that is the same for a tool, a
-command in a shell, and whatever calls it from outside. So the list of capabilities is also the list of what foreman's [public
-API](060-the-public-api.md) offers.
+All that can be done through one of the three programs is a list of actions. Each has one name, which is the same for a tool, a command in a
+shell, and whatever calls it from outside; the public ones are foreman's [public API](060-the-public-api.md). A **capability** is the right
+to one action, or to a few that are only of use together, as to begin a job, to wait for it and to stop it.
 
 Capabilities that belong together are a **group**, and a role is made of groups and single capabilities. A role for a small model is made by
 giving it little, and not by asking it to hold back.
@@ -36,10 +36,10 @@ and permissions of the host set limits ([050](050-hosts.md)). This is said where
 | **look** | `look` | to read everything of the project that the three programs keep: the state page, pieces, results, notes, jobs, the plan, what runs, the ledger, the reviews, the settings |
 | | `look.given` | to read only what one was given for the task at hand |
 | **note** | `note.keep` | to write notes, follow-ups, points for a pull request, and why something landed without a check |
-| | `note.ticket` | to record a ticket in the ledger |
+| | `note.ticket` | to record a ticket in the ledger, and to say in which topic one's session is |
 | | `ask.person` | to put a decision to the person, and to change its words |
 | | `says` | to say how one's own work stands, and that one holds a finding or the brief to be wrong |
-| | `finding.mended` | to say that a finding was mended |
+| | `finding.mended` | to say that a finding was mended, or that it is open after all |
 | | `message.ask` | to ask something of a role |
 | | `message.answer` | to answer what was written to oneself or to one's own role, and to answer a flag |
 | **run** | `job.run` | to have a command run or handed over, to wait for it, to change its order while it waits, and to stop it |
@@ -48,7 +48,8 @@ and permissions of the host set limits ([050](050-hosts.md)). This is said where
 | **review** | `review.start` | to have a review made, and to end its look |
 | | `review.check` | to record what a second reader made of a finding |
 | **finding** | `finding.write` | to record findings, checks, gaps and the conclusion of a review that one makes |
-| **steer** | `piece.begin` | to begin a piece or a wave, and to change its name, its tickets, its bounds and what it is to do |
+| **steer** | `piece.begin` | to begin a piece or a wave, with its bounds, and to change its name, its tickets and what it is to do |
+| | `piece.bounds` | to change the bounds of a piece that has begun |
 | | `piece.go` | to have its workflow begin, go on, go back a step, or stop |
 | | `piece.drop` | to give it up |
 | | `worker.start` | to start a worker, to tell it something, and to stop it |
@@ -62,32 +63,33 @@ and permissions of the host set limits ([050](050-hosts.md)). This is said where
 | | `up.take` | to be given what is handed up, and to decide on it |
 | | `piece.take` | to take a piece out of the hands of whoever takes its events, and to give it back |
 | | `message.instruct` | to give a role an instruction that is in force until it ends |
-| | `rule.write` | to write down a rule by which events are decided |
+| | `rule.write` | to write down a rule by which events are decided, and to mark a decision as wrong |
 | **judge** | `finding.put-off` | to put a finding off into a ticket; the settings can say: only low ones that are no condition |
 | | `finding.not-right` | to say that one is not right, or that two are one |
 | | `finding.reserved` | to do either with one that is reserved |
 | | `result.hold` | to hold a result good, to leave a step out, and to say that one was done |
 | | `folder.free` | to say that somebody, or something left running, holds a folder no longer |
+| | `found.judge` | to say what something was that was found and that nobody had registered (INT-9) |
 | | `piece.join` | to join a finished piece into what it is built on |
 | | `piece.landed` | to say that a piece has landed where git cannot show it |
-| | `review.close` | to close a review, and to open it again |
+| | `review.close` | to close a review, to open it again, and to say what was done about what it did not check |
 | | `decision.settle` | to settle a decision by what the person said, and to drop one that is no longer needed |
 | **context** | `context.compact` | to have oneself compacted, or to say what an agent is to keep |
 
 **The person's**, and in no group: what WRD-14 names; to clock a chat in and out, and to give a held place to another; to approve; to open a
-closed list; the settings; the computers that take part; to clean up, to delete, and to take records out or bring them in; to end an
-instruction of theirs; and all that is about more than one project.
+closed list; the settings; the keys for callers from outside; the computers that take part; to clean up, to delete, and to take records out
+or bring them in; to end an instruction of theirs; and all that is about more than one project.
 
 ## What the set that comes along may do
 
 | Role | It may | Where |
 | --- | --- | --- |
 | **lead** | look, note, run, review, steer, plan, judge, context; of events all but `event.take`; `role.start` for architect, coder, basic coder, review lead and releaser | its area; in the general place, the project |
-| **coordinator** | look, note, run, steer but for `piece.drop` and `role.start`; `event.take`; `review.start`; `finding.put-off` for low ones that are no condition; `piece.join`, `review.close` | the project |
+| **coordinator** | look, note, run, steer but for `piece.drop`, `piece.bounds` and `role.start`; `event.take`; `review.start`; `finding.put-off` for low ones that are no condition; `piece.join`, `review.close` | the project |
 | **architect**, **coder**, **basic coder**, **releaser** | look, note, run | own |
 | **review lead** | look, note, run, review | own |
 | a **chat** without a role | look, note, run, review, context; `piece.begin`, `piece.go`, `worker.start`; `role.start` for the same as the lead; `decision.settle`; and for a review for no piece that it had made, `finding.put-off`, `finding.not-right`, `review.close` | own |
-| an **agent or worker** without a role | look, note, run | own |
+| an **agent or worker** without a role | look, note, run; and review, if foreman started it for a step that is a review | own |
 
 Everybody who has `look` can look at the whole project: "own" holds for what changes something. What a reviewer has is fixed by
 adversarial-review: `look.given`, finding, `job.run` in its copy, and nothing else.
@@ -106,19 +108,24 @@ groups of their own.
 
 **CAP-3** A capability reaches as far as its *where*. Something that lies beyond it is refused like something that is missing. Nobody has
 one for another project, but for one case: a decision that the person answered in this chat (WRD-11). Where the table names something that
-the settings can narrow, as which events or which findings, that is checked like the *where*. Other conditions cannot be made up.
+the settings can narrow, as which events or which findings, that is checked like the *where*. Besides these and the conditions of CAP-4
+there are none, and no setting can make one up.
 *Why:* conditions that anybody may make up cannot be checked by looking at them. And nothing of one project is told to another (TLD-9).
 
-**CAP-4** Two conditions hold for every role, and no setting takes them off:
+**CAP-4** Some conditions hold for every role, whatever it is given, and no setting takes them off. These are all:
 
 | Refused | To |
 | --- | --- |
-| `finding.put-off`, `finding.not-right`, `finding.reserved`, `result.hold` | anybody, for their own work (ARC-11), and to whoever would do it by an instruction of the one whose own work it is |
-| `finding.reserved`; and `piece.join`, as long as a reserved finding of the piece is open | whoever takes the events of that piece (REV-17) |
+| `finding.put-off`, `finding.not-right`, `finding.reserved`, `result.hold`, `found.judge` | anybody, for their own work (ARC-11), and to whoever would do it by an instruction of the one whose own work it is |
+| `finding.reserved` | whoever takes the events of that piece (REV-17) |
+| `piece.join`, as long as a reserved finding of the piece is open | everybody (ESC-10) |
+| `piece.go`, after a step failed for the second time | everybody but the lead (STP-1) |
+| `decision.settle` | each agent and worker (WRD-11) |
 
-What foreman saw of who changed the code decides; it goes by the chat, and not by its shift or its stretch. What foreman cannot see, as a
-change made in a shell, the one who asks has to say: that they did not write that code. What is refused to one goes to another who may do it
-for that piece, and if there is none, to the person.
+Whether the thing itself allows an action just then, as a worker that is over and cannot be stopped, is another question, and is answered by
+the part on that thing. Of whose work something is, what foreman saw of who changed the code decides; it goes by the chat, and not by its
+shift or its stretch. What foreman cannot see, as a change made in a shell, the one who asks has to say: that they did not write that code.
+What is refused to one goes to another who may do it for that piece, and if there is none, to the person.
 *Why:* whoever did it wants to be done, and whoever coordinates wants to get on, both also with a good reason.
 
 **CAP-5** What is new with an update is held at first only by the roles that come along and that nobody changed. In each role that the
@@ -140,7 +147,8 @@ never taken from what the one who asks says:
 | --- | --- |
 | who exactly it is | what their roles allow |
 | a session or one of its agents, as for a command in a shell, and not which | what both may do |
-| that it comes from no session, as from a terminal that the person opened | look, note and run. For more, the person is asked there, and their key counts (WRD) |
+| a caller from outside, by a key that the person made for it (HST-6) | what the roles allow that the person gave to this key |
+| that it comes from no session and brings no key, as from a terminal that the person opened | look, note and run. For more, the person is asked there, and their key counts (WRD) |
 | nothing, or foreman cannot be asked | nothing: it is refused, as not known |
 
 *Why:* who says "I am the lead" would be the lead. And a program that cut itself loose from an agent looks just like the person's own
@@ -155,17 +163,21 @@ cannot be asked just then, that is "not known", and CAP-7 holds.
 ### Who gives them
 
 **CAP-9** Only settings give capabilities. What the person writes in their own file counts as it stands there, for one project or for all,
-whatever roles they make and whatever they give them. What the file of a project can do before the person has allowed anything is this: give
-the roles that come along less; make others that may do no more than an agent without a role; name which of its types of agents have which
-of these; set what `/foreman on` means; and add marks. If it says more, the person is asked once: what exactly goes beyond, in words, and
-whether they allow it. Their yes stands in their own file, for this project and for what was asked. Until then the rest holds, and what goes
-beyond is shown as not allowed yet. If the project's file goes further later, they are asked for that. What is the person's, and what CAP-4
-refuses, can be given by neither file.
+whatever roles they make and whatever they give them. Of the file of a project this counts:
+
+| What it says | It counts |
+| --- | --- |
+| less for the roles that come along; roles that may do no more than an agent without one; which of its types of agents have which of these; fewer places; areas; what `/foreman on` means; marks; kinds to register; bounds for pieces | at once |
+| all else: more for a role; more places; the lead's list, since with one less goes up; written rules; questions that are left out or go elsewhere; decisions without a rule; commands for steps; hosts and models | once the person has allowed it |
+
+For the second they are asked once, with what exactly it is, in words. They can allow what stands there now, or this file also as it will be
+later, as for a project of their own. Their yes stands in their own file. Until then the rest holds, and what waits for it is shown as not
+allowed yet. What is the person's, and what CAP-4 refuses, can be given by neither file.
 *Why:* everybody should be able to work with roles of their own. But a project's file comes with its code, and the code may come from
 anybody, so a cloned project must not give itself rights before the person has seen which.
 
 **CAP-10** A project's file is read as it stands in the line of finished work, and never with changes that are not joined there yet. So a
-piece that changes it, or the written rules, goes up by ESC-3 before it has any effect. Files for one's own computer alone, which are not in
+piece that changes it, or the written rules, goes up by ESC-4 before it has any effect. Files for one's own computer alone, which are not in
 git, count as the person's own.
 *Why:* an agent can change each file in its folder. It must not get a right by that before somebody has seen it.
 

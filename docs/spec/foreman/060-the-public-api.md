@@ -14,7 +14,8 @@ to call foreman and does not care how it works. This specification says what mus
 | **Changes** | whenever a rule turns out to be wrong | with a version, and by rules of its own |
 | **Made** | by hand | from the code, with examples by hand |
 
-1. **The list of [capabilities](030-capabilities.md) is the API.** Each public action is one of them, with the same name everywhere.
+1. **The API is a list of actions.** Each has a name of its own, the same everywhere, and says which [capability](030-capabilities.md) it
+   needs. Several actions can need the same one. What is promised are the names of the actions and their forms.
 2. **What is documented is promised, and nothing else is.** What the parts of the programs say to each other is internal.
 3. **It has a version of its own.** Somebody who wrote for it can go on working while foreman changes.
 
@@ -65,13 +66,13 @@ more may come. All else breaks: to take away, to rename, to demand more, to mean
 allowed, unless it was never documented that it is.
 *Why:* this line has to be drawn before, for afterwards each side draws it where it suits them.
 
-**API-8** The version before the last stays for at least 180 days after the next one came out. Who calls with it is told with each answer
-until when it works, and the person sees which callers use it. What had to go sooner, since it let somebody do harm, is said in the release
-notes with the reason.
+**API-8** Each version stays for at least 180 days after the next one came out, however many come in that time. Who calls with it is told
+with each answer until when it works, and the person sees which callers use it. What had to go sooner, since it let somebody do harm, is
+said in the release notes with the reason.
 *Why:* a caller is often written by somebody who is not there any more.
 
-**API-9** A change that breaks a caller while the first figure stays the same fails the build: the descriptions of the last release are kept
-and held against the new ones.
+**API-9** A change that breaks a caller while the first figure stays the same fails the build: of each version that still works the last
+descriptions are kept, and the new ones are held against them.
 *Why:* nobody breaks a caller on purpose. It happens with a better name for something.
 
 ### The documentation

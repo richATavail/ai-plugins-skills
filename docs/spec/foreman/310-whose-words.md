@@ -25,7 +25,7 @@ a task, the first prompt that a program starts a chat with. Claude reads all of 
 
 | Word | Meaning |
 | --- | --- |
-| **Door** | A way by which a text or a press of a key gets to a program, as Claude Code names it: the prompt box, the phone, a dialog, a view in a terminal, a plugin, another session. |
+| **Door** | A way by which a text or a press of a key gets to a program, as the host names it: the prompt box, the phone, a dialog, a view in a terminal, a plugin, another session. |
 | **Theirs** | What came by a door that only a person uses, into a chat in which the person was seen, or by a key in a view or a pane. |
 | **Seen** | The person pressed a key in this chat, in its prompt box or in a dialog of a terminal, wrote by phone or by a ping in Slack, used a pane or a view of it, or wrote in an editor that shows that a person is at it. An app that is attached shows that they are there for as long as it is. |
 | **Told** | What a session says that the person said or decided. |
@@ -45,13 +45,13 @@ a task, the first prompt that a program starts a chat with. Claude reads all of 
 | typed in the prompt box of a chat, queued there, or written into a turn that runs | yes, once they were seen in this chat |
 | pasted there, dictated, or a suggestion that was taken, and then sent | the same: to send it makes it theirs |
 | the phone or the web by Remote Control; a ping in Slack by the owner of the account | yes |
-| an editor or another program that has Claude Code in it | yes, where it shows by its own word or by a key that a person is at it; else no |
+| an editor or another program that has the host in it | yes, where it shows by its own word or by a key that a person is at it; else no |
 | a key or a field in the ledger's pane, in the ledger's view or in foreman's; the `y` that a command of foreman asks for in a terminal | yes |
 | a question dialog | yes in a chat in a terminal, and where an app or the phone is attached; in an editor or another program as in the row on those; else no: a program answered it |
 | the first prompt that a chat is started with, in a terminal, in the background or by a program | no: whoever started it may have been a program |
-| a plugin, another session, an agent, a schedule, the end of a task, a follow-up of Claude Code's own | no |
+| a plugin, another session, an agent, a schedule, the end of a task, a follow-up of the host's own | no |
 | a channel, as of Slack or Telegram, by a server | no: who writes there is not known |
-| anything that Claude Code names no door for, or one that is not in this table | no |
+| anything that the host names no door for, or one that is not in this table | no |
 
 ## Rules
 
@@ -61,12 +61,12 @@ a task, the first prompt that a program starts a chat with. Claude reads all of 
 time. Every program and every place that acts on the person's words goes by what was kept there, and by no sign of its own.
 *Why:* today there are three judges, and the weakest of them lets any text approve a plan.
 
-**WRD-2** What is not theirs is never refused to Claude, who reads it as before. It is only that no answer, no approval and no press comes
-of it. Where it looked like an answer to an open decision, it is said that it was not taken for one, and how the person can give it.
+**WRD-2** What is not theirs is never kept from the session, which reads it as before. It is only that no answer, no approval and no press
+comes of it. Where it looked like an answer to an open decision, it is said that it was not taken for one, and how the person can give it.
 *Why:* they may have written it after all, and must not wait for something that they think they have said.
 
-**WRD-3** That the person was seen holds for one chat in one process of Claude Code, and ends with that. Were they seen only by an app that
-was attached, it ends when no app is attached any more.
+**WRD-3** That the person was seen holds for one chat in one process of the host, and ends with that. Were they seen only by an app that was
+attached, it ends when no app is attached any more.
 *Why:* one visit does not make all that comes afterwards theirs.
 
 **WRD-4** What foreman and the ledger do because the person uses a chat goes by this judge too: which chat counts as used last and gets
@@ -129,9 +129,9 @@ wherever a decision is shown, their words stand first and what was made of them 
 *Why:* today the ledger shows the one and foreman the other, and a session goes by whichever it reads.
 
 **WRD-11** A session settles a decision only by what the person said, and its name stands with it. Did they say nothing, or nothing that
-decides it, as a question back, it can only drop it once it is no longer needed, with a reason. Only a chat of the project itself can
-settle, drop or tie, and none of its agents and workers, also where these take events. What an agent of a chat put, that chat settles; what
-somebody put whom foreman started, the lead. One of another project can only where the person answered in it.
+decides it, as a question back, it can only drop it once it is no longer needed, with a reason. Only a chat can settle, drop or tie, and no
+agent or worker, also where these take events: the chat that the decision is with (LED-4), or the one in which the person answered, also
+where that is one of another project.
 *Why:* it was asked because it was theirs to decide. Silence is no answer.
 
 **WRD-12** Each reply of theirs, by the ID or in a pane or view, to a decision that is settled or dropped opens it again, whatever it says.

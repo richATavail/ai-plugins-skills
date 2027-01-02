@@ -45,9 +45,10 @@ A role is an address. What is written to it waits there for whoever holds it, no
 
 ### Writing
 
-**MSG-1** The person writes to a role where they write to Claude today: in the ledger's threads, by pane, by view, or by a line typed in any
-chat of the project. There they choose to whom it goes and whether it is a question or an instruction. On a piece in foreman's view the same
-is opened by a key, with that piece filled in. If they choose nothing, it is a question to the lead, and it says so before it is sent.
+**MSG-1** The person writes to a role where they write to a session today: in the ledger's threads, by pane, by view, or by a line typed in
+any chat of the project. There they choose to whom it goes and whether it is a question or an instruction. On a piece in foreman's view the
+same is opened by a key, with that piece filled in. If they choose nothing, it is a question to the project, which is with the lead (LED-4),
+and it says with whom it will be before it is sent.
 *Why:* a second place to write in would be a second place to look for answers. And an order should never be given by accident.
 
 **MSG-2** What the person writes to the coordinator does not wake the lead. The lead sees it in the list of instructions, and is given those
@@ -92,8 +93,8 @@ the person who wants the matter decided in this way, they can say so there; what
 
 **MSG-9** An instruction is a warning (TLD-18) when it waits at a place where nobody is there for it (ROL-7), and also when somebody was
 given it and ended a turn, or was over, without a reading or a question back. In the second case it is given once more first. It is one
-until somebody has written its reading, or it is ended. One that is standing is shown again to its writer after 14 days: whether it still
-holds. It is never ended by its age.
+until somebody has written its reading, or it is ended. One that is standing is shown again to its writer after 14 days, until they have
+said that it still holds or ended it. It is never ended by its age.
 *Why:* whoever gave an order believes that it is carried out. And "merge nothing today" that is still in force in March is no longer meant.
 
 **MSG-15** What is written to a role with several places alike goes to one of them: the first whose holder takes it, by writing an answer or

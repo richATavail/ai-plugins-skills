@@ -72,7 +72,7 @@ Whose work something is, is said in CAP-4.
 | --- | --- |
 | **to publish** | a release, a push to where others fetch from, and anything that others can read from then on |
 | **to delete** | files, branches, records or results that somebody made, and that cannot be had back from what is kept. What the programs made for themselves, and what a rule here says goes after a time, is not meant (REV-13, LED-10) |
-| **settings of theirs** | what stands in their own files, and the permissions of Claude Code |
+| **settings of theirs** | what stands in their own files, and the permissions of a host |
 | **third parties** | to write to somebody, to file something, or to order or pay for something in their name |
 | **new features** | that one is built, and the specification that it is built by |
 
@@ -99,9 +99,9 @@ holders, is of no use to anybody.
 the code of the program it belongs to, and the others read it by that program's own way of reading.
 *Why:* people install one of them. And a record that two programs write by rules of their own goes wrong in a way that neither sees.
 
-**ARC-17** What can be done in the three programs is one list, with one name for each action, whoever does it and by whatever way. That list
-is the public API, documented and with a version of its own ([060](060-the-public-api.md)). What is special to the program in which agents
-live, as Claude Code, stands behind one boundary ([050](050-hosts.md)).
+**ARC-17** What can be done in the three programs is one list, with one name for each action, whoever does it and by whatever way. What of
+it is public is documented, and has a version of its own ([060](060-the-public-api.md)). What is special to the program in which agents
+live, their host, stands behind one boundary ([050](050-hosts.md)).
 *Why:* then an agent of another maker can take part with a role like any other, and nothing has to be built a second time for it.
 
 ### What a rule is worth

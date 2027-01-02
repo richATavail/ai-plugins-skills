@@ -78,9 +78,10 @@ if that says otherwise, it names what it sees and the registration stays open; b
 uses, it is enough that they say so. What foreman cannot see is shown as *said*, and not as *seen*. For a fault CNT-15 holds.
 *Why:* "done" is easily said. But something that was broken off must not hold up everybody else, since what was announced never came.
 
-**INT-7** If whoever registered it is over and the thing itself is not, it stays open. It goes to whoever coordinates the piece, as an event
-about its running. If there is nobody, it is a warning. What foreman holds back for it is held back no longer than for the time that was
-given with it, or, where none was given, until somebody has decided.
+**INT-7** *Runs on*, *outside* and a project's own kinds are meant to outlast the one who registered them, and nothing follows from that. If
+whoever registered one of the others is over and the thing itself is not, it stays open. It goes to whoever coordinates the piece, as an
+event about its running. If there is nobody, it is a warning. What foreman holds back for it is held back no longer than for the time that
+was given with it, or, where none was given, until somebody has decided.
 *Why:* an agent that broke off in the middle of it is the very case in which somebody has to know.
 
 **INT-8** What was kept before *history* and *delete* is kept until the person cleans it up; foreman lets none of it go by itself, and shows

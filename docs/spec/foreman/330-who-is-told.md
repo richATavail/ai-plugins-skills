@@ -33,7 +33,7 @@ places and shifts](020-roles-and-places.md).
 | **To wake** | To begin a turn in a session that stands still. All that the session knows is read again for it, and is paid for. |
 | **To go along** | To be given together with something that comes anyway: the person's next prompt, or a message that wakes. |
 | **Warning** | Something that nobody sees to, or that only the person can do, shown to them until it is no longer so. |
-| **Line** | Words for the person that stand in a chat. They cost no turn, and Claude does not read them. |
+| **Line** | Words for the person that stand in a chat. They cost no turn, and no agent reads them. |
 | **Of others** | Words that foreman passes on and did not write: notes, reports, findings, output. |
 
 ## Who hears it
@@ -41,19 +41,20 @@ places and shifts](020-roles-and-places.md).
 | The fact is about | Who hears it |
 | --- | --- |
 | a piece or a wave, or a job, an agent or a worker for it | whoever coordinates it. Is that the lead, and no lead there that hears, it is the person |
+| a job that a chat without a role ordered for a piece of its own | that chat. Where it is over or unheard, whoever coordinates the piece |
 | a job, an agent or a worker for no piece | the session that asked for it, or the one that took its work over. Where that one is over or unheard, the person |
 | a plan, a release, or the main branch | the lead. Where none is there that hears, the person |
 | what was written or handed up to a role | whoever holds that place (MSG-10). Is it empty, it is a warning, and the person gets a line for what would have woken the holder |
 | what came back on something that somebody wrote (MSG-14) | the one who wrote it |
-| a piece that has landed or was dropped; the checks of the line of finished work | the lead |
+| a piece that has landed or was dropped; the checks of the line of finished work | the lead. Where none is there that hears, the person |
 | a piece that a chat without a role began | whoever coordinates it; to that chat what became of it goes along: that it was joined, stopped or dropped |
 | the context of a session | that session, where it holds a place |
 | what a session had set itself for a time, or a usage limit that had cut it off | that session, or the one that took its work over. Where that one is over or unheard, the person |
 | an item of the ledger | the session that it is with (LED-4, LED-5). Is it orphaned, nobody until a session has it: the person sees it as a warning, and gets no line |
 | the whole computer, the account, or foreman itself | whom the table below names |
 
-A coordinator is not woken: for what it has to decide, a fresh one is started (ESC-6), and is given what it has to know. Where "wakes"
-stands in the table below and the coordinator hears it, that is meant.
+Is a fresh coordinator started for each decision (ESC-6), none is woken: "wakes" in the table below then means that one is started, and
+given what it has to know. One that stays is woken like any session.
 
 What only goes along stands on the page that the next one is given, and with the lead once the piece has landed.
 
@@ -93,7 +94,7 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 3 | a step cannot begin or end, and somebody has to be named for that (FLD-6); somebody began in a folder that another holds (FLD-3), or for whose code a job still runs that was handed over by another; a job waits in the line for code that has newer commits by now; a fault is registered in a folder, and whoever registered it is gone (CNT-16); a decision that something rests on was opened again by the person, or one that work waits for was dropped or cleared (WRD-5, WRD-12, LED-10) | wakes |
 | 4 | a workflow waits for a usage limit, a budget, or somebody at work in its folder, and FLD-6 does not name them yet | session: goes along. Person: a line, where it is a limit or a budget, with when it goes on |
 | 5 | jobs are over that were handed over, or that nobody waits for any more (TLD-5) | wakes |
-| 6 | a worker is over that no workflow speaks for, with what was kept for it and did not reach it (END-32) | wakes |
+| 6 | a worker is over that no workflow speaks for and that was not started for a decision (ESC-16), with what was kept for it and did not reach it (END-32) | wakes |
 | 7 | an agent or a worker is silent | wakes |
 | 8 | something was left running, and foreman ended it, or may not end it | goes along; by number 3 where it holds up a step |
 | 26 | a job runs three times as long as usual (LIN-11) | wakes |
@@ -120,7 +121,11 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 37 | a check of the line of finished work failed, and nothing is joined until it is mended (CNT-20) | wakes |
 | 33 | whoever registered an action is gone, and it is not over (INT-7) | wakes where something is held up for it, else goes along |
 | 34 | something was found that nobody registered (INT-9) | goes along. Person: a line |
+| 38 | the project has no lead's list (ESC-2) | goes along, once |
+| 39 | by an update there are capabilities that are off in roles of the person's (CAP-5) | person: a line, once, and no warning |
+| 40 | a standing instruction was not looked at for 14 days (MSG-9) | to its writer. Session: goes along. Person: a line |
 | | **Only the person can do something** | |
+| 41 | after an update several chats could have the place (ROL-20) | person: a line in each of them |
 | 35 | a place that they wanted for a chat is empty now (ROL-10) | person: a line in that chat |
 | 36 | an answer, a reading or a question back came (MSG-14) | session: wakes if something of it stands still until then, else goes along. An agent or a worker: with its next turn, or as the answer to its call. Person: a line, if something is asked of them |
 | 22 | a worker waits for their answer or permission | person: a line, and the phone where they have it switched on. Session: goes along, as nothing to do for it. To send it to the phone, the first session of the project is woken that stands still, if need be another one: it is given the words to send and no more |
@@ -178,7 +183,7 @@ why something waits, or has to send it on. What a session can do is not handed t
 **TLD-9** Nothing that foreman gives a session, asked for or not and the state page with it, holds names, paths, titles or figures of
 another project, a sum in which these are, or how much of the computer is free or taken. A job that waits says what it needs and which kind
 of room it waits for; that there is not enough room can be seen from that, and is accepted. How much of a usage limit is used is said, since
-Claude Code says it to each session itself.
+the host says it to each session itself.
 *Why:* projects of one person can belong to different people. What is free of a whole, or a sum over all, tells what the others take.
 
 ### When it wakes
@@ -230,7 +235,7 @@ due; what the page says already is received with it. A compaction that the sessi
 | --- | --- |
 | an item of the ledger is orphaned, or a question to a project or topic has no session yet (LED-4, LED-5) | a session has it that is there, or it is over |
 | a decision is open for long (LED-6) | it is settled or dropped |
-| a fact of which the person gets a line by the tables above, because it names them or because no session hears it | it no longer holds, or a session that took the work over has received it |
+| a fact of which the person gets a line by the tables above, because it names them or because no session hears it; number 39 is none | it no longer holds, or a session that took the work over has received it |
 | a reserved finding is open of a piece that landed (REV-17) | it is over |
 | something waits at a place where nobody is there for it (ROL-7) | somebody is there and was given it, or it is over |
 | an instruction was given and nobody wrote what they took it for (MSG-9) | its reading is there, or it is over |

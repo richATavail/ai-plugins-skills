@@ -49,8 +49,8 @@ A project can give both to one role, share each out among several, or to none. W
 | | What | If it is not set |
 | --- | --- | --- |
 | **capabilities** | single ones, or groups, each with where it holds | none but those of everybody |
-| **taken by** | a chat that clocks in; an agent or a worker of a certain type; or one that foreman starts for an event | an agent or a worker that is started with it |
-| **places** | how many may hold it at once | any number |
+| **taken by** | a chat that clocks in; an agent or a worker of a certain type; one that foreman starts for an event; or a caller from outside with a key (HST-6) | an agent or a worker that is started with it |
+| **places** | how many may hold it at once: a number for the general place, and one for each area by itself; the sum is shown | any number in the general place, and one in each area |
 | **areas** | the parts of the project for which it has places of their own | none: all its places are general |
 | **host, model, effort** | for those that foreman starts ([050](050-hosts.md)) | what is usual there |
 | **told at the beginning** | a text, and files to read | nothing more than foreman tells everybody |
@@ -148,9 +148,11 @@ again, unless the project sets that; it is given the state page, as ever (TLD-17
 it.
 
 **ROL-10** A chat is given all the places that it asked for, or none. If one of them is held, it is told who holds it, since when, and what
-the person can do: give it the place, allow another one, or go on without. It then works without a role. If the place becomes empty later,
-it does not get it by itself; the person is told so in a line in that chat. If the chat holds a place of that role already, for another
-area, it moves, and is told which place is empty now.
+the person can do: give it the place, allow another one, or go on without. It then goes on as before, which for a new chat is without a
+role. If the place becomes empty later, it does not get it by itself; the person is told so in a line in that chat. What the chat holds
+already it keeps, whatever comes of the rest, and for the same place typed again it is only given the steps and the state page once more. A
+place of another role comes to those that it has (ROL-17). Asks it for the same role in another area, it moves, and is told which place is
+empty now.
 *Why:* whoever opens a second chat for a quick question does not want to take the work over. And who does want it should not have to find
 out when.
 

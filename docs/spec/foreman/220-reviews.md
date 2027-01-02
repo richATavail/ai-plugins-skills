@@ -52,7 +52,7 @@ And each finding:
 | It is | When | Who can say so |
 | --- | --- | --- |
 | **open** | it was recorded; or a later look found it still there; or somebody says that it is not over after all, as where a mend was lost in a merge | a reviewer, whoever coordinates, the person |
-| **mended** | the code was changed for it; named is the state with the change, by its commit where there is one. Is the own change there the same as the one that was reviewed, it is refused: nothing was mended in this piece, so it is put off or not right | whoever mended it, whoever coordinates, the person |
+| **mended** | the code was changed for it; named is the state with the change, by its commit where there is one. Is the own change there the same as the one that was reviewed, it is refused: nothing was mended in this piece, so it is put off or not right. A reserved one counts as open until it is gone (REV-17) | whoever mended it, whoever coordinates, the person |
 | **gone** | a later review that goes on from this one looked at it and did not find it any more | that reviewer |
 | **put off** | it is true and is not mended now; named is where it is kept, as a ticket | the person, and whoever may (`finding.put-off`) and whose own work it is not (CAP-4); where it is reserved, as REV-17 says |
 | **not right** | what it says is not so; named is what shows that | the person, and whoever may (`finding.not-right`) and whose own work it is not (CAP-4); where it is reserved, as REV-17 says |
@@ -112,16 +112,17 @@ is open, the same holds for whoever wants to hold the review good or to leave it
 it is seen.
 
 **REV-17** The reviewer alone says whether a finding is reserved, by its own judgment, as a mark with a reason and not in the words of the
-finding; its brief tells it of the mark. Whoever coordinates can have it mended like any other. To put it off, to call it not right, or to
-hold the review good or leave it out while it is open, is for somebody who may (`finding.reserved`), whose own work it is not, and who does
-not take the events of that piece (CAP-4); else for the person. Who takes them is whoever decides on them at that time, also where that is
-the lead, since no coordinator is switched on, or since it has the piece in its own hands (ESC-14). They can always leave it to the person.
-It decides with the finding and the reason in the reviewer's words before it, and gives its own reason. To the person it is put as a
-decision in the ledger with all of that, and their answer binds (WRD-5): it needs a clear yes, and without one, also where the decision was
-dropped or the ledger is off, the finding stays open. Is there no lead, it is for the person. What they decided is kept with the finding.
-Where two findings are one (REV-10), the mark holds for both, and it stays when the finding is looked at again. While it is open, the piece
-is not joined (ESC-10). Was it joined all the same, as in a shell, it is a warning until it is over. A project can keep it for the person
-alone, by giving `finding.reserved` to no role.
+finding; its brief tells it of the mark. Whoever coordinates can have it mended like any other; but it is over by that only once a review
+that goes on from the one that found it says that it is gone, and is open until then. To put it off, to call it not right, or to hold the
+review good or leave it out while it is open, is for somebody who may (`finding.reserved`), whose own work it is not, and who does not take
+the events of that piece (CAP-4); else for the person. Who takes them is whoever decides on them at that time, also where that is the lead,
+since no coordinator is switched on, or since it has the piece in its own hands (ESC-14). They can always leave it to the person. It decides
+with the finding and the reason in the reviewer's words before it, and gives its own reason. To the person it is put as a decision in the
+ledger with all of that, and their answer binds (WRD-5): it needs a clear yes, and without one, also where the decision was dropped or the
+ledger is off, the finding stays open. Is there no lead, it is for the person. What they decided is kept with the finding. Where two
+findings are one (REV-10), the mark holds for both, and it stays when the finding is looked at again. While it is open, the piece is not
+joined (ESC-10). Was it joined all the same, as in a shell, it is a warning until it is over. A project can keep it for the person alone, by
+giving `finding.reserved` to no role.
 *Why:* whoever coordinates wants to get on. Where the reviewer thinks that much depends on it, somebody decides who does not.
 
 **REV-9** A review that goes on from others writes what it found to the findings of those, once its look is whole: gone, still there, or

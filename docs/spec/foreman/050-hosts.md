@@ -45,8 +45,10 @@ matters to the person.
 
 ## Rules
 
-**HST-1** No other part of this specification, and no other module of the programs, knows a host by name; a check in the build looks for
-that. What is a fact of one host, as the name of a file, a state or a command, stands in its part.
+**HST-1** No rule and no definition of another part, and no other module of the programs, knows a host by name; a check in the build looks
+for that. What is a fact of one host, as the name of a file, a state or a command, stands in its part. Only where a part says what was tried
+or is not proven yet, it names the host and its version. Where `/clear` or `/foreman on` stands in a rule, the way in which the host at hand
+does the same is meant.
 *Why:* what is known in forty places is changed in thirty-nine. And a second host would mean to write half of it anew.
 
 **HST-2** A host's part says for each ability whether the host has it, and since which version. Where it does not, or where it cannot be
@@ -68,8 +70,10 @@ is begun, and nothing goes to another one by itself.
 found the first one busy.
 
 **HST-6** An integration from outside is nobody special. It calls the public API, holds a role, has a shift, and its work has a beginning
-and an end by the same rules. What it may do stands in the settings, and the person has allowed it once. It is named as what it is wherever
-something of it is shown.
+and an end by the same rules. The person makes a key for it, which names the integration, the project and the roles that it may take, and
+can end that key at any time. It is shown to them once, and foreman keeps only what it needs to know it again. With the key the integration
+takes a place and gives it back. Gives it no sign for the time *silence*, it counts as unheard, like a session. It is named as what it is
+wherever something of it is shown.
 *Why:* a door of its own would be one that nobody watches.
 
 **HST-7** What is sent to a host is what its agents need for their work. Nothing of one project is given to an agent of another, whatever

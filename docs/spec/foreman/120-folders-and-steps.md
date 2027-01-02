@@ -102,10 +102,11 @@ hear of it, and no more.
 **STP-2** It is the turn of the first step, in their order, that has no success on the code as it is now. Did that step fail in its last
 try, and nobody mended it since, its mender comes first, with what was found. Is the step that failed a review, what comes next is first
 decided by [Deciding on events](040-deciding-on-events.md), and the mender comes if that says so. After the mender the first sentence holds
-again, so that what stands before the step that failed is done first where it is no longer true. The workflow stops where a step that failed
-names no mender, where its mender ended as failed or not known, and where a step failed or ended as not known for the second time since it
-last passed; of reviews only those count for this that ended with a condition or as *not yet*. Has somebody the workflow go on after that,
-what failed before no longer counts, and it goes on with the step they name, or else by the first sentence.
+again, so that what stands before the step that failed is done first where it is no longer true. Before a step that costs usage, the bound
+on cost is looked at (ESC-1). The workflow stops where that is passed, where a step that failed names no mender, where its mender ended as
+failed or not known, and where a step failed or ended as not known for the second time since it last passed; of reviews only those count for
+this that ended with a condition or as *not yet*. Has somebody the workflow go on after it stopped, it goes on with the step they name, or
+else by the first sentence. Only if that was the lead or the person, what failed before no longer counts.
 *Why:* what passed before the last change says nothing of the code there is now. And what was mended in vain once needs somebody who judges;
 once they did, the count begins anew.
 

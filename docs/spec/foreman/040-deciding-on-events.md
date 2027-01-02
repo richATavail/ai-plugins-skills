@@ -36,7 +36,8 @@ at once. A project can decide on its events in another way. What holds for each 
 ## The seven questions
 
 They are asked in this order, and the first yes decides. For an event that is about the work all seven are asked. For one that is about its
-running these are: 1, 4, 7, and of 6 the cost, since nothing of the work itself is decided by it.
+running these are: 1, 4, 7, and of 6 the cost, since nothing of the work itself is decided by it. For something that was written to the role
+none is asked beforehand; they are asked of what is then to be done by it (MSG-8).
 
 ```mermaid
 flowchart TD
@@ -76,12 +77,14 @@ flowchart TD
 | a piece is ready, or a wave is | `join` | joins it (ESC-10) |
 | a review left findings in what the piece itself changed | `mend` | has all of these mended together, by the step that mends |
 | a review left low findings that are no condition, and they lie outside what the piece changed, or findings of the piece were mended already after an earlier review | `later` | puts them off into a ticket, in place of `mend` |
-| jobs are over that were handed over for a piece with no workflow | – | hands up, unless the project has a rule |
+| jobs are over that were handed over for a piece with no workflow, and nobody else hears of them ([330](330-who-is-told.md)) | – | hands up, unless the project has a rule |
+| **Written to the role** | | |
+| a question, an instruction, or an answer to what was handed up | – | answers, or writes the reading and does what it says |
 | **About its running** | | |
 | a step ended by something outside the code: a lost connection, a restart, a program that broke | `again` | has the step done again; the second time question 4 says yes |
 | an agent or worker on the piece is silent | `look` | reads the end of its log. If it waits for something that is at work, leaves it; else hands up. It ends nobody (END-9) |
 | a job runs three times as long as usual | `let-run` | leaves it to its own limit, and notes it |
-| a job waits for memory, and the last run of the same command that passed took less than it asks for | `ask-less` | has it ask for what that took, and a quarter more |
+| a job waits for memory, and the last run of the same command that passed took so little that a quarter more is still less than it asks for | `ask-less` | has it ask for what that took, and a quarter more |
 | something was left running, is idle, and holds up a step | `end-left` | ends it, if an agent or a worker of this piece started it, and if it was neither registered to run on nor said by the person to stay |
 
 Several rules can apply to one event, as where a review left findings of both kinds; each then does its part.
@@ -91,14 +94,15 @@ new piece of the plan is the lead's, unless an instruction or a rule of the proj
 
 ## Rules
 
-ESC-1, 2, 5 and 6, with the seven questions and the rules in the table above, are the way that comes along, and hold as far as a project
+ESC-1, 2, 5, 6 and 16, with the seven questions and the rules in the table above, are the way that comes along, and hold as far as a project
 sets nothing else by ESC-4. All others hold for every way.
 
 ### Who decides
 
-**ESC-1** foreman answers questions 1 to 6 before it starts anybody. If one says yes, what happened goes straight to the lead or to the
-person, with the number of the question and the entries of the record that say so. No coordinator is started for it, and nothing that the
-event is about is begun before somebody has decided.
+**ESC-1** foreman answers questions 1 to 6 before it starts anybody. Whether a piece has cost more than was set for it, it also asks before
+it begins each step that an agent or a worker does, and begins none if so; what is at work is not ended for that. If one says yes, what
+happened goes straight to the lead or to the person, with the number of the question and the entries of the record that say so. No
+coordinator is started for it, and nothing that the event is about is begun before somebody has decided.
 *Why:* what is certain needs no model, and a model that is not asked cannot answer wrongly.
 
 **ESC-2** What was set and cannot be read or worked out is a yes: a cost that is not known, an own change that cannot be compared. What was
@@ -107,8 +111,8 @@ project has none, question 2 is a yes for everything that is about the work, and
 *Why:* to ask the lead once too often costs some of the lead's context. To ask once too little may cost the project.
 
 **ESC-3** A yes that the lead has decided on is not asked again for the same reason: the same file as the lead saw it, the same finding, the
-same disagreement, the cost up to the bound that the lead set anew. Something new of the kind is asked again. What the lead decided stands
-with the piece, and the next coordinator is given it.
+same disagreement, the cost up to the bound that the lead set anew (`piece.bounds`). Something new of the kind is asked again. What the lead
+decided stands with the piece, and the next coordinator is given it.
 *Why:* a piece that once touched the lead's list would else wake the lead for every small thing until it lands.
 
 **ESC-4** How events are decided on is for the project to set, within what the person allows (CAP-9):
@@ -137,25 +141,33 @@ is never a failure of its own.
 
 ### A fresh one for each decision
 
-**ESC-6** For each event one coordinator is started, and it ends with its decision. It is given the page of the piece, the event, the
-written rules, the instructions in force for that piece, its area and the project, and the last decisions on the piece with their rules. It
-is given nothing of other pieces; what concerns several goes to the lead. Several events of the same piece that are due at the same time are
-given to one. It works for the piece and not in its folder: it holds none (FLD-1 does not keep it out), but for the folder that it joins a
-piece into, while it does that.
+**ESC-6** For each event one coordinator is started, and it ends with its decision. There is one at a time in a project, unless the person
+sets more places. It is given the page of the piece, the event, the written rules, the instructions in force for that piece, its area and
+the project, and the last decisions on the piece with their rules. It is given nothing of other pieces, but for how those stand that such an
+instruction names; what concerns several goes to the lead. For what was written to it about several pieces, or about none, it is given the
+state page in place of the page of a piece, and what it decides is the answer or the reading (MSG-5). Several events of the same piece that
+are due at the same time are given to one. It works for the piece and not in its folder: it holds none (FLD-1 does not keep it out), but for
+the folder that it joins a piece into, while it does that.
 *Why:* it has nothing to forget, and can be replaced at any time. Its context stays small, and so does its cost. And it is needed just when
 somebody else holds the folder.
 
-**ESC-7** There is one at a time in a project, unless the person sets more places. Events wait in the order that [Messages](340-messages.md)
-gives them (MSG-10). Before it acts, foreman looks whether what the decision rests on is still as it was when it was given the page; if not,
-nothing is done, and the event is worked out anew.
+**ESC-16** Such a one has the time *deciding*, 10 minutes unless the person sets another, and in which it waits for the person is not
+counted; then foreman ends it. Is it over, in whatever way, and the decision is missing or not carried out, another one is started, once,
+and is given what the first had written. After that it goes to the lead. That it waits for a permission is told to the person as with any
+worker (number 22 in the table of messages). That it is silent, and that it is over, is told to nobody: the time and the decision see to it.
+*Why:* one that hangs must not hold up all pieces of the project.
+
+### However it is decided
+
+**ESC-7** No two decide on the same piece at the same time, and no two join into the same branch. Events wait in the order that
+[Messages](340-messages.md) gives them (MSG-10). Before whoever decides acts, foreman looks whether what the decision rests on is still as
+it was when they were given it; if not, nothing is done, and the event is worked out anew. One that stays, as a chat, is woken for an event
+like any session (TLD-10), is never ended for being slow, and what it has not decided yet stays in its queue.
 *Why:* two that join pieces at the same moment, or one that acts on what was true five minutes ago, do damage that nobody notices.
 
-**ESC-8** What it decides, by which rule, and why that one fits, is written down with the piece before it is done, and that it was done,
-after. It has the time *deciding* for it, 10 minutes unless the person sets another, and in which it waits for the person is not counted;
-then foreman ends it. Is it over, in whatever way, and the decision is missing or not carried out, another one is started, once, and is
-given what the first had written. After that it goes to the lead. That it waits for a permission is told to the person as with any worker
-(number 22 in the table of messages). That it is silent is told to nobody: the time sees to it.
-*Why:* if it breaks in the middle, the next one sees what had been decided. And one that hangs must not hold up all pieces of the project.
+**ESC-8** What is decided, by which rule, and why that one fits, is written down with the piece before it is done, and that it was done,
+after.
+*Why:* if whoever decides breaks off in the middle, the next one sees what had been decided.
 
 ### Handing up
 
@@ -173,7 +185,7 @@ so:
 - it is ready (STP-8), and both are still as they were when this was looked at;
 - git can join it without a conflict;
 - the folder of what it is joined into is free (FLD-1) and holds nothing that is not committed;
-- the checks of the line are not under way, and the last ones passed (CNT-20).
+- no checks of the line are under way, and none stands against it (CNT-20).
 
 If it is only the folder or the checks, it waits until they are free or over. Otherwise the lead does it, or settles first what stands
 against it. foreman says whether all of it is so, and refuses to join while a reserved finding is open, whoever asks. Each commit stays as
@@ -186,8 +198,8 @@ step of the person's, it holds only where the person's own file names it. What i
 *Why:* to publish is the person's. A project in which joining is publishing must not get around that.
 
 **ESC-12** The lead answers with a decision for this case, and can write a rule for all later ones. Rules have a name, an event, a condition
-that can be seen from the page, and what is done. They stand in a file of the project, and say who wrote each and after which case. Only the
-lead and the person write them. No rule takes effect against a question that is asked in this project.
+that can be seen from the page, and what is done. They stand in a file of the project, count as CAP-9 says, and say who wrote each and after
+which case. Only the lead and the person write them. No rule takes effect against a question that is asked in this project.
 *Why:* what was asked once should not have to be asked again. But a rule that the coordinator wrote for itself would be its own permission.
 
 ### Keeping it honest
@@ -209,7 +221,7 @@ and the reason. Which models have been tried as coordinators, on which cases, an
 
 ## How each rule is held
 
-| **Refused** | ESC-1 to 4, 6, 7, 9 to 12, 14 and 15: foreman starts the coordinator, and refuses what it may not do |
+| **Refused** | ESC-1 to 4, 6, 7, 9 to 12, 14 to 16: foreman starts the coordinator, and refuses what it may not do |
 | --- | --- |
 | **Seen** | ESC-8 and 13: what was decided, whether it was done, and whether the rule was the right one |
 | **Told** | ESC-5: whether it really understood the rule. That is what the trial, the sample and the marks are for |

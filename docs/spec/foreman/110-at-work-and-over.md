@@ -23,10 +23,10 @@ Three things are kept apart, and most mistakes come from mixing them:
 
 | Word | Meaning |
 | --- | --- |
-| **Host** | Claude Code, where foreman learns something from it. |
-| **Session** | One chat of Claude Code. It lives in a process, and one process can speak as one session after another, as after `/clear`. |
+| **Host** | The program in which chats, agents and workers live, where foreman learns something from it ([050](050-hosts.md)). |
+| **Session** | One chat in a host. It lives in a process, and one process can speak as one session after another, as after `/clear`. |
 | **Agent** | A helper that a session started inside its own process. |
-| **Worker** | A Claude Code of its own in the background, which foreman started. |
+| **Worker** | An agent with a process of its own in the background, which foreman started. |
 | **Watched worker** | A program somebody else started, which foreman only looks at. |
 | **Job** | One command that foreman runs, with everything that command starts. |
 | **Given work** | Told something by a person, a session, or foreman. A notice that its own command has ended is not that, though it can wake an agent or a worker. |
