@@ -28,6 +28,9 @@ const WINDOW_EVERY_MS = 300_000
 /** After a turn, how long until the compaction it asked for. The turn has to be over for Claude Code too. */
 const SETTLE_MS = 300
 
+/** How long until the words on the plan are asked for again where they could not be had: that asks the tracker, too much for every look. */
+const PLAN_AGAIN_MS = 60_000
+
 const HELP =
   '/foreman on: this session coordinates work, before its first piece too. /foreman off: it no longer does. ' +
   '/foreman take: takes over the work of another session of this project. ' +
@@ -62,8 +65,17 @@ let size: string | null = null
 let heard: Heard | null = null
 // The size of before the last compaction. Claude Code gives it until the next answer comes.
 let staleTokens: number | undefined
-// What the session is to be told and could not be yet.
+// What the session is to be told and could not be yet, in words of when it was found. News of the plan is not among it:
+// the session may settle that in the turn that it waits for.
 let untold: string[] = []
+// Whether the program has something to say of landed work and the plan. It keeps it, and words it once it can go in.
+let planWaits = false
+// What the session was told of the plan, by the program's names for it, until the program has heard that.
+let planTold: string[] = []
+// Before when the words on the plan are not asked for, as they could not be had a moment ago.
+let planNotBefore = 0
+// Whether what waits is being told just now: asking for words takes a while, and two at once would be two prompts.
+let isDelivering = false
 // What the program is still to be told of agents, and whether that goes on now.
 let toTell: { told: Told[]; tries: number }[] = []
 let telling: Promise<void> | undefined
@@ -133,6 +145,9 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   size = null
   staleTokens = undefined
   untold = []
+  planWaits = false
+  planTold = []
+  planNotBefore = 0
   toTell = []
   over = new Map()
   reminders = new Map()
@@ -309,14 +324,68 @@ async function isAdapterChat($: EngineInterface): Promise<boolean> {
   )
 }
 
-/** Has the session told what waits for it, one prompt each. What does not go in waits for the next look. */
+/** Has the session told what waits for it, all in one prompt. What does not go in waits for the next look, as does what comes while this goes on. */
 async function deliver($: EngineInterface): Promise<void> {
-  // It would come a whole turn late. It goes with the next prompt, or in when this turn is over.
-  // While it is compacted, the page is still to come, and goes first.
-  if (isTurnRunning || isCompacting || !hasNews()) return
+  if (isDelivering || !canTell()) return
+  isDelivering = true
+  try {
+    await deliverNow($)
+  } finally {
+    isDelivering = false
+  }
+}
+
+/**
+ * Whether something waits that can go in now. In a turn it would come a whole
+ * turn late: it goes in when that is over, and all but the news of the plan
+ * with the next prompt. While the session is compacted, the page is still to
+ * come, and goes first.
+ */
+const canTell = (): boolean => !isTurnRunning && !isCompacting && (hasNews() || planWaits)
+
+/** What the program has to say of the plan: the words, and its names for what they tell. */
+type PlanNews = { text: string; told: string[] }
+
+/**
+ * Asks for the news of the plan in the words of this moment. Whatever else the
+ * answer brings counts as told, and waits with the other news from then on.
+ * Null where there is none, or nobody can say: other news goes in all the same.
+ */
+async function planNews($: EngineInterface, whose: string): Promise<PlanNews | null> {
+  // What the session was told would come once more.
+  if (!planWaits || planTold.length > 0 || (await $.clock.now()) < planNotBefore) return null
+  let isAskedAgain = true
+  try {
+    const { news, plan, waits, failed } = (await ask($, 'landed', { gives: true })) as { news: string | null; plan: PlanNews | null; waits: boolean; failed?: string | null }
+    // That took a while, in which the process may have gone on as another.
+    if (await isAnother($)) void tick($, true)
+    if (mine !== whose) return null
+    if (typeof news === 'string') untold.push(news)
+    if (typeof failed === 'string') note($, 'looking for what landed or began', failed)
+    planWaits = waits
+    isAskedAgain = waits || typeof failed === 'string'
+
+    return plan
+  } catch (error) {
+    note($, 'asking what there is to say of the plan', error)
+
+    return null
+  } finally {
+    const now = await $.clock.now()
+    if (isAskedAgain && mine === whose) planNotBefore = now + PLAN_AGAIN_MS
+  }
+}
+
+/** What deliver does, one at a time. */
+async function deliverNow($: EngineInterface): Promise<void> {
   const whose = mine
   if (await isAnother($)) void tick($, true)
-  if (mine !== whose || isTurnRunning || isCompacting || !hasNews()) return
+  if (mine !== whose || !canTell()) return
+  const plan = await planNews($, whose)
+  if (mine !== whose) return
+  // Where a turn began meanwhile, or the prompt does not go in below, the words are not kept: the program has not heard
+  // that the session has them, says at the next look that they wait, and words them anew.
+  if (isTurnRunning || isCompacting || (plan === null && !hasNews())) return
   const [waiting, jobs] = [untold, jobsOver()]
   untold = []
   for (const job of jobs) job.isTold = true
@@ -327,11 +396,13 @@ async function deliver($: EngineInterface): Promise<void> {
   }
   // All in one: each by itself would be a turn, and the last one late.
   try {
-    const news = [...waiting, ...jobs.map(({ text }) => text)]
+    const news = [...waiting, ...(plan === null ? [] : [plan.text]), ...jobs.map(({ text }) => text)]
     if (await isAdapterChat($)) news.push(WOKEN)
     const sent = await $.prompt.submit({ text: news.join('\n\n') })
-    if (sent.drop === undefined) await confirm($)
-    else again()
+    if (sent.drop === undefined) {
+      if (plan !== null && mine === whose) planTold = plan.told
+      await confirm($)
+    } else again()
   } catch (error) {
     again()
     note($, 'telling the session something', error)
@@ -374,16 +445,18 @@ async function remindAgents($: EngineInterface): Promise<void> {
 /** The messages on jobs that the session has not got. */
 const jobsOver = () => [...over.values()].filter(({ isTold }) => !isTold)
 
-/** Whether there is anything to tell. */
+/** Whether there is anything to tell besides the news of the plan. */
 const hasNews = (): boolean => untold.length > 0 || jobsOver().length > 0
 
-/** Has the program know which messages on jobs the session has. Where that fails, the next look does it. */
+/** Has the program know which messages on jobs and which news of the plan the session has. Where that fails, the next look does it. */
 async function confirm($: EngineInterface): Promise<void> {
   const told = [...over].filter(([, { isTold }]) => isTold)
-  if (told.length === 0) return
+  const plan = planTold
+  if (told.length === 0 && plan.length === 0) return
   try {
-    await ask($, 'told', { ids: told.flatMap(([, { ids }]) => ids) })
+    await ask($, 'told', { ids: told.flatMap(([, { ids }]) => ids), plan })
     for (const [key] of told) over.delete(key)
+    if (planTold === plan) planTold = []
   } catch (error) {
     note($, 'saying what the session was told', error)
   }
@@ -469,7 +542,7 @@ async function tick($: EngineInterface, isNew = false): Promise<void> {
     isTicking = false
   }
   // Not waited for: a prompt goes in when a running turn ends.
-  if (hasNews()) void deliver($)
+  if (hasNews() || planWaits) void deliver($)
 }
 
 /** Has the cost of a session counted that coordinates nothing: the person's budget is for all they do. */
@@ -484,11 +557,15 @@ async function count($: EngineInterface): Promise<void> {
   }
 }
 
-/** Asks what landed as far as the plan goes. By itself: it may take long, and nothing else is to be lost with it. */
+/**
+ * Has the program bring the plan up to date with what landed, and say whether the session is to hear of it: not what, since
+ * a turn may run for long, and it may be settled by then. By itself: it may take long, and nothing else is to be lost
+ * with it.
+ */
 async function askPlan($: EngineInterface, whose: string): Promise<void> {
   if (untold.length > 0) void deliver($)
-  const { news, failed } = (await ask($, 'landed', {})) as { news: string | null; failed?: string | null }
-  if (whose === mine && typeof news === 'string') untold.push(news)
+  const { waits, failed } = (await ask($, 'landed', { gives: false })) as { waits: boolean; failed?: string | null }
+  if (whose === mine) planWaits = waits
   if (typeof failed === 'string') note($, 'looking for what landed or began', failed)
 }
 
@@ -753,7 +830,7 @@ export const register: Register = on => {
       isTurnRunning = false
       doing = { is_working: false, since: await $.clock.now(), ...(began === undefined ? {} : { began }), ...(runs === undefined ? {} : { runs }) }
       if (toKeep !== null) $.clock.after(SETTLE_MS, () => void compactNow($))
-      else if (hasNews()) $.clock.after(SETTLE_MS, () => void deliver($))
+      else if (hasNews() || planWaits) $.clock.after(SETTLE_MS, () => void deliver($))
     }
     // After an agent's turn too: it may go on when the chat has long answered.
     if (!isOn) void count($)

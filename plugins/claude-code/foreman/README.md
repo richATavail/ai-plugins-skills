@@ -204,7 +204,8 @@ of one session's work, group the rows of its plan.
 - **To begin,** tell the session: "Keep the plan of this work in foreman". It can take the rows from a document you have. What was
   finished before is entered with its day and pull request, and its history says that it was entered, not seen.
 - **It updates by itself when work reaches the main branch.** A merge into a wave's branch does not count. The session then gets
-  one message: what landed, what is done, and what can begin. Its page has one line of the plan, not all of it.
+  one message: what landed, what is done, and what can begin. It comes once its turn is over and in the words of that moment: of a row
+  that the session settled before, it is not asked. Its page has one line of the plan, not all of it.
 - **The session says when it begins a row and when it is built.** A row that has only to land says "built, not landed", and the plan
   counts it apart: `1 of 5 done, 2 built`. Where the session says nothing, a ticket in progress shows which row it is at.
 - **Rows** can have parts, come after others, be kept from running beside others, wait for a decision of yours, or be held with a

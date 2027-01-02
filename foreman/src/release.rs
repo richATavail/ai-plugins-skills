@@ -704,6 +704,23 @@ fn tell(
 	Ok(())
 }
 
+/// Whether the person changed a release under way, and its session is still to
+/// hear of it.
+///
+/// # Errors
+/// That it could not be read.
+pub fn has_news(
+	read: &Connection,
+	(project, plan): (&str, PlanId),
+) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM plan_releases
+			WHERE project = ?1 AND plan = ?2 AND news IS NOT NULL)",
+		params![project, plan.0],
+		|row| row.get(0),
+	)?)
+}
+
 /// Takes what the person changed of a release under way, in words for its
 /// session.
 ///

@@ -1506,3 +1506,192 @@ describe('a look that is owed after a command', () => {
     expect(looks(it)).toBe(before)
   })
 })
+
+describe('news of the plan', () => {
+  /**
+   * A session with a plan. `words` is what the program would say of it at this
+   * moment, until it hears that the session has just that; `news` what it
+   * gives once.
+   */
+  const planned = () => {
+    const now = { words: null as string | null, news: null as string | null, ticks: [] as string[], isSeen: true, told: [] as unknown[], isBusy: false }
+    const it = world()
+    it.answer = (what, given) => {
+      if (what === 'tick') return { orchestrates: given['session'] === 'chat-1', has_plan: given['session'] === 'chat-1', news: now.ticks.splice(0) }
+      if (what === 'told') {
+        if (now.isBusy) throw new Error('the record is busy')
+        now.told.push(given['plan'])
+        if ((given['plan'] as string[]).includes(`to tell ${now.words}`)) now.words = null
+        return null
+      }
+      if (what !== 'landed') return { orchestrates: true, text: 'done' }
+      if (given['gives'] === false) return { waits: now.words !== null || now.news !== null, failed: null }
+      const { news, words } = now
+      now.news = null
+      const isTold = now.isSeen && words !== null
+      return { news, plan: isTold ? { text: words, told: [`to tell ${words}`] } : null, waits: words !== null && !isTold, failed: null }
+    }
+    return { it, now }
+  }
+  /** How often the words were asked for. */
+  const given = (it: World) => it.asks.filter(({ what, given }) => what === 'landed' && given['gives'] === true).length
+  const looked = (it: World) => it.asks.filter(({ what, given }) => what === 'landed' && given['gives'] === false).length
+
+  test('is not told of a row that the session settled in the turn of the landing', async ($, on) => {
+    const { it, now } = planned()
+    const clock = stand(on, it)
+    await start($)
+    await clock.advance(1)
+    const end = await turn($)
+    now.words = 'X4: all of it landed: done?'
+    await clock.advance(TICK_MS)
+    // The rows are brought up to date during the turn all the same.
+    expect(looked(it)).toBeGreaterThan(1)
+    expect(given(it)).toBe(0)
+    now.words = null
+    await end()
+    await clock.advance(3 * TICK_MS)
+    expect(it.prompts).toEqual([])
+  })
+
+  test('is told after the turn in the words of that moment, and once', async ($, on) => {
+    const { it, now } = planned()
+    const clock = stand(on, it)
+    await start($)
+    const end = await turn($)
+    now.words = '2 tickets open'
+    await clock.advance(TICK_MS)
+    await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
+    now.words = '1 ticket open'
+    await end()
+    // Before the next look: the end of the turn sees to it.
+    await clock.advance(1000)
+    expect(it.prompts).toEqual(['hello', '1 ticket open'])
+    await clock.advance(5 * TICK_MS)
+    expect(it.prompts.length).toBe(2)
+    expect(now.told).toEqual([['to tell 1 ticket open']])
+  })
+
+  test('is asked for anew where the prompt with it does not go in', async ($, on) => {
+    const { it, now } = planned()
+    const clock = stand(on, it)
+    it.drop = 'a Stop stands'
+    now.words = '2 tickets open'
+    await start($)
+    await clock.advance(2 * TICK_MS)
+    expect(given(it)).toBeGreaterThan(0)
+    expect(now.told).toEqual([])
+    now.words = '1 ticket open'
+    it.drop = null
+    await clock.advance(3 * TICK_MS)
+    expect(it.prompts).toEqual(['1 ticket open'])
+  })
+
+  test('waits for the end of a turn that began while it was worded, and what is given once is kept', async ($, on) => {
+    const { it, now } = planned()
+    const clock = stand(on, it)
+    const { answer } = it
+    let letGo: () => void = () => {}
+    it.answer = async (what, given) => {
+      const said = answer(what, given)
+      if (given['gives'] === true && it.prompts.length === 0 && now.news === null) await new Promise<void>(resolve => (letGo = resolve))
+      return said
+    }
+    Object.assign(now, { words: '2 tickets open', news: 'a question of the person' })
+    await start($)
+    await clock.advance(TICK_MS)
+    expect(given(it)).toBe(1)
+    const end = await turn($)
+    letGo()
+    await clock.advance(TICK_MS)
+    expect(it.prompts).toEqual([])
+    it.answer = answer
+    now.words = '1 ticket open'
+    await end()
+    await clock.advance(1000)
+    expect(it.prompts).toEqual(['a question of the person\n\n1 ticket open'])
+  })
+
+  test('goes in with the other news, in one prompt however long its words take', async ($, on) => {
+    const { it, now } = planned()
+    const clock = stand(on, it)
+    const { answer } = it
+    let letGo: (() => void)[] = []
+    it.answer = async (what, given) => {
+      const said = answer(what, given)
+      if (given['gives'] === true) await new Promise<void>(resolve => letGo.push(resolve))
+      return said
+    }
+    await start($)
+    const end = await turn($)
+    Object.assign(now, { words: '1 ticket open', ticks: ['An agent is silent.'] })
+    await clock.advance(TICK_MS)
+    await end()
+    await clock.advance(3 * TICK_MS)
+    expect(it.prompts).toEqual([])
+    for (const go of letGo) go()
+    await clock.advance(1)
+    it.answer = answer
+    await clock.advance(3 * TICK_MS)
+    expect(it.prompts).toEqual(['An agent is silent.\n\n1 ticket open'])
+  })
+
+  test('is not told twice where the program does not hear that it was', async ($, on) => {
+    const { it, now } = planned()
+    const clock = stand(on, it)
+    Object.assign(now, { words: '1 ticket open', isBusy: true })
+    await start($)
+    await clock.advance(3 * TICK_MS)
+    expect(it.prompts).toEqual(['1 ticket open'])
+    now.isBusy = false
+    await clock.advance(3 * TICK_MS)
+    expect(it.prompts.length).toBe(1)
+    expect(now.told).toEqual([['to tell 1 ticket open']])
+  })
+
+  for (const [why, makes] of [
+    ['the tickets are not known', (now: { isSeen: boolean }, is: boolean) => (now.isSeen = is)],
+    ['the program fails', (_now: object, _is: boolean) => {}],
+  ] as const) {
+    test(`is asked for once a minute while ${why}, and other news goes in`, async ($, on) => {
+      const { it, now } = planned()
+      const clock = stand(on, it)
+      const { answer } = it
+      if (why === 'the program fails') {
+        it.answer = (what, given) => {
+          if (given['gives'] === true) throw new Error('git is gone')
+          return answer(what, given)
+        }
+      }
+      now.words = '1 ticket open'
+      makes(now, false)
+      await start($)
+      await clock.advance(6 * TICK_MS)
+      expect(given(it)).toBe(1)
+      now.ticks = ['An agent is silent.']
+      await clock.advance(TICK_MS)
+      expect(it.prompts).toEqual(['An agent is silent.'])
+      it.answer = answer
+      makes(now, true)
+      await clock.advance(60_000)
+      expect(it.prompts).toEqual(['An agent is silent.', '1 ticket open'])
+    })
+  }
+
+  test('of one session is not told to the next', async ($, on) => {
+    const { it, now } = planned()
+    const clock = stand(on, it)
+    Object.assign(now, { words: 'for chat-1', isBusy: true })
+    await start($)
+    await clock.advance(TICK_MS)
+    expect(it.prompts).toEqual(['for chat-1'])
+    await turn($)
+    now.isBusy = false
+    it.session = 'chat-2'
+    await (await turn($))()
+    await clock.advance(5 * TICK_MS)
+    expect(it.prompts.length).toBe(1)
+    expect(now.told).toEqual([])
+    expect(it.asks.some(({ what, given }) => what === 'landed' && given['session'] === 'chat-2')).toBe(false)
+  })
+})

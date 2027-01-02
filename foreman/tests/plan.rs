@@ -217,6 +217,28 @@ impl Planned {
 		self.news_of("one")
 	}
 
+	/// All that an answer on landed work tells a session, which has it then.
+	fn heard(&self, session: &str, landed: &Value) -> Option<String> {
+		let plan = &landed["plan"];
+		if !plan.is_null() {
+			let told = json!({"ids": [], "plan": plan["told"]});
+			self.ask_as(session, "told", &told).expect("it is noted");
+		}
+		let all: Vec<&str> = [&landed["news"], &plan["text"]]
+			.into_iter()
+			.filter_map(Value::as_str)
+			.collect();
+		(!all.is_empty()).then(|| all.join("\n"))
+	}
+
+	/// What the built program tells the session of landed work, as if the last
+	/// look were long ago.
+	#[cfg(unix)]
+	fn built_news(&self) -> Option<String> {
+		self.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		self.heard("one", &self.built("landed", &json!({})))
+	}
+
 	/// The same of some session. What is asked for once a minute is due.
 	fn news_of(&self, session: &str) -> String {
 		self.sql("UPDATE plans SET tried_at = 0, looked_at = 0");
@@ -224,8 +246,8 @@ impl Planned {
 		let said = ask("tick").expect("it is told");
 		let mut news = said["news"].as_array().cloned().unwrap_or_default();
 		if said["has_plan"] == true {
-			let landed = ask("landed").expect("it is told")["news"].clone();
-			news.extend((!landed.is_null()).then_some(landed));
+			let landed = ask("landed").expect("it is told");
+			news.extend(self.heard(session, &landed).map(Value::from));
 		}
 		json!(news).to_string()
 	}
@@ -493,12 +515,7 @@ fn a_row_is_done_only_when_its_tickets_are_known_to_be_closed() {
 		{"label": "A", "title": "Storage", "complete": true, "tickets": ["e"]},
 		{"label": "B", "title": "Names", "after": ["A"]},
 	]));
-	let news = || {
-		// As if the last look were long ago.
-		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
-		let said = it.built("landed", &json!({}))["news"].clone();
-		said.as_str().map_or_else(|| "[]".to_owned(), str::to_owned)
-	};
+	let news = || it.built_news().unwrap_or_else(|| "[]".into());
 	it.piece("one", &json!({"rows": ["A"]}));
 	it.beads(None);
 	it.merge(&it.ground.root, "one", "Bring one");
@@ -773,11 +790,7 @@ fn nothing_is_decided_while_the_tickets_are_not_known() {
 	assert!(shown.contains("Storage  not known"), "{shown}");
 	assert!(!shown.contains("next A"), "{shown}");
 	it.merge(&it.ground.root, "one", "Bring one");
-	let news = || {
-		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
-		let said = it.built("landed", &json!({}))["news"].clone();
-		said.as_str().map_or_else(|| "[]".to_owned(), str::to_owned)
-	};
+	let news = || it.built_news().unwrap_or_else(|| "[]".into());
 	assert_eq!(news(), "[]");
 	it.beads(Some(&[("e", "", "open"), ("e.1", "e", "closed")]));
 	let said = news();
@@ -1040,10 +1053,7 @@ fn a_reset_is_not_missed_and_a_task_is_no_epic() {
 	it.piece("two", &json!({"tickets": ["t.1"]}));
 	it.merge(&it.ground.root, "two", "Bring two");
 	it.merge(&it.ground.root, "one", "Bring one");
-	let news = || {
-		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
-		it.built("landed", &json!({}))["news"].to_string()
-	};
+	let news = || it.built_news().unwrap_or_else(|| "null".into());
 	let said = news();
 	assert!(said.contains("A is done"), "{said}");
 	assert!(!said.contains("T is done"), "{said}");
@@ -1170,8 +1180,7 @@ fn a_real_plan_reads_right() {
 	);
 	it.piece("one", &json!({"tickets": ["e.1"]}));
 	it.merge(&it.ground.root, "one", "Bring one");
-	it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
-	let news = it.built("landed", &json!({}))["news"].to_string();
+	let news = it.built_news().unwrap_or_default();
 	assert!(news.contains("nothing left below: e."), "{news}");
 	let whole = show(json!({"all": true}));
 	assert!(whole.contains("e still open in the tracker"), "{whole}");
@@ -1237,10 +1246,7 @@ fn tickets_of_other_trackers_count_too() {
 			.expect("so")
 			.to_owned()
 	};
-	let news = || {
-		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
-		it.built("landed", &json!({}))["news"].to_string()
-	};
+	let news = || it.built_news().unwrap_or_else(|| "null".into());
 	tells((true, old), (false, &now));
 	let shown = show();
 	assert!(shown.contains("2 of 3 tickets closed"), "{shown}");
@@ -1291,7 +1297,7 @@ fn a_ticket_of_another_tracker_finishes_no_row() {
 	it.ledger(&[("jira P-1", "jira P-1", "P-1", false)]);
 	it.piece("one", &json!({"rows": ["A"]}));
 	it.merge(&it.ground.root, "one", "Bring one");
-	let said = it.built("landed", &json!({}))["news"].to_string();
+	let said = it.built_news().unwrap_or_default();
 	assert!(said.contains("cannot see how P-1 is"), "{said}");
 	assert!(it.shown().contains("P-1 not seen"), "{}", it.shown());
 }
@@ -2041,4 +2047,204 @@ fn an_approval_is_marked_though_it_names_a_closed_ticket_of_no_row() {
 	// Without the tracker nobody knows.
 	it.beads(None);
 	assert_eq!(marked(), [""; 0]);
+}
+
+/// What a session reads after a turn holds at that moment: the plan is looked
+/// at during the turn, and told of later, in words of then.
+#[cfg(unix)]
+#[test]
+fn news_of_the_plan_is_worded_when_it_is_told() {
+	let rows = json!([
+		{"label": "A", "title": "Storage"},
+		{"label": "B", "title": "Names", "after": ["A"]},
+	]);
+	let looks = |it: &Planned| {
+		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		it.built("landed", &json!({"gives": false}))
+	};
+	let words = |it: &Planned| {
+		let said = it.built("landed", &json!({"gives": true}));
+		(said["plan"].clone(), said["waits"] == true)
+	};
+	let landed = |rows: &Value| {
+		let it = Planned::new(rows);
+		it.piece("one", &json!({"rows": ["A"]}));
+		it.merge(&it.ground.root, "one", "Bring one");
+		let said = looks(&it);
+		assert_eq!(said["waits"], true, "{said}");
+		assert!(said["news"].is_null() && said["plan"].is_null(), "{said}");
+		it
+	};
+
+	// The session said itself that the row is done.
+	let it = landed(&rows);
+	it.plan(&json!({"action": "done", "row": "A"}));
+	assert_eq!(words(&it), (Value::Null, false));
+	assert_eq!(looks(&it)["waits"], false, "nothing is left of it");
+
+	// Until the session has it, it is told each time, and then never again.
+	let it = landed(&rows);
+	let (first, _) = words(&it);
+	let text = first["text"].as_str().expect("it is told");
+	assert_eq!(
+		text,
+		"W-01 landed. In the plan P-1: A: all of it landed, no ticket open: \
+		 done? Say so with action done, or leave it if more is to come."
+	);
+	assert_eq!(words(&it).0, first);
+	// Something landed since it was worded, which this does not confirm.
+	it.piece("two", &json!({}));
+	it.merge(&it.ground.root, "two", "Bring two");
+	looks(&it);
+	let told = json!({"ids": [], "plan": first["told"]});
+	it.ask("told", &told).expect("it is noted");
+	let (second, _) = words(&it);
+	let text = second["text"].as_str().expect("it is told");
+	assert_eq!(
+		text,
+		"W-02 landed. In the plan P-1: nothing changes in a row."
+	);
+	let told = json!({"ids": [], "plan": second["told"]});
+	it.ask("told", &told).expect("it is noted");
+	assert_eq!(words(&it), (Value::Null, false));
+
+	// Done by itself during the turn: the plan shows it, and it is told. What
+	// was begun since is ready no more.
+	let mut whole = rows.clone();
+	whole[0]["complete"] = json!(true);
+	let it = landed(&whole);
+	assert!(it.row("Storage").contains("done"), "{}", it.show());
+	let said = words(&it).0["text"].to_string();
+	assert!(said.contains("A is done; B is ready"), "{said}");
+	it.plan(&json!({"action": "begin", "row": "B"}));
+	let said = words(&it).0["text"].to_string();
+	assert!(said.contains("W-01 landed"), "{said}");
+	assert!(said.contains("A is done.\""), "{said}");
+	// Taken up again, it is not done.
+	it.plan(&json!({"action": "free", "row": "A"}));
+	it.plan(&json!({"action": "hold", "row": "A", "why": "more"}));
+	let said = words(&it).0["text"].to_string();
+	assert!(!said.contains("A is done"), "{said}");
+	assert!(said.contains("A: no ticket open") || said.contains("A: all"));
+
+	// What was taken out of the main branch did not land.
+	let it = landed(&rows);
+	git(&it.ground.root, &["reset", "-q", "--hard", "HEAD~1"]);
+	looks(&it);
+	let said = words(&it).0["text"].to_string();
+	assert!(said.contains("no longer has W-01 (row A)"), "{said}");
+	assert!(!said.contains("landed."), "{said}");
+	// Back before the session heard of either: then it did land.
+	it.merge(&it.ground.root, "one", "Bring one again");
+	looks(&it);
+	let said = words(&it).0["text"].to_string();
+	assert!(said.contains("W-01 landed."), "{said}");
+	assert!(!said.contains("no longer has"), "{said}");
+}
+
+/// The tickets of a row are those of the moment in which the session is told of
+/// it. Where nobody can tell of them, nothing is said and nothing forgotten.
+#[cfg(unix)]
+#[test]
+fn news_of_the_plan_has_the_tickets_of_then() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "tickets": ["e"]}]));
+	let all = |one: &'static str, two: &'static str| {
+		it.beads(Some(&[
+			("e", "", "open"),
+			("e.1", "e", one),
+			("e.2", "e", two),
+		]));
+	};
+	all("open", "open");
+	it.piece("one", &json!({"rows": ["A"]}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	let looks = |gives: bool| {
+		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		it.built("landed", &json!({"gives": gives}))
+	};
+	assert_eq!(looks(false)["waits"], true);
+	all("closed", "open");
+	let said = looks(true)["plan"]["text"].to_string();
+	assert!(said.contains("1 ticket open"), "{said}");
+	it.beads(None);
+	let said = looks(true);
+	assert!(said["plan"].is_null(), "{said}");
+	assert_eq!(said["waits"], true, "{said}");
+	all("closed", "closed");
+	let said = looks(true);
+	assert!(said["plan"].to_string().contains("no ticket open"));
+	assert_eq!(said["waits"], false, "{said}");
+}
+
+/// A look during a turn takes nothing that is told only once: what the person
+/// changed of a release, and what they asked.
+#[test]
+fn a_look_that_gives_nothing_takes_nothing() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true}]));
+	let home = it.home();
+	let of = it.ground.project();
+	let project = ledger_pane::project::project_of(&of).expect("a project");
+	let path = foreman::link::ledger::database(&home);
+	let mut ledger =
+		ledger_pane::store::Ledger::open(&path).expect("the ledger opens");
+	let asked = ledger
+		.put_question(&project, None, "Why two readers?", false)
+		.expect("it is written");
+	let looks =
+		|gives: bool| it.ask("landed", &json!({"gives": gives})).expect("so");
+	assert_eq!(looks(false)["waits"], false);
+	it.sql(
+		"INSERT INTO plan_releases (project, plan, name, made_at, news)
+			SELECT project, number, '1.0', 0, '1.0 with A' FROM plans",
+	);
+	assert_eq!(looks(false)["waits"], true, "the release alone");
+	it.piece("one", &json!({"rows": ["A"]}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	for _ in 0..2 {
+		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		assert_eq!(looks(false)["waits"], true);
+	}
+	let said = looks(true);
+	let news = said["news"].as_str().expect("it is told");
+	assert!(news.contains("1.0 with A"), "{news}");
+	assert!(news.contains(&asked), "{news}");
+	assert!(said["plan"]["text"].to_string().contains("A is done"));
+	assert!(looks(true)["news"].is_null(), "these are told once");
+}
+
+/// Of a piece that is of several rows only those are named that are open yet;
+/// and one is not taken for settled by the session where its group was over by a
+/// part that was done by itself.
+#[test]
+fn a_landing_names_the_rows_that_are_still_open() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage"},
+		{"label": "B", "title": "Names"},
+		{"label": "G", "title": "Modules"},
+		{"label": "G1", "title": "Scope", "group": "G", "complete": true},
+	]));
+	let text = |gives: bool| {
+		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		let said = it.ask("landed", &json!({"gives": gives}));
+		said.expect("it is answered")["plan"]["text"].to_string()
+	};
+	it.piece("one", &json!({"rows": ["A", "B"]}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	text(false);
+	it.plan(&json!({"action": "done", "row": "A"}));
+	let said = text(true);
+	assert!(said.contains("P-1: B: all of it landed"), "{said}");
+	it.plan(&json!({"action": "done", "row": "B"}));
+	assert_eq!(text(true), "null");
+	it.piece("two", &json!({"rows": ["G"]}));
+	it.piece("three", &json!({"rows": ["G1"]}));
+	it.merge(&it.ground.root, "two", "Bring two");
+	it.merge(&it.ground.root, "three", "Bring three");
+	let said = text(true);
+	assert!(
+		said.contains("W-02, W-03 landed. In the plan P-1: G1 is done"),
+		"{said}"
+	);
 }

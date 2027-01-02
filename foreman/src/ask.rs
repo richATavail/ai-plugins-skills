@@ -294,25 +294,20 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		"unchecked" => asking.unchecked(given),
 		// By itself, since it may ask git, the tracker and the ledger: what else
 		// there is to tell does not wait for these.
-		"landed" => {
-			// What one of them found is noted as told, so that no other may lose
-			// it by failing.
-			let (news, failed) = apart([
-				asking.plan_news(),
-				asking.merged_news(),
-				asking.begun_news(),
-			])?;
-			Ok(json!({"news": news, "failed": failed}))
-		}
+		"landed" => asking.landed(given),
 		"told" => {
 			#[derive(Deserialize)]
 			struct Told {
 				/// The handovers whose message the session has.
 				ids: Vec<i64>,
+				/// What it has heard of its plan, by the names it was given with.
+				#[serde(default)]
+				plan: Vec<String>,
 			}
-			let Told { ids } = read(given)?;
+			let Told { ids, plan } = read(given)?;
 			let write = asking.store.write()?;
 			crate::handover::has_told(&write, &ids, asking.now)?;
+			plan::has_heard(&write, &asking.session, &plan)?;
 			write.commit()?;
 			Ok(Value::Null)
 		}
@@ -1721,17 +1716,13 @@ impl Asking {
 		Ok(json!({"text": text}))
 	}
 
-	/// What was merged into its wave without quick checks that count, told once
-	/// for each state of it: the long checks of the wave would find it late.
-	/// Seen by looking at git once the wave has another commit.
-	fn merged_news(&mut self) -> Result<Option<String>> {
+	/// The session's waves that have another commit than when they were last
+	/// looked at, each with the name under which that is noted.
+	fn moved_waves(&self) -> Result<Vec<(String, String)>> {
 		if !session::orchestrates(self.store.read(), &self.session)? {
-			return Ok(None);
+			return Ok(Vec::new());
 		}
 		let waves = self.own_waves()?;
-		if waves.is_empty() {
-			return Ok(None);
-		}
 		let root = Path::new(&self.project);
 		let mut moved = Vec::new();
 		for wave in waves {
@@ -1745,6 +1736,14 @@ impl Asking {
 				moved.push((wave.name, what));
 			}
 		}
+		Ok(moved)
+	}
+
+	/// What was merged into its wave without quick checks that count, told once
+	/// for each state of it: the long checks of the wave would find it late.
+	/// Seen by looking at git once the wave has another commit.
+	fn merged_news(&mut self) -> Result<Option<String>> {
+		let moved = self.moved_waves()?;
 		if moved.is_empty() {
 			return Ok(None);
 		}
@@ -2881,14 +2880,87 @@ impl Asking {
 		})?
 	}
 
-	/// What landed since the session was told, as far as its plan goes; `None`
-	/// where it has none or nothing did.
-	fn plan_news(&mut self) -> Result<Option<String>> {
+	/// What landed or began. With `gives` the session is told of it now, and gets
+	/// the words: those of the plan until it is known to have them, and the rest
+	/// once. Without, as while a turn runs, the plan is only brought up to date,
+	/// and nothing counts as told: until the turn is over, the session may settle
+	/// what it would be asked.
+	fn landed(&mut self, given: &Value) -> Result<Value> {
+		#[derive(Deserialize)]
+		struct Landed {
+			/// Whether to give the words.
+			#[serde(default = "yes")]
+			gives: bool,
+		}
+		/// What is meant where nothing is said.
+		const fn yes() -> bool {
+			true
+		}
+		let Landed { gives } = read(given)?;
+		if !gives {
+			// What waits from before is to be told though this fails.
+			let failed = self.plan_news(false).err().map(|why| why.to_string());
+			let waits = self.has_news_waiting()?;
+			return Ok(json!({"waits": waits, "failed": failed}));
+		}
+		let mut plan = None;
+		let of_plan = self.plan_news(true).map(|(news, words)| {
+			plan = words;
+			news
+		});
+		// What one of them found is noted as told, so that no other may lose
+		// it by failing.
+		let looks = [of_plan, self.merged_news(), self.begun_news()];
+		let (news, failed) = match apart(looks) {
+			Err(why) if plan.is_some() => (None, Some(why.to_string())),
+			all => all?,
+		};
+		let told = plan.as_ref().map_or(&[][..], |it| &it.told);
+		let waits = self.plan_waits(told)?;
+		let plan = plan.map(|it| json!({"text": it.text, "told": it.told}));
+		Ok(json!({
+			"news": news, "plan": plan, "waits": waits, "failed": failed,
+		}))
+	}
+
+	/// Whether the session is still to hear something of its plan besides this.
+	fn plan_waits(&self, told: &[String]) -> Result<bool> {
+		let whose = [self.session.clone()];
+		let read = self.store.read();
+		let Some(plan) = plan::of(read, &self.project, &whose)? else {
+			return Ok(false);
+		};
+		plan::has_waiting(read, &self.session, plan.id, told)
+	}
+
+	/// Whether there may be something to tell of what landed or began. Cheap, as
+	/// it is asked every few seconds, and nothing is noted as told by it.
+	fn has_news_waiting(&self) -> Result<bool> {
+		let whose = [self.session.clone()];
+		let read = self.store.read();
+		if let Some(plan) = plan::of(read, &self.project, &whose)?
+			&& release::has_news(read, (&self.project, plan.id))?
+		{
+			return Ok(true);
+		}
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		Ok(self.plan_waits(&[])?
+			|| !self.moved_waves()?.is_empty()
+			|| !self.begun_since(&settings)?.is_empty())
+	}
+
+	/// Brings the session's plan up to date with what landed. Where it `gives`,
+	/// also what the session is told: what counts as told from then on, and the
+	/// words on the plan, which it gets again until it has heard them.
+	fn plan_news(
+		&mut self,
+		gives: bool,
+	) -> Result<(Option<String>, Option<plan::News>)> {
 		let sessions = [self.session.clone()];
 		let project = self.project.clone();
 		let Some(plan) = plan::of(self.store.read(), &project, &sessions)?
 		else {
-			return Ok(None);
+			return Ok((None, None));
 		};
 		let grounds = Grounds::of(&project);
 		let main = grounds.main.join(" ");
@@ -2934,30 +3006,31 @@ impl Asking {
 		let checks = was_moved || (looks && has_gone);
 		let has_news =
 			plan::has_news(self.store.read(), &project, plan.id, now)?;
-		let look = if has_news || checks {
+		let is_to_word = gives && self.plan_waits(&[])?;
+		let look = if has_news || checks || is_to_word {
 			Some(self.plan_look(&sessions)?.0)
 		} else {
 			None
 		};
-		// All at once: what is noted as seen is told.
+		// All at once: what is noted as seen is told, or kept to be told.
 		let mut said = Vec::new();
-		let mut has_landed = false;
+		let mut words = None;
 		let write = self.store.write()?;
 		// Which pieces are of a row is not known without the tickets.
 		let is_blind =
 			checks && look.as_ref().is_some_and(plan::Look::is_blind);
-		said.extend(release::take_news(&write, (&project, plan.id))?);
+		if gives {
+			said.extend(release::take_news(&write, (&project, plan.id))?);
+		}
 		if let Some(look) = &look {
 			if checks && !is_blind {
-				let tips = &grounds.main;
-				said.extend(plan::gone_from_main(
-					&write, &project, look, tips, now,
-				)?);
+				let (tips, its) = (&grounds.main, (look, &sessions[..]));
+				plan::gone_from_main(&write, &project, its, tips, now)?;
 			}
-			let landed =
-				plan::landed(&write, &project, (look, &sessions), now)?;
-			has_landed = landed.is_some();
-			said.extend(landed);
+			plan::landed(&write, &project, (look, &sessions), now)?;
+			if gives {
+				words = plan::words(&write, &project, look, &self.session)?;
+			}
 		}
 		if looks {
 			let kept = plan::Main {
@@ -2974,12 +3047,11 @@ impl Asking {
 		}
 		write.commit()?;
 		let settings = Settings::of(&self.home, Path::new(&project));
-		if has_landed
-			&& let Some(questions) = self.questions_at_a_pause(&settings)
-		{
-			said.push(format!("\n{questions}"));
+		if words.as_ref().is_some_and(|it| it.has_landed) {
+			said.extend(self.questions_at_a_pause(&settings));
 		}
-		Ok((!said.is_empty()).then(|| said.join("\n")))
+		let said = (!said.is_empty()).then(|| said.join("\n\n"));
+		Ok((said, words))
 	}
 
 	/// The questions that a piece is to wait for, by their titles, so that a

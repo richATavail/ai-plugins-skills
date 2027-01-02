@@ -340,6 +340,17 @@ impl RowLook {
 			&& has_come_far
 	}
 
+	/// Whether nothing is left to do on it, by itself or with its group or parts.
+	fn is_over(&self) -> bool {
+		self.row.is_over()
+			|| matches!(self.standing, Standing::Done | Standing::Dropped(_))
+	}
+
+	/// Whether something keeps it from being done though all of it landed.
+	const fn is_held_up(&self) -> bool {
+		matches!(self.standing, Standing::Held(_) | Standing::Waits(_))
+	}
+
 	/// Whether somebody has to say that it is done: nothing holds it up, and it
 	/// is not one that will be done by itself. Tickets may still be open, which
 	/// the asking names.
@@ -347,7 +358,7 @@ impl RowLook {
 	pub fn asks_for_a_word(&self) -> bool {
 		self.may_be_done()
 			&& (!self.row.is_complete || !self.unsure.is_empty())
-			&& !matches!(self.standing, Standing::Held(_) | Standing::Waits(_))
+			&& !self.is_held_up()
 	}
 }
 
@@ -2027,8 +2038,8 @@ pub fn has_news(
 /// Brings a plan up to date: a row whose scope is complete is done by itself
 /// once all of it landed, every ticket is known to be closed and nothing holds
 /// it up; of another it is asked, when the last of it lands, whether it is.
-/// Returns what to tell the session, in one message. Where the tickets are not
-/// known, nothing is told or changed until they are.
+/// What the session is to hear of it is kept for [`words`]. Where the tickets are
+/// not known, nothing is kept or changed until they are.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -2037,16 +2048,15 @@ pub fn landed(
 	project: &str,
 	(before, sessions): (&Look, &[String]),
 	now: Moment,
-) -> Result<Option<String>> {
+) -> Result<()> {
 	let Some(look) = anew(write, project, before, sessions)? else {
-		return Ok(None);
+		return Ok(());
 	};
 	let look = &look;
 	let id = look.plan.id;
 	let mut is_due = look.is_blind();
-	let mut said = None;
 	if !is_due {
-		(said, is_due) = settle(write, project, look, sessions, now)?;
+		is_due = settle(write, project, look, sessions, now)?;
 		// Which piece is of such a row may not be known either.
 		is_due |= look.rows.iter().any(|it| {
 			it.row.is_complete
@@ -2059,18 +2069,18 @@ pub fn landed(
 		 WHERE project = ?1 AND number = ?2",
 		params![project, id.0, is_due, now.0, print_of(write, project, id)?],
 	)?;
-	Ok(said)
+	Ok(())
 }
 
-/// What [`landed`] does where everything is known. Says too whether a row waits
-/// only for what the tracker or the ledger will tell.
+/// What [`landed`] does where everything is known. Says whether a row waits only
+/// for what the tracker or the ledger will tell.
 fn settle(
 	write: &Connection,
 	project: &str,
 	look: &Look,
 	sessions: &[String],
 	now: Moment,
-) -> Result<(Option<String>, bool)> {
+) -> Result<bool> {
 	let plan = &look.plan;
 	let whole = (project, plan.id);
 	let mut new: BTreeMap<PieceId, String> = BTreeMap::new();
@@ -2089,17 +2099,19 @@ fn settle(
 			new.insert(piece.id, landing.commit.clone());
 		}
 	}
+	// Before any of them is done by itself: whether the session did it, and has
+	// nothing to hear of it, shows only against how they stand now.
+	for piece in new.keys() {
+		let rows = open_rows_of(look, *piece);
+		keep(write, sessions, plan.id, &Waiting::Landed(*piece, rows))?;
+	}
 	let mut is_due = false;
-	let mut said = Vec::new();
-	let mut to_close: Vec<String> = Vec::new();
-	let mut done: BTreeSet<u32> = BTreeSet::new();
+	let mut is_any_done = false;
 	for it in &look.rows {
 		let row = &it.row;
 		let its: Vec<&String> =
 			it.landed.iter().filter_map(|id| new.get(id)).collect();
-		if row.is_over()
-			|| matches!(it.standing, Standing::Done | Standing::Dropped(_))
-		{
+		if it.is_over() {
 			continue;
 		}
 		let at = (project, plan.id.0, row.number);
@@ -2113,12 +2125,10 @@ fn settle(
 				)?;
 			}
 		}
-		let is_held_up =
-			matches!(it.standing, Standing::Held(_) | Standing::Waits(_));
 		let is_settled = it.open_tickets.is_empty()
 			&& it.unsure.is_empty()
 			&& it.unseen_tickets.is_empty()
-			&& !is_held_up;
+			&& !it.is_held_up();
 		let waits = it.may_be_done() && row.is_complete;
 		if waits && is_settled {
 			write.execute(
@@ -2128,72 +2138,368 @@ fn settle(
 			)?;
 			let why = "all of it landed, and no ticket is open";
 			note(write, whole, Some(row.number), ("done", why), now)?;
-			done.insert(row.number);
-			said.push(format!("{} is done", row.called()));
+			is_any_done = true;
+			let its = Waiting::Done(row.number);
+			keep(write, sessions, plan.id, &its)?;
 			// Such as an epic: all below it is closed, and it is not.
-			to_close.extend(it.named_open.iter().cloned());
+			for ticket in &it.named_open {
+				let its = Waiting::Open(ticket.clone());
+				keep(write, sessions, plan.id, &its)?;
+			}
 			continue;
 		}
 		is_due |= waits;
-		if its.is_empty() {
-			continue;
-		}
-		let mut left = tickets_left(it);
-		if is_held_up {
-			left += ", and it is held or waits for an answer";
-		}
-		let by_itself = row.is_complete && it.unsure.is_empty();
-		said.push(match (it.may_be_done(), by_itself) {
-			(true, true) => format!(
-				"{}: all of it landed, {left}: it is done by itself once that \
-				 is over",
-				row.called()
-			),
-			(true, false) => format!(
-				"{}: all of it landed, {left}: done? Say so with action done, \
-				 or leave it if more is to come",
-				row.called()
-			),
-			_ => format!("{}: {left}", row.called()),
-		});
 	}
-	if !done.is_empty()
-		&& let Some(after) = anew(write, project, look, sessions)?
-	{
+	if is_any_done && let Some(after) = anew(write, project, look, sessions)? {
 		// What only waited for these can begin now.
 		for (then, now) in look.rows.iter().zip(&after.rows) {
 			if now.standing == Standing::Ready
 				&& then.standing != Standing::Ready
 			{
-				said.push(format!("{} is ready", now.row.called()));
+				let its = Waiting::Ready(now.row.number);
+				keep(write, sessions, plan.id, &its)?;
 			}
 		}
 	}
-	let to_close = if to_close.is_empty() {
-		String::new()
-	} else {
-		format!(
-			" Still open in the tracker, with nothing left below: {}.",
-			to_close.join(", ")
-		)
-	};
-	if new.is_empty() {
-		let said = (!said.is_empty()).then(|| {
-			format!("In the plan {}: {}.{to_close}", plan.id, said.join("; "))
-		});
-		return Ok((said, is_due));
+	Ok(is_due)
+}
+
+/// The rows, by their numbers, that a piece which landed is of and that are not
+/// over.
+fn open_rows_of(look: &Look, piece: PieceId) -> Vec<u32> {
+	look.rows
+		.iter()
+		.filter(|it| !it.is_over() && it.landed.contains(&piece))
+		.map(|it| it.row.number)
+		.collect()
+}
+
+/// What a session is still to hear of its plan. It is kept as a fact in the
+/// record, in the table of what each session was told, and worded only when it
+/// is told: until then the session may have settled it itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Waiting {
+	/// That a piece landed, and the rows that it was of and that were not over
+	/// then.
+	Landed(PieceId, Vec<u32>),
+	/// That it is in the main branch no more, and the same of its rows, done
+	/// ones too.
+	Gone(PieceId, Vec<u32>),
+	/// That a row was done by itself.
+	Done(u32),
+	/// That one can begin, as another was done by itself.
+	Ready(u32),
+	/// That a ticket of a row which was done by itself is still open.
+	Open(String),
+}
+
+/// What everything that a session is still to hear of begins with in the table,
+/// where it lies beside what each session was told.
+const TO_TELL: &str = "to tell ";
+
+impl Waiting {
+	/// How it is kept, such as `to tell P-1 landed W-12 4,7`.
+	fn name(&self, plan: PlanId) -> String {
+		let listed = |rows: &[u32]| {
+			let rows: Vec<String> = rows.iter().map(u32::to_string).collect();
+			rows.join(",")
+		};
+		let what = match self {
+			Self::Landed(piece, rows) => {
+				format!("landed {piece} {}", listed(rows))
+			}
+			Self::Gone(piece, rows) => format!("gone {piece} {}", listed(rows)),
+			Self::Done(row) => format!("done {row}"),
+			Self::Ready(row) => format!("ready {row}"),
+			Self::Open(ticket) => format!("open {ticket}"),
+		};
+		format!("{TO_TELL}{plan} {what}")
 	}
-	let names: Vec<String> = new.keys().map(ToString::to_string).collect();
-	if said.is_empty() {
+
+	/// Reads what [`name`](Self::name) wrote; `None` for anything else.
+	fn read(name: &str, plan: PlanId) -> Option<Self> {
+		let name = name.strip_prefix(TO_TELL)?;
+		let rest = name.strip_prefix(&format!("{plan} "))?;
+		let (what, of) = rest.split_once(' ')?;
+		let piece = || -> Option<(PieceId, Vec<u32>)> {
+			let (piece, rows) = of.split_once(' ')?;
+			let rows = rows.split(',').filter_map(|it| it.parse().ok());
+			Some((PieceId::read(piece)?, rows.collect()))
+		};
+		Some(match what {
+			"landed" => piece().map(|(piece, its)| Self::Landed(piece, its))?,
+			"gone" => piece().map(|(piece, its)| Self::Gone(piece, its))?,
+			"done" => Self::Done(of.parse().ok()?),
+			"ready" => Self::Ready(of.parse().ok()?),
+			"open" => Self::Open(of.to_owned()),
+			_ => return None,
+		})
+	}
+}
+
+/// Keeps something for these sessions to hear.
+fn keep(
+	write: &Connection,
+	sessions: &[String],
+	plan: PlanId,
+	what: &Waiting,
+) -> Result<()> {
+	for session in sessions {
+		write.execute(
+			"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
+			params![session, what.name(plan)],
+		)?;
+	}
+	Ok(())
+}
+
+/// All that a session is still to hear of a plan, in the order in which it was
+/// found, each with the name it is kept by.
+fn waiting(
+	read: &Connection,
+	session: &str,
+	plan: PlanId,
+) -> Result<Vec<(String, Waiting)>> {
+	let mut asked = read.prepare_cached(
+		"SELECT what FROM told WHERE session = ?1
+			AND substr(what, 1, length(?2)) = ?2 ORDER BY rowid",
+	)?;
+	let names = asked
+		.query_map(params![session, format!("{TO_TELL}{plan} ")], |row| {
+			row.get::<_, String>(0)
+		})?;
+	let mut all = Vec::new();
+	for name in names {
+		let name = name?;
+		if let Some(what) = Waiting::read(&name, plan) {
+			all.push((name, what));
+		}
+	}
+	Ok(all)
+}
+
+/// Whether a session is still to hear something of a plan, besides what has just
+/// been `told`, by the names that [`words`] gave.
+///
+/// # Errors
+/// That it could not be read.
+pub fn has_waiting(
+	read: &Connection,
+	session: &str,
+	plan: PlanId,
+	told: &[String],
+) -> Result<bool> {
+	let all = waiting(read, session, plan)?;
+	Ok(all.iter().any(|(name, _)| !told.contains(name)))
+}
+
+/// Forgets what a session has heard, by the names that [`words`] gave.
+///
+/// # Errors
+/// That it could not be written.
+pub fn has_heard(
+	write: &Connection,
+	session: &str,
+	names: &[String],
+) -> Result<()> {
+	// The table has more, which nobody is to take out by this.
+	for name in names.iter().filter(|it| it.starts_with(TO_TELL)) {
+		write.execute(
+			"DELETE FROM told WHERE session = ?1 AND what = ?2",
+			[session, name],
+		)?;
+	}
+	Ok(())
+}
+
+/// What a session is told of its plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct News {
+	/// The words.
+	pub text: String,
+	/// What they tell, by the names that [`has_heard`] takes once the session
+	/// has them. Until then it is told again.
+	pub told: Vec<String>,
+	/// Whether a landing or a row is among it, at which the work pauses.
+	pub has_landed: bool,
+}
+
+/// Words what a session is still to hear of its plan, as it stands at this
+/// moment: nothing is asked of a row that is over, and a row is called done or
+/// ready only while it is. What holds no more is forgotten. Where the tickets are
+/// not known, nothing is said and nothing forgotten.
+///
+/// # Errors
+/// That the record could not be read or written.
+pub fn words(
+	write: &Connection,
+	project: &str,
+	before: &Look,
+	session: &str,
+) -> Result<Option<News>> {
+	let sessions = [session.to_owned()];
+	let Some(look) = anew(write, project, before, &sessions)? else {
+		return Ok(None);
+	};
+	if look.is_blind() {
+		return Ok(None);
+	}
+	let id = look.plan.id;
+	let all = waiting(write, session, id)?;
+	let gone = gone(write, project, id)?;
+	let row = |number: u32| look.rows.iter().find(|it| it.row.number == number);
+	let is_done =
+		|number: u32| row(number).is_some_and(|it| it.row.done_at.is_some());
+	// A group is also over by a part that was done by itself.
+	let is_done_by_itself = |number: u32| {
+		let parts = look.plan.parts(number).map(|it| it.number);
+		parts.chain([number]).any(|it| {
+			is_done(it) && all.iter().any(|(_, its)| *its == Waiting::Done(it))
+		})
+	};
+	let holds = |what: &Waiting| match what {
+		// The session has heard of neither, and hears only that it is gone.
+		Waiting::Landed(piece, _) if gone.contains(piece) => true,
+		// Of one whose rows the session settled itself it knows.
+		Waiting::Landed(piece, rows) => {
+			rows.is_empty()
+				|| !open_rows_of(&look, *piece).is_empty()
+				|| rows.iter().any(|it| {
+					row(*it).is_some_and(|it| !it.is_over())
+						|| is_done_by_itself(*it)
+				})
+		}
+		Waiting::Gone(piece, _) => gone.contains(piece),
+		Waiting::Done(number) => is_done(*number),
+		Waiting::Ready(number) => {
+			row(*number).is_some_and(|it| it.standing == Standing::Ready)
+		}
+		Waiting::Open(ticket) => look.rows.iter().any(|it| {
+			it.row.done_at.is_some() && it.named_open.contains(ticket)
+		}),
+	};
+	let (held, over): (Vec<_>, Vec<_>) =
+		all.iter().partition(|(_, what)| holds(what));
+	let names = |all: &[&(String, Waiting)]| -> Vec<String> {
+		all.iter().map(|(name, _)| name.clone()).collect()
+	};
+	has_heard(write, session, &names(&over))?;
+	let whats: Vec<&Waiting> = held.iter().map(|(_, what)| what).collect();
+	let back = gone_words(&look, &whats);
+	let landed = landed_words(&look, &whats, &gone);
+	let has_landed = landed.is_some();
+	let text: Vec<String> = back.into_iter().chain(landed).collect();
+	Ok((!text.is_empty()).then(|| News {
+		text: text.join("\n"),
+		told: names(&held),
+		has_landed,
+	}))
+}
+
+/// That pieces are in the main branch no more; `None` where none is.
+fn gone_words(look: &Look, whats: &[&Waiting]) -> Option<String> {
+	let found: Vec<String> = whats
+		.iter()
+		.filter_map(|what| {
+			let Waiting::Gone(piece, rows) = what else {
+				return None;
+			};
+			let rows = rows.iter().filter_map(|it| look.plan.row(*it));
+			let rows: Vec<String> = rows.map(Row::called).collect();
+			Some(format!("{piece} (row {})", rows.join(", ")))
+		})
+		.collect();
+	(!found.is_empty()).then(|| {
+		format!(
+			"The main branch was moved back, and no longer has {}. That counts \
+			 for no row any more. A row that is done stays so: free it if it \
+			 has to be done again, and start a new piece for it.",
+			found.join(", ")
+		)
+	})
+}
+
+/// What landed, and what comes of it in the rows; `None` where nothing did and
+/// no row moved.
+fn landed_words(
+	look: &Look,
+	whats: &[&Waiting],
+	gone: &BTreeSet<PieceId>,
+) -> Option<String> {
+	let pieces: BTreeSet<PieceId> = whats
+		.iter()
+		.filter_map(|what| match what {
+			Waiting::Landed(piece, _) if !gone.contains(piece) => Some(*piece),
+			_ => None,
+		})
+		.collect();
+	let mut said = Vec::new();
+	for it in &look.rows {
+		let number = it.row.number;
+		if whats.contains(&&Waiting::Done(number)) {
+			said.push(format!("{} is done", it.row.called()));
+		} else if !it.is_over()
+			&& it.landed.iter().any(|piece| pieces.contains(piece))
+		{
+			said.push(left_words(it));
+		}
+	}
+	for it in &look.rows {
+		if whats.contains(&&Waiting::Ready(it.row.number)) {
+			said.push(format!("{} is ready", it.row.called()));
+		}
+	}
+	let to_close: Vec<&str> = whats
+		.iter()
+		.filter_map(|what| match what {
+			Waiting::Open(ticket) => Some(&**ticket),
+			_ => None,
+		})
+		.collect();
+	if said.is_empty() && pieces.is_empty() && to_close.is_empty() {
+		return None;
+	}
+	if said.is_empty() && !pieces.is_empty() {
 		said.push("nothing changes in a row".into());
 	}
-	let said = format!(
-		"{} landed. In the plan {}: {}.{to_close}",
-		names.join(", "),
-		plan.id,
-		said.join("; ")
-	);
-	Ok((Some(said), is_due))
+	let mut sentences = Vec::new();
+	if !pieces.is_empty() {
+		let names: Vec<String> =
+			pieces.iter().map(ToString::to_string).collect();
+		sentences.push(format!("{} landed.", names.join(", ")));
+	}
+	if !said.is_empty() {
+		let plan = look.plan.id;
+		sentences.push(format!("In the plan {plan}: {}.", said.join("; ")));
+	}
+	if !to_close.is_empty() {
+		sentences.push(format!(
+			"Still open in the tracker, with nothing left below: {}.",
+			to_close.join(", ")
+		));
+	}
+	Some(sentences.join(" "))
+}
+
+/// What is left of a row of which something landed, and whose word it waits for.
+fn left_words(it: &RowLook) -> String {
+	let called = it.row.called();
+	let mut left = tickets_left(it);
+	if it.is_held_up() {
+		left += ", and it is held or waits for an answer";
+	}
+	let by_itself = it.row.is_complete && it.unsure.is_empty();
+	match (it.may_be_done(), by_itself) {
+		(true, true) => format!(
+			"{called}: all of it landed, {left}: it is done by itself once that \
+			 is over"
+		),
+		(true, false) => format!(
+			"{called}: all of it landed, {left}: done? Say so with action done, \
+			 or leave it if more is to come"
+		),
+		_ => format!("{called}: {left}"),
+	}
 }
 
 /// Which tickets of a row are open or not known, in words.
@@ -2220,33 +2526,32 @@ fn tickets_left(it: &RowLook) -> String {
 }
 
 /// Finds the pieces of a plan that were in the main branch and are not any
-/// more, where that was moved back, and says so once. They count for no row
-/// until they are there again.
+/// more, where that was moved back, and keeps that once for [`words`]. They count
+/// for no row until they are there again.
 ///
 /// # Errors
 /// That the record could not be read or written.
 pub fn gone_from_main(
 	write: &Connection,
 	project: &str,
-	look: &Look,
+	(look, sessions): (&Look, &[String]),
 	main: &[String],
 	now: Moment,
-) -> Result<Option<String>> {
+) -> Result<()> {
 	let root = Path::new(project);
 	let id = look.plan.id;
 	let known = gone(write, project, id)?;
 	let is_in =
 		|commit: &str| main.iter().any(|tip| git::is_in(root, commit, tip));
-	let mut found = Vec::new();
 	for piece in piece::all(write, project, Which::Finished)? {
 		let Some(landing) = &piece.landed else {
 			continue;
 		};
-		let its: Vec<String> = look
+		let its: Vec<u32> = look
 			.rows
 			.iter()
 			.filter(|it| it.landed.contains(&piece.id))
-			.map(|it| it.row.called())
+			.map(|it| it.row.number)
 			.collect();
 		let was_gone = known.contains(&piece.id);
 		if its.is_empty() && !was_gone {
@@ -2271,17 +2576,10 @@ pub fn gone_from_main(
 			)?;
 		}
 		if !is_there && !was_gone {
-			found.push(format!("{} (row {})", piece.id, its.join(", ")));
+			keep(write, sessions, id, &Waiting::Gone(piece.id, its))?;
 		}
 	}
-	Ok((!found.is_empty()).then(|| {
-		format!(
-			"The main branch was moved back, and no longer has {}. That counts \
-			 for no row any more. A row that is done stays so: free it if it \
-			 has to be done again, and start a new piece for it.",
-			found.join(", ")
-		)
-	}))
+	Ok(())
 }
 
 /// Notes with which decision the person approved a plan.
