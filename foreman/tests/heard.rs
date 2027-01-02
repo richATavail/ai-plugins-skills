@@ -822,6 +822,7 @@ fn a_job_with_notes_that_an_agent_may_have_stopped_is_told_of() {
 		("over before the stop", false),
 		("on no piece that is known", true),
 		("on another piece", false),
+		("in another project", false),
 		("of another session", false),
 		("stopped by a worker", false),
 	] {
@@ -830,6 +831,10 @@ fn a_job_with_notes_that_an_agent_may_have_stopped_is_told_of() {
 		has_an_agent(&site);
 		if case == "on another piece" {
 			site.sql("UPDATE agents SET piece = 2");
+		}
+		// Each project numbers its pieces for itself.
+		if case == "in another project" {
+			site.sql("UPDATE agents SET project = '/elsewhere'");
 		}
 		if case == "on no piece that is known" {
 			site.sql("UPDATE agents SET piece = NULL");
@@ -879,6 +884,7 @@ fn a_waves_job_with_notes_that_any_agent_of_the_session_may_have_stopped_is_told
  {
 	for (case, is_told) in [
 		("at work", true),
+		("at work on a piece", true),
 		("over", false),
 		("of another session", false),
 	] {
@@ -888,7 +894,9 @@ fn a_waves_job_with_notes_that_any_agent_of_the_session_may_have_stopped_is_told
 			"branch": "retry"});
 		site.tool("one", "piece", &wave).expect("it is started");
 		has_an_agent(&site);
-		site.sql("UPDATE agents SET piece = NULL");
+		if case != "at work on a piece" {
+			site.sql("UPDATE agents SET piece = NULL");
+		}
 		if case == "over" {
 			agent_ends(&site, "completed", true);
 		}
@@ -926,7 +934,8 @@ fn only_the_jobs_that_the_session_did_not_stop_are_listed() {
 	job_ends(&site, 1);
 	let told = over(&site);
 	assert!(told.contains("handed over for W-01 is over"), "{told}");
-	assert_eq!(told.matches("\n- quick checks: ").count(), 1, "{told}");
+	assert_eq!(told.matches("\n- Job ").count(), 1, "{told}");
+	assert!(told.contains("\n- Job 2: quick checks, "), "{told}");
 	assert!(told.contains("exit 1"), "{told}");
 	assert!(!told.contains("stopped by"), "{told}");
 	assert!(told.contains("Mend the second bound."), "{told}");
@@ -989,9 +998,15 @@ fn notes_that_stand_in_others_are_left_out() {
 		is_over(&site);
 		let told = over(&site);
 		let case = format!("{given:?}: {told}");
-		assert_eq!(told.matches("\nNotes:\n").count(), shown.len(), "{case}");
+		let blocks: Vec<&str> = told.split("\nNotes on job ").skip(1).collect();
+		assert_eq!(blocks.len(), shown.len(), "{case}");
 		for one in shown {
-			assert!(told.contains(&format!("\nNotes:\n{one}")), "{case}");
+			assert!(
+				blocks.iter().any(|it| it
+					.split_once(":\n")
+					.is_some_and(|(_, notes)| notes.starts_with(one))),
+				"{case}"
+			);
 		}
 		assert_eq!(
 			told.matches("land it").count(),
@@ -1009,7 +1024,7 @@ fn each_job_with_notes_is_named_with_its_code() {
 	const NOTES: &str = "Mend the bound.";
 	const MORE: &str = "Mend the bound.\nThen ask.";
 	const MOST: &str = "Mend the bound.\nThen ask.\nThen land it.";
-	const SAME: &str = "The same notes as job";
+	const SAME: &str = "has the same notes as job";
 	const LESS: &str = ", but for the last lines there";
 	// Each with whether something is committed before it.
 	for (given, says) in [
@@ -1065,21 +1080,67 @@ fn each_job_with_notes_is_named_with_its_code() {
 		let case = format!("{given:?}: {told}");
 		assert_eq!(told.matches(SAME).count(), says.len(), "{case}");
 		for job in 1..=given.len() {
-			let begins = format!("\nJob {job}, exit 3. Folder ");
-			assert_eq!(told.matches(&begins).count(), 1, "{begins}{case}");
-			let after = says
-				.iter()
-				.find(|(it, _)| *it == job)
-				.map_or("Notes:", |(_, says)| says);
-			let line = format!(
-				" at {}; everything was committed.\n{after}\n",
-				codes[job - 1]
-			);
-			let block = told.split(&begins).nth(1).unwrap_or_default();
-			let head: String = block.split_inclusive('\n').take(2).collect();
-			assert!(head.ends_with(&line), "{job}: {line}{case}");
+			let begins = format!("- Job {job}: ");
+			let rows: Vec<&str> =
+				told.lines().filter(|it| it.starts_with(&begins)).collect();
+			let [row] = rows[..] else {
+				panic!("one row of job {job}: {case}");
+			};
+			assert!(row.contains(", exit 3, "), "{job}: {case}");
+			let line =
+				format!(" at {}; everything was committed.", codes[job - 1]);
+			assert!(row.ends_with(&line), "{job}: {line}{case}");
+			let notes = format!("\nNotes on job {job}:\n");
+			let said = says.iter().find(|(it, _)| *it == job);
+			assert_eq!(told.contains(&notes), said.is_none(), "{job}: {case}");
+			if let Some((_, said)) = said {
+				let said = format!("\nJob {job} {said}\n");
+				assert!(told.contains(&said), "{said}{case}");
+			}
 		}
 	}
+}
+
+/// With several jobs nobody could tell which result is for which code, unless
+/// each has one row that says all of it.
+#[test]
+fn each_job_of_a_message_has_its_number_its_result_and_its_code_in_one_row() {
+	let row = |told: &str, job: i64| {
+		let begins = format!("- Job {job}: ");
+		let rows: Vec<&str> =
+			told.lines().filter(|it| it.starts_with(&begins)).collect();
+		assert_eq!(rows.len(), 1, "{begins}{told}");
+		rows[0].to_owned()
+	};
+
+	let site = Site::new();
+	site.set(LET_GO);
+	let first = commit(&site.tree, "first.rs", "x");
+	hands(&site, "one", ("--then", "Mend it."), "exit 1");
+	is_over(&site);
+	let second = commit(&site.tree, "second.rs", "x");
+	hands(&site, "one", ("--if-failed", "Look why."), "exit 0");
+	is_over(&site);
+	let told = over(&site);
+	for (job, how, code) in [(1, "exit 1", &first), (2, "passed", &second)] {
+		let row = row(&told, job);
+		assert!(row.contains(how), "{row}");
+		assert!(row.contains(&code[..7]), "{row}");
+	}
+
+	let site = Site::new();
+	site.set(LET_GO);
+	commit(&site.tree, "meanwhile.rs", "x");
+	let changes = "echo y > meanwhile.rs; exit 1";
+	hands(&site, "one", ("--then", "Mend it."), changes);
+	is_over(&site);
+	commit(&site.tree, "clean.rs", "x");
+	hands(&site, "one", ("--then", "Mend that."), "exit 1");
+	is_over(&site);
+	let told = over(&site);
+	let [changed, clean] = [row(&told, 1), row(&told, 2)];
+	assert!(changed.contains("counts for no code"), "{changed}");
+	assert!(!clean.contains("counts for no code"), "{clean}");
 }
 
 /// Hands over job 1 once more, which runs already, with these notes.
@@ -1106,8 +1167,8 @@ fn a_job_that_was_handed_over_twice_is_not_held_against_itself() {
 		job_ends(&site, 0);
 		let told = over(&site);
 		let case = format!("{first:?}, {second:?}: {told}");
-		assert_eq!(told.matches("\nJob 1, passed").count(), 1, "{case}");
-		assert_eq!(told.matches("\nNotes:\n").count(), 1, "{case}");
+		assert_eq!(told.matches("\n- Job 1: ").count(), 1, "{case}");
+		assert_eq!(told.matches("\nNotes on job ").count(), 1, "{case}");
 		assert!(!told.contains("same notes"), "{case}");
 	}
 }
@@ -1124,7 +1185,7 @@ fn a_job_handed_over_twice_is_held_against_another_once() {
 	hands(&site, "one", ("--then", more), "exit 0");
 	job_ends(&site, 0);
 	let told = over(&site);
-	assert_eq!(told.matches("\nJob 1, ").count(), 1, "{told}");
+	assert_eq!(told.matches("\nJob 1 has ").count(), 1, "{told}");
 	assert_eq!(told.matches("same notes as job 2").count(), 1, "{told}");
 }
 

@@ -526,7 +526,7 @@ pub fn news(
 		let ran = it.worker(write, project)?;
 		let own = ran.as_ref().filter(|it| it.session == session);
 		if is_known_there(session, (it, &job), own)
-			&& !may_be_an_agents(write, session, (it, &job))?
+			&& !may_be_an_agents(write, (project, session), (it, &job))?
 		{
 			idle.push(it.id);
 		}
@@ -632,7 +632,7 @@ fn is_known_there(
 /// was, since nobody knows which work for it. A worker has an ID of its own.
 fn may_be_an_agents(
 	read: &Connection,
-	session: &str,
+	(project, session): (&str, &str),
 	(it, job): (&Handed, &job::Job),
 ) -> Result<bool> {
 	let Some(ended_at) = job.ended_at else {
@@ -641,12 +641,12 @@ fn may_be_an_agents(
 	if it.stopped_by.as_deref() != Some(session) {
 		return Ok(false);
 	}
-	let piece = match &it.subject {
-		Subject::Piece(id) => Some(*id),
+	let on = match &it.subject {
+		Subject::Piece(id) => Some((project, *id)),
 		Subject::Wave(_) => None,
 	};
 	let asked_at = job.stop_asked_at.unwrap_or(ended_at);
-	agent::may_have_been_on(read, session, piece, (asked_at, ended_at))
+	agent::may_have_been_on(read, session, on, (asked_at, ended_at))
 }
 
 /// Whether nothing can follow from a job that nobody left notes for, so that
@@ -1031,13 +1031,6 @@ fn is_repeated_in(it: &Handed, other: &Handed) -> bool {
 		.is_some_and(|(end, _)| end.trim().is_empty())
 }
 
-/// What stands before the notes of a job, or before what is said in their place:
-/// which job it is, how it ended and for which code. The list of the jobs does
-/// not number them, and with several nobody could tell else which is which.
-fn job_line((it, job): (&Handed, &job::Job)) -> String {
-	format!("\nJob {}, {}. {}.\n", job.id, job.how(), it.code)
-}
-
 /// What is said in place of notes that these others repeat: which job has them.
 /// Nothing where the job itself is one of those, as it was handed over twice:
 /// it has its notes beside it then.
@@ -1055,9 +1048,8 @@ fn in_place_of_notes(
 		", but for the last lines there"
 	};
 	Some(format!(
-		"{}The same notes as job {}{less}.\n",
-		job_line((it, job)),
-		first.job
+		"\nJob {} has the same notes as job {}{less}.\n",
+		job.id, first.job
 	))
 }
 
@@ -1096,13 +1088,22 @@ fn words(
 		format!("A job of {subject} is over that nobody waited for.\n")
 	};
 	let mut listed = Vec::new();
+	// With several jobs nobody could tell else which result is for which code,
+	// so each row says all of its job, and what follows names it by number.
 	for (it, job) in its {
 		// The same command handed over twice may have come to one job.
 		if listed.contains(&job.id) {
 			continue;
 		}
 		listed.push(job.id);
-		text += &format!("- {}: {}\n", job.what(), result(it, job));
+		// Its code is never empty: the words always name the folder.
+		text += &format!(
+			"- Job {}: {}, {}. {}.\n",
+			job.id,
+			job.what(),
+			result(it, job),
+			it.code
+		);
 	}
 	let is_wanted = its
 		.iter()
@@ -1142,7 +1143,7 @@ fn words(
 			continue;
 		}
 		if shown.iter().any(|one| one.id == it.id) {
-			text += &format!("{}Notes:\n{}\n", job_line((it, job)), it.notes);
+			text += &format!("\nNotes on job {}:\n{}\n", job.id, it.notes);
 		} else if left_out.iter().any(|one| one.id == it.id) {
 			let others: Vec<&Handed> = shown
 				.iter()

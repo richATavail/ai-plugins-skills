@@ -1274,7 +1274,10 @@ fn a_job_that_is_handed_over_goes_on_by_itself() {
 	yard.until("is over", |jobs| jobs[0].ended_at.is_some());
 	let news = tick();
 	assert!(news.contains("handed over for W-01 is over"), "{news}");
-	assert!(news.contains("build: stopped by the person"), "{news}");
+	assert!(
+		news.contains("Job 1: build, stopped by the person"),
+		"{news}"
+	);
 	assert!(news.contains("mend the second bound"), "{news}");
 	assert!(news.contains("branch side at"), "{news}");
 	assert!(!tick().contains("handed over"), "it is told once");

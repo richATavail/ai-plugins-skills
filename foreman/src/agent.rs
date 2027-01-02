@@ -943,21 +943,24 @@ pub(crate) fn was_any_of(
 
 /// Whether an agent of a session was at work at some moment of a span that may
 /// have been on this piece: on it, or on none that is known, as where its task
-/// named none. Without a piece any agent of the session counts.
+/// named none. Each project numbers its pieces for itself, so it comes with the
+/// piece. Without a piece any agent of the session counts.
 ///
 /// # Errors
 /// That it could not be read.
 pub(crate) fn may_have_been_on(
 	read: &Connection,
 	session: &str,
-	piece: Option<PieceId>,
+	on: Option<(&str, PieceId)>,
 	(from, to): (Moment, Moment),
 ) -> Result<bool> {
+	let (project, piece) = on.unzip();
 	Ok(read.query_row(
 		"SELECT EXISTS (SELECT 1 FROM agents WHERE session = ?1
 			AND began_at <= ?3 AND (ended_at IS NULL OR ended_at >= ?2)
-			AND (?4 IS NULL OR piece IS NULL OR piece = ?4))",
-		params![session, from.0, to.0, piece.map(|it| it.0)],
+			AND (?4 IS NULL OR piece IS NULL
+				OR (piece = ?4 AND project = ?5)))",
+		params![session, from.0, to.0, piece.map(|it| it.0), project],
 		|row| row.get(0),
 	)?)
 }
