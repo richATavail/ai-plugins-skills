@@ -248,6 +248,43 @@ fn a_new_piece_takes_no_id() {
 	assert!(said.starts_with("W-01 is started"), "{said}");
 }
 
+/// Whoever gives both means one of them as the ID. Either taken without a word
+/// leaves a wave that is refused by the other from then on.
+#[test]
+fn a_wave_is_given_one_name() {
+	let desk = Desk::new();
+	desk.ground.worktree("one");
+	desk.ground.worktree("two");
+	let given = json!({"action": "start_wave", "name": "Short ",
+		"wave": "The long\none", "branch": "one"});
+	let why = desk.tool("piece", &given).expect_err("it is refused");
+	let told = "a wave has one name, which everything calls it by from then \
+		on, and two were given: Short and The long one. Give the short one as \
+		name, and leave wave out. So nothing was started";
+	assert!(why.contains(told), "{why}");
+	for (name, branch) in [("Short", "one"), ("The long one", "two")] {
+		let given = json!({"action": "start_wave", "name": name,
+			"branch": branch});
+		let said = desk.tool("piece", &given).expect("nothing was written");
+		assert!(
+			said.starts_with(&format!("wave {name} is started")),
+			"{said}"
+		);
+	}
+}
+
+/// Two that are stored alike are one name, so nothing is in question.
+#[test]
+fn a_wave_given_the_same_name_twice_is_started() {
+	let desk = Desk::new();
+	desk.ground.worktree("side");
+	let given = json!({"action": "start_wave", "name": "Side",
+		"wave": "Side ", "branch": "side"});
+	let said = desk.tool("piece", &given).expect("it starts");
+	assert!(said.starts_with("wave Side is started"), "{said}");
+	assert_eq!(said.matches("Side").count(), 1, "{said}");
+}
+
 #[test]
 fn a_name_cannot_pass_for_another_line_of_the_page() {
 	let desk = Desk::new();
