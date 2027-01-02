@@ -118,14 +118,15 @@ for somebody, it stands here too:
 
 | Refused | To |
 | --- | --- |
-| `finding.write`, `finding.put-off`, `finding.not-right`, `finding.reserved`, `result.hold`, `found.judge` | anybody, for their own work (ARC-11), and to whoever would do it by an instruction of the one whose own work it is; `found.judge` also to whoever did what was found |
+| `finding.put-off`, `finding.not-right`, `finding.reserved`, `result.hold`, `found.judge` | anybody, for their own work (ARC-11), and to whoever would do it by an instruction of the one whose own work it is; `found.judge` also to whoever did what was found |
 | `finding.reserved`, and `result.hold` for a review with a reserved finding open | whoever takes the events of that piece (REV-17) |
 | `piece.join`, as long as a reserved finding of the piece is open | everybody (ESC-10) |
 | `piece.go`, and `worker.start` to tell the doer of the last step to go on, after a step failed for the second time | everybody but the lead (STP-1) |
 | `rule.write` | everybody but the lead (ESC-12) |
 | `decision.settle` | everybody but a chat (WRD-11) |
 | everything but `look.given`, `finding.write`, and `job.run` in its copy | whoever makes a review, until its look is over, whatever other roles it has (REV-3) |
-| `finding.write` | each chat (REV-3) |
+| `finding.put-off`, `finding.not-right`, `finding.reserved`, `result.hold`, `review.close` | whoever made the review, for that review, also later (REV-3) |
+| `finding.write` | each chat, and whoever wrote the code that is looked at (REV-3) |
 
 Whether the thing itself allows an action just then, as a worker that is over and cannot be stopped, is another question, and is answered by
 the part on that thing. Of whose work something is, what foreman saw of who changed the code decides; it goes by the chat, and not by its
@@ -162,10 +163,10 @@ terminal, so that must not open more.
 
 **CAP-8** Nobody has to set up roles or clock in. A chat without a role can use the ledger, have reviews made and run jobs, as far as the
 table above says, and what is the person's and CAP-4 hold there as anywhere. If the person switched foreman off for a project, nothing new
-is begun there by it, whoever asks, and every workflow there stops (STP-1). What is at work goes on to its end, can be stopped, and can
-still say what it has to, as a finding, its last word, or that a fault is out. foreman says nothing there by itself; what it kept stays, and
-the person sees in its view what is open. Is it switched on again, a workflow goes on only once somebody has it go. That foreman cannot be
-asked just then is another thing: that is "not known", and CAP-7 holds.
+is begun there by it, whoever asks, and every workflow there stops (STP-1). What is at work, also a job that still waits for its place, goes
+on to its end, can be stopped, and can still say what it has to, as a finding, its last word, or that a fault is out. foreman says nothing
+there by itself; what it kept stays, and the person sees in its view what is open. Is it switched on again, a workflow goes on only once
+somebody has it go. That foreman cannot be asked just then is another thing: that is "not known", and CAP-7 holds.
 *Why:* somebody who only wants to keep their decisions, or to have a change looked at, should not have to learn the rest first. But what
 protects their word, and the second pair of eyes, is there for them too.
 
