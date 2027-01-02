@@ -80,7 +80,7 @@ as `/foreman take`, or to switch the ledger off. A command that a program gives 
 
 | Use | Such as | Theirs | Told |
 | --- | --- | --- | --- |
-| **work goes on** | a piece, a row or a reminder that waited for the decision | yes, once it is settled | yes, once it is settled, and it is shown as told, by which session |
+| **work goes on** | a piece, a ticket or a reminder that waited for the decision | yes, once it is settled | yes, once it is settled, and it is shown as told, by which session |
 | **it binds** | a plan, a change to a closed list, an approval for all work of one kind, and what ARC-12 names, as a release that is begun or a branch that is deleted | a clear yes, once it is settled; for what ARC-12 names also an order that says just that, by WRD-9 | no |
 
 A decision that is open, that was dropped, that ran out of time or that a program answered is good for neither. Did work wait for one that
@@ -97,9 +97,9 @@ type or pick.
 
 **WRD-7** An approval is asked for as one. The decision names what it is for, as plan P-2, the list of a release, or a kind of work, and
 marks which of its options approves; the person sees both. A question dialog can ask for one too, if the decision was put before and the
-dialog names it. The yes counts for that thing as it was when it was asked, and for nothing else. Of a plan or a list, a row that was added
-since, or that says something else now, is not covered and has to be asked for; one that was taken out changes nothing for the others. For a
-kind of work it counts for all that its words name, also later.
+dialog names it. The yes counts for that thing as it was when it was asked, and for nothing else. Of a plan or a list, a ticket that was
+added since, or that says something else now, is not covered and has to be asked for; one that was taken out changes nothing for the others.
+For a kind of work it counts for all that its words name, also later.
 *Why:* a yes to one question would else approve whatever a session holds it up to.
 
 **WRD-8** No program goes by how a reply is worded. That the marked option was picked is certain, and approves by itself; a reply that is
@@ -137,7 +137,7 @@ person answered, also where that is one of another project.
 **WRD-12** Each reply of theirs, by the ID or in a pane or view, to a decision that is settled or dropped opens it again, whatever it says.
 The session reads it and settles it anew: as before, with the reply that it goes by, or otherwise. While it is open, nothing new begins by
 it, and no approval counts that rests on it. What began already goes on; whoever coordinates is woken and told what rests on it: pieces,
-rows, a plan, a release.
+tickets, a plan, a release.
 *Why:* whether a later word changes an earlier one is not for a program to guess. And the person has the last word on what was understood.
 
 **WRD-13** A reply belongs to the words and options that the person was last shown where they gave it: the list that was printed in the

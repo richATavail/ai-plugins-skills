@@ -106,8 +106,8 @@ written.
 second leaves it open, and is a yes to question 5 of [Deciding on events](040-deciding-on-events.md). To put it off or to call it not right
 is for those whom the table above names, in their own name. An agent or a worker that worked on the piece can do neither. A session that
 does it for a condition says with it that it did not write that code itself; did it, it leaves this to the person. What was put off is shown
-with the piece and with the plan for as long as the ticket is open that it went into, and is said at the landing (CNT-10). While a condition
-is open, the same holds for whoever wants to hold the review good or to leave it out (STP-6).
+with the piece and with the plan until the ticket is over that it went into, and is said at the landing (CNT-10). While a condition is open,
+the same holds for whoever wants to hold the review good or to leave it out (STP-6).
 *Why:* a writer who releases themselves from what the reviewer asked is what a review is there to prevent. And to put off is often right, if
 it is seen.
 

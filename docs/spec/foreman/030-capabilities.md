@@ -36,7 +36,8 @@ permissions of the host set limits ([050](050-hosts.md)). This is said wherever 
 | **look** | `look` | to read everything of the project that foreman keeps: the state page, pieces, results, notes, jobs, the plan, what runs, the ledger, the reviews, the settings |
 | | `look.given` | to read only what one was given for the task at hand |
 | **note** | `note.keep` | to write notes, follow-ups, points for a pull request, and why something landed without a check |
-| | `note.ticket` | to record a ticket in the ledger, and to say in which topic one's session is |
+| | `note.ticket` | to make a ticket that stands under none or under that of one's piece, and to add a note, a tag or a link to one |
+| | `note.topic` | to say in which topic one's session is |
 | | `ask.person` | to put a decision to the person, and to change its words |
 | | `says` | to say how one's own work stands, and that one holds a finding or the brief to be wrong |
 | | `finding.mended` | to say that a finding was mended, or that it is open after all |
@@ -56,8 +57,8 @@ permissions of the host set limits ([050](050-hosts.md)). This is said wherever 
 | | `role.start` | to start an agent or a worker in a role; the settings name which |
 | | `job.steer` | to stop or give up a job that somebody else asked for, and to change its order while it waits |
 | | `left.end` | to end what was left running |
-| **plan** | `plan.change` | to add, change, order, hold and drop rows, and to move tickets |
-| | `plan.progress` | to say that a row is begun, built or done |
+| **plan** | `plan.change` | to change what tickets say, where they stand, what they wait for and in which release they are; to make many at once; to hold, drop and open them again |
+| | `plan.progress` | to say that a ticket is begun, built or done, and that nothing more comes under it |
 | | `release.go` | to begin a release that the person ordered, and to say that it is out |
 | **events** | `event.take` | to be given events, and to decide on them; the settings can name which (ESC-4) |
 | | `up.take` | to be given what is handed up, and to decide on it |
@@ -78,7 +79,8 @@ permissions of the host set limits ([050](050-hosts.md)). This is said wherever 
 
 **The person's**, and in no group: what WRD-14 names; to clock a chat in and out, and to give a held place to another; to approve; to open a
 closed list; the settings; the keys for callers from outside; the computers that take part; to clean up, to delete, and to take records out
-or bring them in; to end an instruction of theirs; and all that is about more than one project.
+or bring them in, as to archive tickets; to choose who keeps the tickets, and to move them; to end an instruction of theirs; and all that is
+about more than one project.
 
 ## What the set that comes along may do
 

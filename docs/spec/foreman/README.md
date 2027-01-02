@@ -19,12 +19,13 @@ Read in this order. Each part begins with its idea in a few sentences, and the r
 | [110 Who is at work, and when something is over](110-at-work-and-over.md) | The words that all others use; when work begins, waits and ends | END |
 | [120 Folders and steps](120-folders-and-steps.md) | Who holds a folder, and how a piece goes from step to step | FLD, STP |
 | [130 Registered intent](130-registered-intent.md) | What an agent says before it does it, and what nobody said | INT |
+| [140 Tickets and the plan](140-tickets-and-the-plan.md) | What is to be done, how it hangs together, who keeps it, and how it is moved and archived | TKT |
 | **2xx** | **Its results** | |
 | [210 When a result counts](210-what-counts.md) | For which code a check or a review counts; faults put in on purpose | CNT |
 | [220 Reviews](220-reviews.md) | What a review is, and what becomes of its findings | REV |
 | **3xx** | **The person** | |
 | [310 Whose words count](310-whose-words.md) | What is the person's word, and what may approve something | WRD |
-| [320 The ledger](320-the-ledger.md) | Decisions, questions and tickets: whose they are, and how long they stay | LED |
+| [320 The ledger](320-the-ledger.md) | Decisions and questions: whose they are, and how long they stay | LED |
 | [330 Who is told what](330-who-is-told.md) | Who hears of something, how and when; warnings | TLD |
 | [340 Messages](340-messages.md) | Questions and instructions to a role, and the order in which they are taken up | MSG |
 | **4xx** | **The computer** | |
