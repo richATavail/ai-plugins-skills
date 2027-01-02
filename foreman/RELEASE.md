@@ -4,11 +4,12 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.14.5**
 
-- **A worktree from which a job for another computer still has to be sent is in use.** It was listed as free while such a job waited for its turn, so you could delete the files that were still to be sent. Once they are sent, the worktree no longer counts as in use for that job.
-- **A step that mends begins however long the findings are.** After a piece had been given another kind, a long finding of a step that it no longer had could stop it for good, with "the task is too long to be handed over so". Now the oldest of such findings make room, and the step is told of each where all of it stands, or to run the command again where its log is gone. It is also told so where it gets only the end of a long report.
-- **The state page gives no old size of an agent as that of now.** After `/foreman take`, or where Claude Code did not say how full the agents are, the page showed the size that was told last, with the time of the page. Now it says `context not known` of every agent whose size it does not have at that moment, also of one that has only just begun. Where a session takes over work, it also says so of the agents that the session before had started.
+- **A worktree from which a job for another computer still has to be sent is in use.** It was listed as free while such a job waited for its turn, so you could delete the files that were still to be sent. Once they are sent, that job no longer keeps the worktree in use.
+- **A step begins however long the findings of earlier steps are.** After a piece had been given another kind, a long finding of a step that it no longer had could stop it for good, with "the task is too long to be handed over so". Now the oldest of such findings are left out first, and the step is told where to read them, or to run the command again where its log is gone. It is also told where all of a report stands of which it gets only the end.
+- **The state page gives no old size of an agent as that of now.** After `/foreman take`, or where Claude Code did not say how full the agents are, the page showed the size that was told last, as if it were that of the moment. Now it says `context not known` of every agent whose size it does not have at that moment, such as one that has only just begun, or one that the session before had started.
+- **A wave that Claude starts with two different names is refused,** and nothing is written. Until now one of the two was dropped without a word, and the wave could not be found by it later. An empty field counts as not given.
 
-After the update, type `/reload-plugins` in every open chat, and open the view anew. Your settings and the record stay as they are.
+After the update, type `/reload-plugins` in every open chat, and open the view anew. Until then they go on as before: a view that is still open can list a worktree as free from which files still have to be sent. Your settings and the record stay as they are.
 
 **New in 0.14.4**
 
