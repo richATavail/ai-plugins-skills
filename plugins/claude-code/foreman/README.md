@@ -219,7 +219,8 @@ of one session's work, group the rows of its plan.
   day ago does not end a row by itself: the session is asked.
 - **A question of yours that became a bead shows its row.** In the ledger's tab it says `plan P-1 B`. Enter opens the question, and
   Enter again goes to the row.
-- **If the main branch is moved back,** the session is told which rows that concerns.
+- **If the main branch is moved back,** the session is told which rows that concerns. Once the work is
+  there again, it is told that it landed.
 - **`r` in the plan renames it,** and the session can too. What was added since you approved the plan is marked `new`, and one line above the
   rows says how much that is: nothing waits for you for it.
 

@@ -23,6 +23,8 @@ type World = {
   answer: (what: string, given: Record<string, unknown>) => unknown
   // Whether Claude Code does not say which agents there are.
   isListLost?: boolean
+  /** Whether a prompt fails, and is not refused. */
+  isPromptLost?: boolean
   // The prompts that went in, and why none does, when none does.
   prompts: string[]
   // What was added to the conversation of an agent, or of the session, and why that fails.
@@ -122,6 +124,7 @@ function stand(on: On, it: World) {
     return it.compact()
   })
   on('prompt.submit', (_$, e) => {
+    if (it.isPromptLost === true) throw new Error('no prompt')
     if (it.drop !== null) return { drop: it.drop }
     it.prompts.push([e.text, ...(e.context ?? [])].join(' + '))
     return { text: e.text }
@@ -1583,8 +1586,76 @@ describe('news of the plan', () => {
     expect(now.told).toEqual([])
     now.words = '1 ticket open'
     it.drop = null
-    await clock.advance(3 * TICK_MS)
+    await clock.advance(60_000 + TICK_MS)
     expect(it.prompts).toEqual(['1 ticket open'])
+  })
+
+  for (const [why, stops] of [
+    ['are refused', (it: World, is: boolean) => (it.drop = is ? 'a Stop stands' : null)],
+    ['fail', (it: World, is: boolean) => (it.isPromptLost = is)],
+  ] as const) {
+    test(`is asked for once a minute while prompts ${why}, and again at the end of a turn`, async ($, on) => {
+      const { it, now } = planned()
+      const clock = stand(on, it)
+      stops(it, true)
+      now.words = '2 tickets open'
+      await start($)
+      await clock.advance(30_000)
+      expect(given(it)).toBe(1)
+      await clock.advance(35_000)
+      expect(given(it)).toBe(2)
+      // Other news is not held back with it.
+      stops(it, false)
+      now.ticks = ['An agent is silent.']
+      await clock.advance(TICK_MS)
+      expect(it.prompts).toEqual(['An agent is silent.'])
+      const end = await turn($)
+      now.words = '1 ticket open'
+      await end()
+      // Before the next look.
+      await clock.advance(1000)
+      expect(it.prompts).toEqual(['An agent is silent.', '1 ticket open'])
+      expect(now.told).toEqual([['to tell 1 ticket open']])
+    })
+  }
+
+  /** A session whose program is being asked for the words, and what lets it answer. */
+  const wording = async ($: Engine, on: On) => {
+    const { it, now } = planned()
+    const clock = stand(on, it)
+    const { answer } = it
+    let letGo: () => void = () => {}
+    it.answer = async (what, given) => {
+      const said = answer(what, given)
+      if (given['gives'] === true) await new Promise<void>(resolve => (letGo = resolve))
+      return said
+    }
+    Object.assign(now, { words: 'A: done?', news: 'a question of the person' })
+    await start($)
+    await clock.advance(1)
+    expect(given(it)).toBe(1)
+    it.answer = answer
+    await $.prompt.submit({ text: 'Mark A done', wait: false, origin: { kind: 'composer' } })
+    letGo()
+    await clock.advance(1)
+    expect(it.prompts).toEqual(['Mark A done'])
+    expect(now.told).toEqual([])
+    return { it, now, clock }
+  }
+
+  test('lets a prompt go first that went in while it was worded, before its turn began', async ($, on) => {
+    const { it, now, clock } = await wording($, on)
+    const end = await turn($)
+    now.words = 'B is ready'
+    await end()
+    await clock.advance(1000)
+    expect(it.prompts).toEqual(['Mark A done', 'a question of the person\n\nB is ready'])
+  })
+
+  test('waits for one look only where that prompt starts no turn', async ($, on) => {
+    const { it, clock } = await wording($, on)
+    await clock.advance(TICK_MS)
+    expect(it.prompts).toEqual(['Mark A done', 'a question of the person\n\nA: done?'])
   })
 
   test('waits for the end of a turn that began while it was worded, and what is given once is kept', async ($, on) => {

@@ -2248,3 +2248,184 @@ fn a_landing_names_the_rows_that_are_still_open() {
 		"{said}"
 	);
 }
+
+impl Planned {
+	/// What a look gives that is made now, as if the last one were long ago:
+	/// the words if it `gives` them, and whether something waits after it.
+	fn looked(&self, session: &str, gives: bool) -> (Value, bool) {
+		self.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		let said = self
+			.ask_as(session, "landed", &json!({"gives": gives}))
+			.expect("it is answered");
+		assert!(said["failed"].is_null(), "{said}");
+		(said["plan"].clone(), said["waits"] == true)
+	}
+
+	/// What the session hears of its plan now, and has from then on; empty for
+	/// nothing. In no case is anything left that waits.
+	fn hears(&self, session: &str) -> String {
+		self.looked(session, false);
+		let (plan, waits) = self.looked(session, true);
+		assert!(!waits, "something still waits after {plan}");
+		self.heard(session, &json!({"plan": plan}));
+		assert!(!self.looked(session, false).1, "it waits after {plan}");
+		plan["text"].as_str().unwrap_or_default().to_owned()
+	}
+
+	/// Takes the last merge out of the main branch again.
+	fn moves_back(&self) {
+		git(&self.ground.root, &["reset", "-q", "--hard", "HEAD~1"]);
+	}
+}
+
+/// Whoever takes the work over during a turn hears what the one before had yet
+/// to hear, once, and that one does not any more.
+#[test]
+fn who_takes_the_work_over_hears_what_was_still_to_be_told() {
+	for is_gone in [false, true] {
+		let it = Planned::new(&json!([
+			{"label": "A", "title": "Storage"},
+			{"label": "B", "title": "Names"},
+		]));
+		it.piece("one", &json!({"rows": ["A"]}));
+		// So that there is work to take, whatever landed.
+		it.piece("two", &json!({"rows": ["B"]}));
+		it.merge(&it.ground.root, "one", "Bring one");
+		if is_gone {
+			assert!(it.hears("one").contains("W-01 landed."));
+			it.moves_back();
+		}
+		assert!(it.looked("one", false).1, "it waits");
+		it.ask_as("two", "tick", &json!({"is_start": true}))
+			.expect("so");
+		it.ask_as("two", "take", &json!({"which": "one yes"}))
+			.expect("it is taken");
+		let left: i64 = it
+			.ground
+			.store()
+			.read()
+			.query_row(
+				"SELECT count(*) FROM told WHERE session = 'one'
+				AND what LIKE 'to tell %'",
+				[],
+				|row| row.get(0),
+			)
+			.expect("it is read");
+		assert_eq!(left, 0, "nothing is left for who gave it");
+		assert!(it.looked("two", false).1, "it waits for who took it");
+		let said = it.hears("two");
+		let what = if is_gone {
+			"no longer has W-01 (row A)"
+		} else {
+			"W-01 landed. In the plan P-1: A: all of it landed"
+		};
+		assert!(said.contains(what), "{said}");
+		assert_eq!(it.hears("two"), "");
+		assert_eq!(it.hears("one"), "");
+	}
+}
+
+/// What a session hears of a piece that leaves the main branch or comes back
+/// follows from what it heard of it last, and from how it is now.
+#[test]
+fn a_piece_that_leaves_and_comes_back_is_told_by_what_was_heard_last() {
+	let gone = "no longer has W-01 (row A)";
+	let with = |piece: &Value| {
+		let it = Planned::new(&json!([{"label": "A", "title": "Storage"}]));
+		it.piece("one", piece);
+		it.merge(&it.ground.root, "one", "Bring one");
+		it
+	};
+	let of_a = json!({"rows": ["A"]});
+	let again = |it: &Planned| {
+		it.merge(&it.ground.root, "one", "Bring one again");
+	};
+	let asks = "W-01 landed. In the plan P-1: A: all of it landed, no ticket \
+	            open: done?";
+
+	// It heard nothing of it, and it is gone: of a row, and of none.
+	let it = with(&of_a);
+	it.looked("one", false);
+	it.moves_back();
+	let said = it.hears("one");
+	assert!(said.contains(gone) && !said.contains("landed."), "{said}");
+	// It heard that it is gone, and it is back: as if it landed now.
+	again(&it);
+	let said = it.hears("one");
+	assert!(said.contains(asks), "{said}");
+	assert!(!said.contains("no longer has"), "{said}");
+	assert_eq!(it.hears("one"), "");
+	// It heard that it landed, and it is gone.
+	it.moves_back();
+	assert!(it.hears("one").contains(gone));
+	// Back and gone again before it heard of that: nothing is new to it.
+	again(&it);
+	assert!(it.looked("one", false).1);
+	it.moves_back();
+	assert_eq!(it.hears("one"), "");
+	// And back once more.
+	again(&it);
+	assert!(it.hears("one").contains(asks));
+	// Gone and back before it heard of that, and then gone after all.
+	it.moves_back();
+	assert!(it.looked("one", false).1);
+	again(&it);
+	assert_eq!(it.hears("one"), "");
+	it.moves_back();
+	it.looked("one", false);
+	again(&it);
+	it.looked("one", false);
+	it.moves_back();
+	assert!(it.hears("one").contains(gone));
+
+	let it = with(&json!({}));
+	it.looked("one", false);
+	it.moves_back();
+	assert_eq!(it.hears("one"), "", "it never heard of it");
+	again(&it);
+	let said = it.hears("one");
+	assert!(said.contains("W-01 landed."), "{said}");
+	// It heard that it landed: of no row, that is all.
+	it.moves_back();
+	assert_eq!(it.hears("one"), "");
+	again(&it);
+	assert_eq!(it.hears("one"), "");
+
+	// It heard nothing while that piece moved, which then is given a row.
+	let it = with(&json!({}));
+	it.looked("one", false);
+	it.moves_back();
+	it.looked("one", false);
+	again(&it);
+	it.looked("one", false);
+	it.ask(
+		"tool",
+		&json!({"tool": "piece", "input":
+			{"action": "change", "piece": "W-01", "rows": ["A"]}}),
+	)
+	.expect("it is changed");
+	it.moves_back();
+	assert!(it.hears("one").contains(gone));
+}
+
+/// What moves between the words and the word that the session has them is not
+/// lost: it has heard what was true a moment ago.
+#[test]
+fn a_piece_that_moves_while_the_session_is_told_is_told_again() {
+	let it = Planned::new(&json!([{"label": "A", "title": "Storage"}]));
+	it.piece("one", &json!({"rows": ["A"]}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	assert!(it.hears("one").contains("W-01 landed."));
+	it.moves_back();
+	let (gone, _) = it.looked("one", true);
+	assert!(gone["text"].to_string().contains("no longer has W-01"));
+	it.merge(&it.ground.root, "one", "Bring one again");
+	it.looked("one", false);
+	it.heard("one", &json!({"plan": gone}));
+	let (back, _) = it.looked("one", true);
+	assert!(back["text"].to_string().contains("W-01 landed."), "{back}");
+	it.moves_back();
+	it.looked("one", false);
+	it.heard("one", &json!({"plan": back}));
+	assert!(it.hears("one").contains("no longer has W-01 (row A)"));
+}

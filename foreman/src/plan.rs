@@ -2185,6 +2185,9 @@ enum Waiting {
 	/// That it is in the main branch no more, and the same of its rows, done
 	/// ones too.
 	Gone(PieceId, Vec<u32>),
+	/// That a piece is in the main branch again. Where the session heard last
+	/// that it was gone, it is told as a landing.
+	Back(PieceId),
 	/// That a row was done by itself.
 	Done(u32),
 	/// That one can begin, as another was done by itself.
@@ -2209,6 +2212,7 @@ impl Waiting {
 				format!("landed {piece} {}", listed(rows))
 			}
 			Self::Gone(piece, rows) => format!("gone {piece} {}", listed(rows)),
+			Self::Back(piece) => format!("back {piece}"),
 			Self::Done(row) => format!("done {row}"),
 			Self::Ready(row) => format!("ready {row}"),
 			Self::Open(ticket) => format!("open {ticket}"),
@@ -2229,12 +2233,63 @@ impl Waiting {
 		Some(match what {
 			"landed" => piece().map(|(piece, its)| Self::Landed(piece, its))?,
 			"gone" => piece().map(|(piece, its)| Self::Gone(piece, its))?,
+			"back" => Self::Back(PieceId::read(of)?),
 			"done" => Self::Done(of.parse().ok()?),
 			"ready" => Self::Ready(of.parse().ok()?),
 			"open" => Self::Open(of.to_owned()),
 			_ => return None,
 		})
 	}
+}
+
+/// Keeps for these sessions that a piece `has_moved`: that it left the main
+/// branch, or is there again.
+///
+/// Either is kept beside the other, and together they say nothing, as in
+/// [`is_as_heard`]. Neither may be left out at once: the session may have been
+/// told of the first a moment ago, and only the second is left then. The third
+/// in a row takes out the second, as the first says it all again.
+fn keep_move(
+	write: &Connection,
+	sessions: &[String],
+	plan: PlanId,
+	(piece, has_moved): (PieceId, &Waiting),
+) -> Result<()> {
+	let is_back = matches!(has_moved, Waiting::Back(_));
+	for session in sessions {
+		let all = waiting(write, session, plan)?;
+		let (mut gone, mut back) = (None, None);
+		let mut has_landing = false;
+		for (name, what) in all {
+			match what {
+				Waiting::Gone(it, _) if it == piece => gone = Some(name),
+				Waiting::Back(it) if it == piece => back = Some(name),
+				Waiting::Landed(it, _) => has_landing |= it == piece,
+				_ => {}
+			}
+		}
+		let is_gone = gone.is_some();
+		if let (Some(gone), Some(back)) = (gone, back) {
+			has_heard(write, session, &[if is_back { gone } else { back }])?;
+		} else if !(is_back && has_landing && !is_gone) {
+			// Else the session hears that it landed anyway.
+			keep(write, std::slice::from_ref(session), plan, has_moved)?;
+		}
+	}
+	Ok(())
+}
+
+/// Whether a piece left the main branch and is there again, or the other way
+/// round, since the session heard of it: to it, nothing happened.
+fn is_as_heard(all: &[(String, Waiting)], piece: PieceId) -> bool {
+	all.iter().any(|(_, what)| *what == Waiting::Back(piece))
+		&& has_left(all, piece)
+}
+
+/// Whether it is still to be told of a piece that it left the main branch.
+fn has_left(all: &[(String, Waiting)], piece: PieceId) -> bool {
+	all.iter()
+		.any(|(_, what)| matches!(what, Waiting::Gone(it, _) if *it == piece))
 }
 
 /// Keeps something for these sessions to hear.
@@ -2358,8 +2413,11 @@ pub fn words(
 		})
 	};
 	let holds = |what: &Waiting| match what {
-		// The session has heard of neither, and hears only that it is gone.
-		Waiting::Landed(piece, _) if gone.contains(piece) => true,
+		// The session has heard of neither, and hears only that it is gone; of
+		// a piece without a row not even that.
+		Waiting::Landed(piece, _) if gone.contains(piece) => {
+			has_left(&all, *piece)
+		}
 		// Of one whose rows the session settled itself it knows.
 		Waiting::Landed(piece, rows) => {
 			rows.is_empty()
@@ -2369,7 +2427,12 @@ pub fn words(
 						|| is_done_by_itself(*it)
 				})
 		}
-		Waiting::Gone(piece, _) => gone.contains(piece),
+		Waiting::Gone(piece, _) => {
+			gone.contains(piece) && !is_as_heard(&all, *piece)
+		}
+		Waiting::Back(piece) => {
+			!gone.contains(piece) && !is_as_heard(&all, *piece)
+		}
 		Waiting::Done(number) => is_done(*number),
 		Waiting::Ready(number) => {
 			row(*number).is_some_and(|it| it.standing == Standing::Ready)
@@ -2430,6 +2493,7 @@ fn landed_words(
 		.iter()
 		.filter_map(|what| match what {
 			Waiting::Landed(piece, _) if !gone.contains(piece) => Some(*piece),
+			Waiting::Back(piece) => Some(*piece),
 			_ => None,
 		})
 		.collect();
@@ -2526,8 +2590,8 @@ fn tickets_left(it: &RowLook) -> String {
 }
 
 /// Finds the pieces of a plan that were in the main branch and are not any
-/// more, where that was moved back, and keeps that once for [`words`]. They count
-/// for no row until they are there again.
+/// more, where that was moved back, and those that are there again, and keeps
+/// that once for [`words`]. Until they are back they count for no row.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -2540,6 +2604,14 @@ pub fn gone_from_main(
 ) -> Result<()> {
 	let root = Path::new(project);
 	let id = look.plan.id;
+	let mut untold = BTreeSet::new();
+	for session in sessions {
+		for (_, what) in waiting(write, session, id)? {
+			if let Waiting::Landed(piece, _) | Waiting::Back(piece) = what {
+				untold.insert(piece);
+			}
+		}
+	}
 	let known = gone(write, project, id)?;
 	let is_in =
 		|commit: &str| main.iter().any(|tip| git::is_in(root, commit, tip));
@@ -2554,7 +2626,8 @@ pub fn gone_from_main(
 			.map(|it| it.row.number)
 			.collect();
 		let was_gone = known.contains(&piece.id);
-		if its.is_empty() && !was_gone {
+		// One of no row matters only while its landing is still to be told.
+		if its.is_empty() && !was_gone && !untold.contains(&piece.id) {
 			continue;
 		}
 		// The merge may have been made anew. A commit that git does not have
@@ -2575,9 +2648,12 @@ pub fn gone_from_main(
 				],
 			)?;
 		}
-		if !is_there && !was_gone {
-			keep(write, sessions, id, &Waiting::Gone(piece.id, its))?;
-		}
+		let has_moved = match (was_gone, is_there) {
+			(true, true) => Waiting::Back(piece.id),
+			(false, false) if !its.is_empty() => Waiting::Gone(piece.id, its),
+			_ => continue,
+		};
+		keep_move(write, sessions, id, (piece.id, &has_moved))?;
 	}
 	Ok(())
 }

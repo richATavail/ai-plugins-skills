@@ -602,6 +602,17 @@ pub fn give(
 			SELECT ?2, what FROM told WHERE session = ?1 AND what LIKE 'due %'",
 		[from, to],
 	)?;
+	// What the one before had yet to hear of the plan, whoever took it hears.
+	write.execute(
+		"INSERT OR IGNORE INTO told (session, what)
+			SELECT ?2, what FROM told
+			WHERE session = ?1 AND what LIKE 'to tell %'",
+		[from, to],
+	)?;
+	write.execute(
+		"DELETE FROM told WHERE session = ?1 AND what LIKE 'to tell %'",
+		[from],
+	)?;
 	write.execute(
 		"UPDATE sessions SET given_to = ?2, given_at = ?3, given_told_at = NULL,
 			is_on = 0 WHERE id = ?1",

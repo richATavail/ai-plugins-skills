@@ -28,7 +28,7 @@ const WINDOW_EVERY_MS = 300_000
 /** After a turn, how long until the compaction it asked for. The turn has to be over for Claude Code too. */
 const SETTLE_MS = 300
 
-/** How long until the words on the plan are asked for again where they could not be had: that asks the tracker, too much for every look. */
+/** How long until the words on the plan are asked for again where they could not be had or did not go in: that asks the tracker, too much for every look. */
 const PLAN_AGAIN_MS = 60_000
 
 const HELP =
@@ -72,10 +72,14 @@ let untold: string[] = []
 let planWaits = false
 // What the session was told of the plan, by the program's names for it, until the program has heard that.
 let planTold: string[] = []
-// Before when the words on the plan are not asked for, as they could not be had a moment ago.
+// Before when the words on the plan are not asked for, as they could not be had a moment ago, or did not go
+// in. The end of a turn clears it.
 let planNotBefore = 0
 // Whether what waits is being told just now: asking for words takes a while, and two at once would be two prompts.
 let isDelivering = false
+// How many prompts were seen that are not this plugin's: one that goes in while words are asked for goes first. Only its
+// turn would show it otherwise, and that begins later, or not at all.
+let prompts = 0
 // What the program is still to be told of agents, and whether that goes on now.
 let toTell: { told: Told[]; tries: number }[] = []
 let telling: Promise<void> | undefined
@@ -381,11 +385,17 @@ async function deliverNow($: EngineInterface): Promise<void> {
   const whose = mine
   if (await isAnother($)) void tick($, true)
   if (mine !== whose || !canTell()) return
+  const before = prompts
   const plan = await planNews($, whose)
+  const now = await $.clock.now()
   if (mine !== whose) return
-  // Where a turn began meanwhile, or the prompt does not go in below, the words are not kept: the program has not heard
-  // that the session has them, says at the next look that they wait, and words them anew.
-  if (isTurnRunning || isCompacting || (plan === null && !hasNews())) return
+  // Where a turn or another prompt came first, or this one does not go in below, the words are not kept: the program has
+  // not heard that the session has them, and words them anew.
+  const keepsWaiting = (): void => {
+    if (plan !== null) planWaits = true
+  }
+  if (isTurnRunning || isCompacting || prompts !== before) return keepsWaiting()
+  if (plan === null && !hasNews()) return
   const [waiting, jobs] = [untold, jobsOver()]
   untold = []
   for (const job of jobs) job.isTold = true
@@ -393,6 +403,9 @@ async function deliverNow($: EngineInterface): Promise<void> {
     if (mine !== whose) return
     untold.unshift(...waiting)
     for (const job of jobs) job.isTold = false
+    keepsWaiting()
+    // Nobody knows when prompts go in again, and wording asks the tracker.
+    if (plan !== null) planNotBefore = now + PLAN_AGAIN_MS
   }
   // All in one: each by itself would be a turn, and the last one late.
   try {
@@ -828,6 +841,8 @@ export const register: Register = on => {
     const done = await next(e)
     if (e.agentId === undefined) {
       isTurnRunning = false
+      // Prompts may go in again, and the tickets may be known.
+      planNotBefore = 0
       doing = { is_working: false, since: await $.clock.now(), ...(began === undefined ? {} : { began }), ...(runs === undefined ? {} : { runs }) }
       if (toKeep !== null) $.clock.after(SETTLE_MS, () => void compactNow($))
       else if (hasNews() || planWaits) $.clock.after(SETTLE_MS, () => void deliver($))
@@ -839,6 +854,7 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    if (e.origin.kind !== 'plugin' || e.origin.name !== 'foreman') prompts += 1
     if (await isAnother($)) void tick($, true)
     if (e.command !== undefined) return next(e)
     const jobs = jobsOver()
