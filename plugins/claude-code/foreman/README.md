@@ -745,7 +745,8 @@ if_failed = "build"
 - **A step gets what was found as far as there is room.** Of a long report it gets the end, and is told where all of it stands. Findings of
   steps that the piece no longer has make room first, the oldest before the others: each such step is then named, with its log, or with
   foreman's tool `state`, which leads to its report. Where the log of a command is gone, the step is
-  told to run the command again. What the session itself wrote is never cut. It may have 12,000 bytes, and more is refused.
+  told to run the command again. What the session itself wrote is never cut. The first task of a piece may have 12,000 bytes, and each later one
+  4,000, or more where the first is short. What is longer is refused.
 - **Ready means that the code as it is passed every step.** Where the code is another than the one that a check or a review saw, that is
   done again, in the order of the steps, whoever changed it: a step that mends, a reviewer, or you by hand. A review can so be done twice.
   Steps that make the code are not done again: those that an `if_failed` names, and the first step where an agent does it, unless
@@ -789,6 +790,8 @@ if_failed = "build"
 - **The session can have a stopped piece go on with any step,** also with one that only an `if_failed` names. That one gets what the step
   found at which the piece stopped, also where the piece has another kind now that lacks this step. That the step was stopped is no finding. Then the piece is judged again. So you can leave out the `if_failed` of a review where the session is
   to see its findings first, and still have them mended by the step that is made for it.
+- **Each time it goes on it can be given a new task,** as often as needed. A worker gets the first task of the piece and the last one given. How
+  many lie between is said to it, and where it can read them; they all stay on the piece.
 - **On the board** the piece has a line such as `by itself · step 3 of 4`. Opened, it shows every step. `x` on that line stops it with
   what runs; Enter has it go on.
 - **It waits** while a usage limit is nearly used up or a budget is reached, and while a worker needs an answer from you. Then it goes on

@@ -1875,7 +1875,7 @@ fn a_step_that_mends_is_told_of_no_step_that_was_only_stopped() {
 }
 
 /// What foreman itself puts into the task takes nothing from what the session may
-/// say. Its own words are still counted, also those from before.
+/// say. Its own words are still counted, beside those of the first task.
 #[test]
 fn what_was_found_takes_no_room_from_the_sessions_words() {
 	let site = Site::new();
@@ -1903,8 +1903,8 @@ fn what_was_found_takes_no_room_from_the_sessions_words() {
 				"task": text}),
 		)
 	};
-	let why = more(&"y".repeat(5000)).expect_err("these are its own words");
-	assert!(why.contains("too long"), "{why}");
+	let why = more(&"y".repeat(5001)).expect_err("these are its own words");
+	assert!(why.contains("may have 5000 bytes"), "{why}");
 	more("It is retry.rs.").expect("there is room for that");
 	until(&site, "fix mends");
 	let args = site.file("args.a3");
@@ -2553,4 +2553,246 @@ fn a_step_waits_for_an_agent_that_its_own_shell_woke() {
 	assert_eq!(started(&site), 0);
 	let page = site.tool("one", "state", &json!({})).expect("a page");
 	assert!(page.contains("the agent \"Write\" of the chat"), "{page}");
+}
+
+/// Stops W-01 and has it go on with this task, and gives what is said to that.
+fn given(site: &Site, task: &str) -> Result<String, String> {
+	let stop = json!({"action": "stop", "piece": "W-01"});
+	piece(site, &stop).expect("it is stopped");
+	let more = json!({"action": "go_on", "piece": "W-01", "task": task});
+	piece(site, &more)
+}
+
+/// The task of W-01 as foreman 0.14.5 left it, with all of these in one text.
+fn has_joined(site: &Site, tasks: &[String]) {
+	site.sql(&format!(
+		"UPDATE flows SET task = '{}'",
+		tasks.join("\n\nAdded later: ").replace('\'', "''")
+	));
+}
+
+/// A piece goes on as often as somebody has it: what is over neither takes the
+/// room of what comes next, nor is it given to another worker.
+#[test]
+fn a_piece_goes_on_with_any_number_of_tasks() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	let said = given(&site, "Only the tests are left.").expect("it goes on");
+	assert!(
+		said.ends_with("Its workers get its first task and this one"),
+		"{said}"
+	);
+	assert!(!site.file("args.a1").contains("more task"));
+	for number in 0..13 {
+		let task = format!("TASK-{number}. {}", "x".repeat(950));
+		given(&site, &task).unwrap_or_else(|why| panic!("{number}: {why}"));
+	}
+	let said = given(&site, "Read next.md.").expect("it goes on");
+	assert!(
+		said.contains("The 14 tasks between are not handed on"),
+		"{said}"
+	);
+	let args = site.file("args.a15");
+	let at = |words: &str| {
+		args.find(words)
+			.unwrap_or_else(|| panic!("{words} is missing: {args}"))
+	};
+	let between =
+		at("It was given 14 more tasks between that one and the one \
+		below.");
+	assert!(at("Build the retry.") < between, "{args}");
+	assert!(between < at("Added later: Read next.md."), "{args}");
+	assert!(
+		args.contains("tool state, piece W-01, only tasks"),
+		"{args}"
+	);
+	assert!(!args.contains("TASK-"), "{args}");
+	// Without a task it is the same as before, and nothing is said of any.
+	let stop = json!({"action": "stop", "piece": "W-01"});
+	piece(&site, &stop).expect("it is stopped");
+	let said = goes_on(&site, None).expect("it goes on");
+	assert!(!said.contains("task"), "{said}");
+	let task = |args: &str| {
+		let (_, task) = args.split_once("What it is to do:").expect("so");
+		let (task, _) = task.split_once("You do the step").expect("so");
+		task.to_owned()
+	};
+	assert_eq!(task(&site.file("args.a16")), task(&args));
+}
+
+/// What a worker is not given can be read whole, however much it is, and the
+/// page of the piece says how.
+#[test]
+fn all_tasks_of_a_piece_can_be_read() {
+	let site = Site::new();
+	let state = |more: Value| {
+		let mut input = json!({"piece": "W-01"});
+		for (key, value) in more.as_object().expect("an object") {
+			input[key] = value.clone();
+		}
+		site.tool("one", "state", &input).expect("it is shown")
+	};
+	assert_eq!(
+		state(json!({"only": "tasks"})),
+		"W-01 never went through steps by itself, so it was given no task"
+	);
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	let page = state(json!({}));
+	assert!(page.contains("tasks    1 of 1: Build the retry."), "{page}");
+	assert!(!page.contains("only tasks"), "{page}");
+	let all: Vec<String> = (1..=30)
+		.map(|number| {
+			format!("TASK-{number}.\n{} END-{number}", "x".repeat(900))
+		})
+		.collect();
+	has_joined(&site, &all);
+	let page = state(json!({}));
+	assert!(page.contains("tasks    30 of 30: TASK-30."), "{page}");
+	assert!(page.contains("23 of 30: TASK-23."), "{page}");
+	assert!(!page.contains("22 of 30"), "{page}");
+	let whole = "30 tasks, whole: foreman's tool state, piece W-01, only tasks";
+	assert!(page.contains(whole), "{page}");
+	let first = state(json!({"only": "tasks"}));
+	assert!(first.starts_with("[task 30 of 30]\nTASK-30.\n"), "{first}");
+	assert!(first.len() < 21_000, "{}", first.len());
+	let (_, from) = first
+		.rsplit_once("more: ask again with from: ")
+		.expect("so");
+	let from: usize = from.parse().expect("it is a number");
+	let second = state(json!({"only": "tasks", "from": from}));
+	assert!(second.contains("[task 1 of 30, the first]\n"), "{second}");
+	assert!(!second.contains("ask again"), "{second}");
+	let both = first + &second;
+	for task in &all {
+		assert_eq!(both.matches(&**task).count(), 1, "{task}");
+	}
+	let none = state(json!({"only": "tasks", "from": 30}));
+	assert!(none.contains("was given 30 tasks"), "{none}");
+	// One that is longer than a page is given all the same.
+	has_joined(&site, &["A".into(), "b".repeat(30_000)]);
+	let long = state(json!({"only": "tasks"}));
+	assert!(long.contains(&"b".repeat(30_000)) && long.contains("from: 1"));
+	let input = json!({"only": "tasks"});
+	let why = site.tool("one", "state", &input).expect_err("of which?");
+	assert!(why.contains("piece"), "{why}");
+}
+
+/// The longest tasks there can be leave a step room to begin, and what is longer
+/// is refused with how long it may be.
+#[test]
+fn a_step_begins_with_the_longest_tasks() {
+	let site = Site::new();
+	site.set(&much_is_found());
+	let task = begins_with_a_long_task(&site);
+	ends(&site, "a0", "passed");
+	until(&site, "▶ look");
+	let hole = format!("{}\nfailed", "A hole. ".repeat(900));
+	ends(&site, "a1", &hole);
+	until(&site, "stopped: look failed");
+	becomes(&site, "chore");
+	let more = |length: usize| {
+		let more = json!({"action": "go_on", "piece": "W-01", "step": "fix",
+			"task": "y".repeat(length)});
+		piece(&site, &more)
+	};
+	let why = more(4001).expect_err("it is too long");
+	assert!(why.contains("may have 4000 bytes"), "{why}");
+	more(4000).expect("it goes on");
+	until(&site, "fix mends what was found before quick");
+	let args = site.file("args.a2");
+	assert!(args.contains(&task), "{args}");
+	assert!(args.contains(&"y".repeat(4000)), "{args}");
+	assert!(args.contains("A hole."), "there is room for one: {args}");
+	ends(&site, "a2", "passed");
+	until(&site, "fix mends what quick found");
+	let args = site.file("args.a3");
+	assert!(args.contains(&task), "{args}");
+	assert!(args.contains(&"y".repeat(4000)), "{args}");
+	assert!(args.contains("THE-END"), "{args}");
+	assert!(args.contains("- look: foreman's tool state"), "{args}");
+}
+
+/// A record of foreman 0.14.5 has all tasks in one text, and what steps found
+/// among them, which may have the very words that stand between two. And what
+/// somebody gives may have them too: it stays one task, with every word.
+#[test]
+fn tasks_are_parted_where_they_were_given() {
+	let site = Site::new();
+	site.set(&much_is_found());
+	becomes(&site, "chore");
+	go(&site).expect("it goes");
+	let found = "A hole.\n\nAdded later: no task, but found.";
+	has_lost(
+		&site,
+		"Build the retry.\n\nAdded later: MIDDLE",
+		&[("look", found, None)],
+	);
+	site.sql(
+		"UPDATE flows SET task = task || char(10, 10) || 'Added later: LAST'",
+	);
+	ends(&site, "a0", "passed");
+	until(&site, "fix mends what quick found");
+	let args = site.file("args.a1");
+	assert!(args.contains("Build the retry."), "{args}");
+	assert!(args.contains("It was given 1 more task between"), "{args}");
+	assert!(args.contains(found), "nobody mended that: {args}");
+	assert!(args.contains("\n\nAdded later: LAST"), "{args}");
+	assert!(!args.contains("MIDDLE"), "{args}");
+
+	let words = "Say this:\n\n\nAdded later: a note.";
+	given(&site, words).expect("it goes on");
+	let input = json!({"piece": "W-01", "only": "tasks"});
+	let all = site.tool("one", "state", &input).expect("it is shown");
+	assert!(
+		all.starts_with("[task 4 of 4]\nSay this:\nAdded later: a note."),
+		"{all}"
+	);
+	// So it is with the first.
+	let site = Site::new();
+	site.set(STEPS);
+	let first = json!({"action": "go_on", "piece": "W-01", "task": words});
+	piece(&site, &first).expect("it goes");
+	let args = site.file("args.a0");
+	assert!(args.contains("Say this:\nAdded later: a note."), "{args}");
+	assert!(!args.contains("more task"), "{args}");
+}
+
+/// What a step found that the piece has no more is handed on until it was mended
+/// and a later task was given: nobody else says it any more.
+#[test]
+fn what_was_found_stays_until_it_is_mended_and_over() {
+	let hole = |is_mended: bool| {
+		let site = Site::new();
+		site.set(KINDS);
+		go(&site).expect("it goes");
+		ends(&site, "a0", "passed");
+		until(&site, "▶ look");
+		ends(&site, "a1", "A hole.\nfailed");
+		until(&site, "stopped: look failed");
+		becomes(&site, "chore");
+		goes_on(&site, Some("fix")).expect("it goes on");
+		until(&site, "fix mends");
+		if is_mended {
+			ends(&site, "a2", "passed");
+			until(&site, "▶ review");
+			let args = site.file("args.a3");
+			assert!(args.contains("A hole."), "no later task: {args}");
+			ends(&site, "a3", "It is slow.\nfailed");
+			until(&site, "stopped: review failed");
+		} else {
+			ends(&site, "a2", "Which file?\nfailed");
+			until(&site, "stopped: fix did not mend");
+		}
+		let input = json!({"action": "go_on", "piece": "W-01", "step": "fix",
+			"task": "It is retry.rs."});
+		piece(&site, &input).expect("it goes on");
+		until(&site, "fix mends");
+		let args = site.file(if is_mended { "args.a4" } else { "args.a3" });
+		assert!(args.contains("It is retry.rs."), "{args}");
+		args.contains("A hole.")
+	};
+	assert!(hole(false), "nobody mended it yet");
+	assert!(!hole(true), "it is over");
 }

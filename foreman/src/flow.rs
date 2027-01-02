@@ -47,8 +47,14 @@ const BUSY_MS: i64 = 2 * 60 * 1000;
 /// For how long an agent of the chat that gives no sign still counts as at work.
 const QUIET_MS: i64 = 30 * 60 * 1000;
 
-/// The most that a task may have, in bytes: what a step found is added to it.
+/// The most that the first task of a piece may have, in bytes, and with it the
+/// last one given where that is longer than [`LATER`]: a worker gets both, and
+/// what steps found besides.
 const LONGEST: usize = 12_000;
+
+/// What each later task may have in any case, however long the first one is, so
+/// that a piece can go on any number of times.
+const LATER: usize = 4000;
 
 /// How much is handed on of what a step found.
 const FOUND: usize = 6000;
@@ -57,7 +63,8 @@ const FOUND: usize = 6000;
 /// behind [`found_by`].
 const TO_MEND: &str = " to mend:\n";
 
-/// What stands before what whoever coordinates adds to a task.
+/// What stands before each later task of a piece: the record has all of them in
+/// one text, the first one first. [`unparted`] keeps it out of what is given.
 const ADDED: &str = "\n\nAdded later: ";
 
 /// How many steps are named whose findings a task has no room for.
@@ -192,6 +199,95 @@ fn parts<'a>(task: &'a str, runs: &'a [Run]) -> Vec<Part<'a>> {
 		all.push(Part::Own(&task[own..]));
 	}
 	all
+}
+
+/// What a piece was given to do, one task after another, and what [`go_on`] put
+/// between them.
+struct Given<'a> {
+	/// The tasks, each whole. There is always a first.
+	tasks: Vec<String>,
+	/// What steps found that the piece has no more, the oldest first.
+	found: Vec<Found<'a>>,
+}
+
+/// What a step found, as it stands among the tasks.
+struct Found<'a> {
+	/// The run that found it.
+	run: &'a Run,
+	/// It, with what stands before it.
+	text: &'a str,
+	/// How many tasks had been given by then.
+	after: usize,
+}
+
+impl Found<'_> {
+	/// Whether the step that was to mend it did so since.
+	fn is_mended(&self, runs: &[Run]) -> bool {
+		let mender = self
+			.text
+			.strip_prefix(&found_by(&self.run.step))
+			.and_then(|it| it.split_once(TO_MEND))
+			.map(|(mender, _)| mender);
+		runs.iter().any(|it| {
+			it.id > self.run.id
+				&& Some(&*it.step) == mender
+				&& it.outcome == Some(Outcome::Passed)
+		})
+	}
+}
+
+/// Parts the text that the record has of a piece's tasks. What a step found may
+/// have the words in it that stand between two: there is no border in it.
+fn given<'a>(task: &'a str, runs: &'a [Run]) -> Given<'a> {
+	let mut all = Given {
+		tasks: vec![String::new()],
+		found: Vec::new(),
+	};
+	for part in parts(task, runs) {
+		match part {
+			Part::Own(text) => {
+				let mut its = text.split(ADDED);
+				// What stands before the first border goes on with the task before.
+				let (before, rest) = (its.next(), its.map(str::to_owned));
+				if let Some(last) = all.tasks.last_mut() {
+					*last += before.unwrap_or_default();
+				}
+				all.tasks.extend(rest);
+			}
+			Part::Found(run, text) => all.found.push(Found {
+				run,
+				text,
+				after: all.tasks.len(),
+			}),
+		}
+	}
+	all
+}
+
+/// A text as it goes among a piece's tasks: one that has the very words in it
+/// that stand between two loses an empty line there, and no word.
+fn unparted(text: &str) -> String {
+	let mut text = text.trim().to_owned();
+	while text.contains(ADDED) {
+		text = text.replace(ADDED, &ADDED[1..]);
+	}
+	text
+}
+
+/// All that a piece was given to do, the first task first; empty where it never
+/// went through steps by itself.
+///
+/// # Errors
+/// That it could not be read.
+pub fn tasks(
+	read: &Connection,
+	project: &str,
+	id: PieceId,
+) -> Result<Vec<String>> {
+	let Some(flow) = of(read, project, id)? else {
+		return Ok(Vec::new());
+	};
+	Ok(given(&flow.task, &runs(read, project, id, false)?).tasks)
 }
 
 /// How the steps of a piece stand as a whole.
@@ -341,9 +437,10 @@ pub struct Flow {
 	pub piece: PieceId,
 	/// The names of its steps, in their order.
 	pub steps: Vec<String>,
-	/// What the piece is to do.
+	/// What the piece was given to do, which [`given`] parts.
 	task: String,
-	/// How much of that foreman put there itself, which the limit is not for.
+	/// How much of that foreman put there itself. Only an older foreman goes by
+	/// it, which may have the same record in hand.
 	found_bytes: usize,
 	/// How foreman's own type of worker is told to work.
 	prompt: String,
@@ -921,7 +1018,7 @@ pub fn begin(
 ) -> Result<String> {
 	let settings = Settings::of(home, Path::new(project));
 	let piece = piece::find(write, project, id)?;
-	let task = task.trim();
+	let task = &*unparted(task);
 	if piece.is_finished() {
 		return refused(format!("{id} is finished"));
 	}
@@ -1158,7 +1255,9 @@ pub struct GoesOn {
 /// that its kind has now. What stands before that step counts as left out where
 /// it was not done. A step that only mends is done first, and then what it mends
 /// for. A review whose findings were all settled counts as passed. `seen` is what
-/// [`look`] gave: that takes a while, and nobody else can write meanwhile. The
+/// [`look`] gave: that takes a while, and nobody else can write meanwhile. What
+/// is given to be done is a task of its own, and its workers get that and the
+/// first one: it may be as long as if none had been given between them. The
 /// person is told nothing of what steps found that are passed over: whoever
 /// coordinates hears that at their next look.
 ///
@@ -1319,13 +1418,21 @@ pub fn go_on(
 		],
 	)?;
 	let (mut task, mut found_bytes) = (flow.task.clone(), flow.found_bytes);
-	if let Some(more) = more.map(str::trim).filter(|it| !it.is_empty()) {
-		task += &format!("{ADDED}{more}");
-		if task.len().saturating_sub(found_bytes) > LONGEST {
-			return refused(
-				"the task is too long with that: name a file in it",
-			);
+	let mut its_workers = String::new();
+	if let Some(more) = more.map(unparted).filter(|it| !it.is_empty()) {
+		let runs = runs(write, project, id, false)?;
+		let before = given(&task, &runs).tasks;
+		let first = before.first().map_or(0, String::len);
+		let most = LONGEST.saturating_sub(first).max(LATER);
+		if more.len() > most {
+			return refused(format!(
+				"this task may have {most} bytes: put a longer one into a file, \
+				 and give a line that names it. What was given before takes no \
+				 room"
+			));
 		}
+		its_workers = told_of_tasks(before.len() - 1);
+		task += &format!("{ADDED}{more}");
 	}
 	// No step of its own says any more what that one found. So it stands in the
 	// task, where it is found also if the mend has to be done once more.
@@ -1375,9 +1482,26 @@ pub fn go_on(
 		);
 	}
 	Ok(GoesOn {
-		said: format!("{id} goes on by itself{with}{by}{settled}"),
+		said: format!("{id} goes on by itself{with}{by}{settled}{its_workers}"),
 		found,
 	})
+}
+
+/// What whoever coordinates is told of who gets the task that they gave, where so
+/// many lie between the first and that one.
+fn told_of_tasks(between: usize) -> String {
+	let rest = match between {
+		0 => "".to_owned(),
+		1 => ". The task between is not handed on, and they are only told how to \
+			read it: what of it still holds has to stand in this one"
+			.to_owned(),
+		_ => format!(
+			". The {between} tasks between are not handed on, and they are only \
+			 told how to read them: what of those still holds has to stand in \
+			 this one"
+		),
+	};
+	format!(". Its workers get its first task and this one{rest}")
 }
 
 /// The steps that a step of these names to mend what it finds, and which are
@@ -2320,8 +2444,11 @@ impl Looked<'_> {
 		format!("{text}\n\nThat is only its end. All of it: {whole}.")
 	}
 
-	/// The task of a step that an agent does. Where it has no room for all that
-	/// steps found, it names what it leaves out: first what earlier ones found
+	/// The task of a step that an agent does: the first that the piece was given
+	/// and the last, for those between are over, and only how to read them is
+	/// said. What steps found that it has no more stays until it was mended and
+	/// a later task was given: nobody else says it. Where there is no room for all
+	/// of that, it names what it leaves out: first what earlier ones found
 	/// and the piece has no step for any more, the oldest first, and only then
 	/// what is to be mended now. The step begins all the same.
 	fn task(
@@ -2338,31 +2465,36 @@ impl Looked<'_> {
 			})
 		});
 		let runs = runs(read, self.project, self.piece.id, false)?;
-		let parts = parts(&self.flow.task, &runs);
-		let earlier = parts.iter().filter_map(|it| match it {
-			Part::Found(run, _) => Some(*run),
-			Part::Own(_) => None,
-		});
-		let mut found: Vec<&Run> = earlier.collect();
+		let Given { tasks, mut found } = given(&self.flow.task, &runs);
+		found.retain(|it| it.after == tasks.len() || !it.is_mended(&runs));
 		let earlier = found.len();
-		found.extend(last);
+		let all: Vec<&Run> =
+			found.iter().map(|it| it.run).chain(last).collect();
 		let mut left = 0;
 		loop {
-			let instead = self.instead_of(read, &found[..left]);
-			let (mut given, mut at) = (String::new(), 0);
-			for part in &parts {
-				match part {
-					Part::Own(text) => given += text,
-					Part::Found(run, text) => {
-						at += 1;
-						if at > left {
-							given += &self.with_whole(read, run, text);
-						} else if at == left.min(earlier) {
-							// So what was added last still stands last.
-							given += &instead;
-						}
-					}
+			let instead = self.instead_of(read, &all[..left]);
+			let mut given = tasks[0].clone();
+			given += &self.between(tasks.len().saturating_sub(2));
+			let (mut at, mut is_last_given) = (0, tasks.len() == 1);
+			let add_last = |given: &mut String| {
+				*given += &format!("{ADDED}{}", tasks[tasks.len() - 1]);
+			};
+			for it in &found {
+				// In the order in which they came.
+				if !is_last_given && it.after == tasks.len() {
+					add_last(&mut given);
+					is_last_given = true;
 				}
+				at += 1;
+				if at > left {
+					given += &self.with_whole(read, it.run, it.text);
+				} else if at == left.min(earlier) {
+					// So what was added last still stands last.
+					given += &instead;
+				}
+			}
+			if !is_last_given {
+				add_last(&mut given);
 			}
 			if earlier == 0 && left > 0 {
 				given += &instead;
@@ -2378,11 +2510,27 @@ impl Looked<'_> {
 				self.with_whole(read, it, text)
 			});
 			let task = self.worded(step, mends, &given, to_mend.as_deref());
-			if task.len() <= own::FOR_TASK || left == found.len() {
+			if task.len() <= own::FOR_TASK || left == all.len() {
 				return Ok(task);
 			}
 			left += 1;
 		}
+	}
+
+	/// What a worker is told of the tasks between the first and the last, of which
+	/// there are so many; empty where there are none.
+	fn between(&self, count: usize) -> String {
+		if count == 0 {
+			return String::new();
+		}
+		let others = if count == 1 { "other" } else { "others" };
+		format!(
+			"\n\nIt was given {} between that one and the one below. What was \
+			 added last is what holds now. Read the {others} only where \
+			 something is unclear: foreman's tool state, piece {}, only tasks.",
+			counted(count, "more task"),
+			self.piece.id
+		)
 	}
 
 	/// Puts the task of a step into words: what was given, and what is to be
@@ -3034,7 +3182,7 @@ fn stopped_in_words(flow: &Flow, name: &str) -> String {
 			"{} \"{name}\" does not go on by itself, {} ({}). That is yours to \
 			 judge. Have mended what is right: foreman's tool piece, action \
 			 go_on, with step for the one that mends and task for what is to \
-			 be added. {settle}.{found}",
+			 be done now. {settle}.{found}",
 			flow.piece,
 			flow.standing(),
 			flow.steps_in_words()
@@ -3044,7 +3192,7 @@ fn stopped_in_words(flow: &Flow, name: &str) -> String {
 		"{} \"{name}\" does not go on by itself, {}. It is yours now: see what \
 		 is wrong, and go on by hand; or have it go on with foreman's tool \
 		 piece, action go_on, with step for the one to begin with and task for \
-		 what is to be added.{found}",
+		 what is to be done now.{found}",
 		flow.piece,
 		flow.words()
 	)

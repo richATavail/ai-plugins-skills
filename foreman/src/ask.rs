@@ -446,7 +446,7 @@ struct FollowCall {
 struct StateCall {
 	/// The one piece to tell of.
 	piece: Option<String>,
-	/// `context`, `done` or `worktrees`.
+	/// `context`, `done`, `worktrees` or `tasks`.
 	only: Option<String>,
 	/// Whether the worktrees are to be counted.
 	measure: Option<bool>,
@@ -789,6 +789,14 @@ impl Asking {
 		let call: StateCall = read(input)?;
 		if let Some(id) = &call.piece {
 			let id = id_of(id)?;
+			if call.only.as_deref() == Some("tasks") {
+				return page::tasks(
+					self.store.read(),
+					&self.project,
+					id,
+					call.from.unwrap_or(0),
+				);
+			}
 			let state = self.look(Whole::One(id))?;
 			let look = state
 				.open
@@ -836,8 +844,11 @@ impl Asking {
 				&self.project,
 				call.measure.unwrap_or(false),
 			),
+			Some("tasks") => refused(
+				"give the piece whose tasks you want, such as W-12, as piece",
+			),
 			Some(other) => refused(format!(
-				"only is context, done or worktrees, not {}",
+				"only is context, done, worktrees or tasks, not {}",
 				line(other)
 			)),
 			None => self.page(is_agent, false),

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::{
 	agent::{self, Agent},
-	flow::Flow,
+	flow::{self, Flow},
 	happened,
 	job::Job,
 	kind::{Kind, Step},
@@ -888,6 +888,79 @@ fn points_line(points: &[Kept]) -> Option<String> {
 	})
 }
 
+/// The last tasks that a piece was given, the newest first, each in one line, and
+/// where to read all of them: its workers get only two.
+fn task_lines(id: PieceId, tasks: &[String]) -> Vec<String> {
+	/// How many are shown.
+	const SHOWN: usize = 8;
+	let count = tasks.len();
+	let mut lines: Vec<String> = tasks
+		.iter()
+		.enumerate()
+		.rev()
+		.take(SHOWN)
+		.map(|(at, it)| {
+			format!("{} of {count}: {}", at + 1, clip(&line(it), 100))
+		})
+		.collect();
+	if count > 1 {
+		lines.push(format!(
+			"{count} tasks, whole: foreman's tool state, piece {id}, only tasks"
+		));
+	}
+	lines
+}
+
+/// The tasks that a piece was given, each whole, the newest first and from this
+/// one on: as many as an answer holds, and at least one.
+///
+/// # Errors
+/// That there is no such piece, or the record could not be read.
+pub fn tasks(
+	read: &rusqlite::Connection,
+	project: &str,
+	id: PieceId,
+	from: usize,
+) -> Result<String> {
+	/// The most that an answer has of them, in bytes, unless one alone is longer.
+	const MOST: usize = 20_000;
+	crate::piece::find(read, project, id)?;
+	let all = flow::tasks(read, project, id)?;
+	let count = all.len();
+	if count == 0 {
+		return Ok(format!(
+			"{id} never went through steps by itself, so it was given no task"
+		));
+	}
+	if from >= count {
+		return Ok(format!(
+			"{id} was given {}: from is how many to pass over",
+			counted(count, "task")
+		));
+	}
+	let mut text = String::new();
+	let mut given = from;
+	for (at, task) in all.iter().enumerate().rev().skip(from) {
+		let first = if at == 0 { ", the first" } else { "" };
+		let one = format!("[task {} of {count}{first}]\n{task}", at + 1);
+		if !text.is_empty() {
+			if text.len() + one.len() > MOST {
+				break;
+			}
+			text += "\n\n";
+		}
+		text += &one;
+		given += 1;
+	}
+	if given < count {
+		text += &format!(
+			"\n\n{} more: ask again with from: {given}",
+			count - given
+		);
+	}
+	Ok(text)
+}
+
 /// Everything there is on one piece.
 ///
 /// # Errors
@@ -920,6 +993,10 @@ pub fn piece(
 		}),
 	);
 	page.add("itself", state.flow(piece.id).map(Flow::words));
+	page.add(
+		"tasks",
+		task_lines(piece.id, &flow::tasks(read, &state.project, piece.id)?),
+	);
 	let folder = look.standing.worktree.as_deref().map_or_else(
 		|| "no worktree".to_owned(),
 		|folder| folder.display().to_string(),

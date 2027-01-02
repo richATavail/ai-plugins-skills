@@ -39,11 +39,11 @@ export const TOOLS: readonly Tool[] = [
     inputSchema: object(
       {
         piece: text('one piece, such as W-12: everything on it, with its files, results, logs, reviews and the notes of its agents'),
-        only: oneOf(['context', 'done', 'worktrees'], 'context: only the size of your context. done: search the finished pieces, with the fields below. worktrees: which are in use, hold work that has not landed, or are free, and how large'),
+        only: oneOf(['context', 'done', 'worktrees', 'tasks'], 'context: only the size of your context. done: search the finished pieces, with the fields below. worktrees: which are in use, hold work that has not landed, or are free, and how large. tasks: with piece, all that it was given to do, whole'),
         words: text('done: words in the name, tickets, sections or branch'),
         wave: text('done: its wave'),
         day: text('done: the day it was finished, 2026-12-26'),
-        from: { type: 'integer', description: 'done: how many to pass over' },
+        from: { type: 'integer', description: 'done, tasks: how many to pass over' },
         measure: { type: 'boolean', description: 'worktrees: count the sizes anew where they are older than 10 minutes; takes up to 40 s' },
       },
       [],
@@ -77,7 +77,7 @@ export const TOOLS: readonly Tool[] = [
         rows: texts('rows of the plan that it works on, where its tickets do not say it'),
         waits_for: texts('decisions in the ledger that hold it up, D-7KQ2; an empty list once none does'),
         leave_out: { type: 'object', additionalProperties: { type: 'string' }, description: `steps it does without, each with the reason, which the person sees: ${STEPS.join(', ')}, or one of the project's own` },
-        task: text('start, go_on: what the piece is to do, as a task that stands by itself, where it is to go through its steps by itself; go_on after a stop: what is to be added to it'),
+        task: text('start, go_on: what the piece is to do, as a task that stands by itself, where it is to go through its steps by itself. go_on after a stop: what is to be done now. Its workers get the first task and the last one given, and are only told of those between: say again what of them still holds'),
         why: text('drop, stop, holds and explain: the reason, in one line'),
         step: text('holds and did: which step. go_on: the one to begin with, where not the one it stopped at; also one that only an if_failed names, which mends what was found'),
         report: text('did: a file of the project, a review or a decision of the ledger'),
