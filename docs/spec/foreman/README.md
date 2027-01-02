@@ -9,9 +9,11 @@ Read in this order. Each part begins with its idea in a few sentences, and the r
 | --- | --- | --- |
 | **0xx** | **The architecture** | |
 | [010 The ideas that all parts build on](010-guiding-ideas.md) | What decides, what is kept, who may do what; the part to read first | ARC |
-| [020 Roles, places and shifts](020-roles-and-places.md) | Who may take which role, how many at once, and how they come and go | ROL |
-| [030 Capabilities](030-capabilities.md) | What each role may do, and what happens where something is missing | CAP |
-| [040 The coordinator](040-the-coordinator.md) | What it decides by written rules, and the seven questions by which something goes up | ESC |
+| [020 Roles, places and shifts](020-roles-and-places.md) | What a role is, how many may hold one at once, and how they come and go | ROL |
+| [030 Capabilities](030-capabilities.md) | What can be done, who may do it, and what happens where something is missing | CAP |
+| [040 Deciding on events](040-deciding-on-events.md) | Who decides how work goes on, by what, and the questions by which something goes up | ESC |
+| [050 Hosts](050-hosts.md) | What foreman needs of the programs that agents live in, and what is special to one | HST |
+| [060 The public API](060-the-public-api.md) | What somebody outside can rely on, and how it is documented and versioned | API |
 | **1xx** | **The work** | |
 | [110 Who is at work, and when something is over](110-at-work-and-over.md) | The words that all others use; when work begins, waits and ends | END |
 | [120 Folders and steps](120-folders-and-steps.md) | Who holds a folder, and how a piece goes from step to step | FLD, STP |

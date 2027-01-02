@@ -45,7 +45,7 @@ places and shifts](020-roles-and-places.md).
 | a plan, a release, or the main branch | the lead. Where none is there that hears, the person |
 | what was written or handed up to a role | whoever holds that place (MSG-10). Is it empty, it is a warning, and the person gets a line for what would have woken the holder |
 | what came back on something that somebody wrote (MSG-14) | the one who wrote it |
-| a piece that has landed or was dropped | the lead |
+| a piece that has landed or was dropped; the checks of the line of finished work | the lead |
 | a piece that a chat without a role began | whoever coordinates it; to that chat what became of it goes along: that it was joined, stopped or dropped |
 | the context of a session | that session, where it holds a place |
 | what a session had set itself for a time, or a usage limit that had cut it off | that session, or the one that took its work over. Where that one is over or unheard, the person |
@@ -117,10 +117,11 @@ of a helper, as rules, earlier notes, or a reminder to keep its own.
 | 29 | a finding is open of a piece that landed or was dropped, or of a review that the session did not start and that is with it now (REV-11) | goes along. Person: a line |
 | 30 | the person replied to a decision, or wrote a question, or one that was put off for later waits again (LED-12) | wakes, when and how as said there |
 | 32 | something was handed up to the lead, or asked of it (ESC-9, CAP-6), or an instruction or question was written to its place | wakes, by its level (MSG-10) |
+| 37 | a check of the line of finished work failed, and nothing is joined until it is mended (CNT-20) | wakes |
 | 33 | whoever registered an action is gone, and it is not over (INT-7) | wakes where something is held up for it, else goes along |
 | 34 | something was found that nobody registered (INT-9) | goes along. Person: a line |
 | | **Only the person can do something** | |
-| 35 | a place that they wanted for a chat is empty now (ROL-8) | person: a line in that chat |
+| 35 | a place that they wanted for a chat is empty now (ROL-10) | person: a line in that chat |
 | 36 | an answer, a reading or a question back came (MSG-14) | session: wakes if something of it stands still until then, else goes along. An agent or a worker: with its next turn, or as the answer to its call. Person: a line, if something is asked of them |
 | 22 | a worker waits for their answer or permission | person: a line, and the phone where they have it switched on. Session: goes along, as nothing to do for it. To send it to the phone, the first session of the project is woken that stands still, if need be another one: it is given the words to send and no more |
 | 23 | a chat has to load foreman again | person: a line in that chat |
@@ -231,8 +232,10 @@ due; what the page says already is received with it. A compaction that the sessi
 | a decision is open for long (LED-6) | it is settled or dropped |
 | a fact of which the person gets a line by the tables above, because it names them or because no session hears it | it no longer holds, or a session that took the work over has received it |
 | a reserved finding is open of a piece that landed (REV-17) | it is over |
-| something waits at a place that is empty (ROL-5), or an instruction was taken up by nobody (MSG-9) | somebody holds the place and was given it, or it is over |
-| something was found that nobody registered, or was registered and is not over while nobody is there for it (INT-7, INT-9) | somebody said what it was, or it is over |
+| something waits at a place where nobody is there for it (ROL-7) | somebody is there and was given it, or it is over |
+| an instruction was given and nobody wrote what they took it for (MSG-9) | its reading is there, or it is over |
+| something was found that nobody registered (INT-9) | the lead or the person said what it was; where the lead did it, the person |
+| something was registered and is not over, and whoever did that is gone (INT-7) | it is over, or whoever coordinates decided on it |
 
 foreman has a view for each project that shows all its warnings, and with them those that are about the whole computer. Each says what it
 is, since when, whom it was with, and what can be done, and that can be done from there, as to give an item to a session. What is a warning

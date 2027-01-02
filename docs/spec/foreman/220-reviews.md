@@ -54,8 +54,8 @@ And each finding:
 | **open** | it was recorded; or a later look found it still there; or somebody says that it is not over after all, as where a mend was lost in a merge | a reviewer, whoever coordinates, the person |
 | **mended** | the code was changed for it; named is the state with the change, by its commit where there is one. Is the own change there the same as the one that was reviewed, it is refused: nothing was mended in this piece, so it is put off or not right | whoever mended it, whoever coordinates, the person |
 | **gone** | a later review that goes on from this one looked at it and did not find it any more | that reviewer |
-| **put off** | it is true and is not mended now; named is where it is kept, as a ticket | the lead, the person; the coordinator by a written rule, where it is low and no condition; where it is reserved, as REV-17 says |
-| **not right** | what it says is not so; named is what shows that | the lead, the person; where it is reserved, as REV-17 says |
+| **put off** | it is true and is not mended now; named is where it is kept, as a ticket | the person, and whoever may (`finding.put-off`) and whose own work it is not (CAP-4); where it is reserved, as REV-17 says |
+| **not right** | what it says is not so; named is what shows that | the person, and whoever may (`finding.not-right`) and whose own work it is not (CAP-4); where it is reserved, as REV-17 says |
 | **without its code** | its piece was dropped | foreman, as the piece is dropped |
 
 All but the first are over. Who coordinates is said in [Folders and steps](120-folders-and-steps.md). Of a review for no piece it is the
@@ -103,24 +103,25 @@ written.
 *Why:* whoever comes to it a month later has only that.
 
 **REV-8** Who wrote the code can say that a finding was mended, or record that they hold it or the brief to be wrong, and no more. The
-second leaves it open, and is a yes to question 5 of [The coordinator](040-the-coordinator.md). To put it off or to call it not right is for
-those whom the table above names, in their own name. An agent or a worker that worked on the piece can do neither. A session that does it
-for a condition says with it that it did not write that code itself; did it, it leaves this to the person. What was put off is shown with
-the piece and with the plan for as long as the ticket is open that it went into, and is said at the landing (CNT-10). While a condition is
-open, the same holds for whoever wants to hold the review good or to leave it out (STP-6).
+second leaves it open, and is a yes to question 5 of [Deciding on events](040-deciding-on-events.md). To put it off or to call it not right
+is for those whom the table above names, in their own name. An agent or a worker that worked on the piece can do neither. A session that
+does it for a condition says with it that it did not write that code itself; did it, it leaves this to the person. What was put off is shown
+with the piece and with the plan for as long as the ticket is open that it went into, and is said at the landing (CNT-10). While a condition
+is open, the same holds for whoever wants to hold the review good or to leave it out (STP-6).
 *Why:* a writer who releases themselves from what the reviewer asked is what a review is there to prevent. And to put off is often right, if
 it is seen.
 
 **REV-17** The reviewer alone says whether a finding is reserved, by its own judgment, as a mark with a reason and not in the words of the
 finding; its brief tells it of the mark. Whoever coordinates can have it mended like any other. To put it off, to call it not right, or to
-hold the review good or leave it out while it is open, is for the lead, if it is not its own work (CAP-4) and somebody else coordinates the
-piece; else for the person. Nobody else does while no coordinator is switched on, or while the lead has the piece in its own hands (ESC-14)
-or is the coordinator too. The lead can always leave it to the person. It decides with the finding and the reason in the reviewer's words
-before it, and gives its own reason. To the person it is put as a decision in the ledger with all of that, and their answer binds (WRD-5):
-it needs a clear yes, and without one, also where the decision was dropped or the ledger is off, the finding stays open. Is there no lead,
-it is for the person. What they decided is kept with the finding. Where two findings are one (REV-10), the mark holds for both, and it stays
-when the finding is looked at again. Is the finding open as its piece lands, that holds up nothing (CNT-10), and is a warning until it is
-over. A project can keep it for the person alone, by taking `finding.reserved` from the lead (CAP-9).
+hold the review good or leave it out while it is open, is for somebody who may (`finding.reserved`), whose own work it is not, and who does
+not take the events of that piece (CAP-4); else for the person. Who takes them is whoever decides on them at that time, also where that is
+the lead, since no coordinator is switched on, or since it has the piece in its own hands (ESC-14). They can always leave it to the person.
+It decides with the finding and the reason in the reviewer's words before it, and gives its own reason. To the person it is put as a
+decision in the ledger with all of that, and their answer binds (WRD-5): it needs a clear yes, and without one, also where the decision was
+dropped or the ledger is off, the finding stays open. Is there no lead, it is for the person. What they decided is kept with the finding.
+Where two findings are one (REV-10), the mark holds for both, and it stays when the finding is looked at again. While it is open, the piece
+is not joined (ESC-10). Was it joined all the same, as in a shell, it is a warning until it is over. A project can keep it for the person
+alone, by giving `finding.reserved` to no role.
 *Why:* whoever coordinates wants to get on. Where the reviewer thinks that much depends on it, somebody decides who does not.
 
 **REV-9** A review that goes on from others writes what it found to the findings of those, once its look is whole: gone, still there, or
@@ -137,9 +138,9 @@ was mended, that holds, and the answer stands beside it. Else this follows, and 
 It is for the program to see to that, and not for the reviewer to remember. To whom a finding is shown, it is shown with all looks at it.
 *Why:* today the first review says mended for ever, and the second has the same as a new one, or has it nowhere.
 
-**REV-10** Two reviews that do not know of each other can find the same. The lead can say that two findings are one, with a reason. From
-then on they stand alike: open if one of them was open at that moment, else as the one of which something was said last; and what is said of
-one later holds for both. Is that taken back, each goes on from how both stand at that moment.
+**REV-10** Two reviews that do not know of each other can find the same. Whoever may (`finding.not-right`) can say that two findings are
+one, with a reason. From then on they stand alike: open if one of them was open at that moment, else as the one of which something was said
+last; and what is said of one later holds for both. Is that taken back, each goes on from how both stand at that moment.
 *Why:* to settle it twice is how one of them stays open.
 
 ### What stays
@@ -162,8 +163,8 @@ be deleted is named with its size, and is tried again when the next review begin
 *Why:* 107 closed reviews held 57 GB, and all but 20 MB of that was what was built for trials. What is read later is the finding.
 
 **REV-14** A review that cannot be read is named as such, with its file, wherever reviews are counted or shown. Nobody knows then whether
-one of its findings is open. So the review of its piece is not known, whatever others say, until the lead says with a reason that this one
-is not to count. That is kept with the piece, and the review goes on being shown as one that cannot be read.
+one of its findings is open. So the review of its piece is not known, whatever others say, until somebody who may (`result.hold`) says with
+a reason that this one is not to count. That is kept with the piece, and the review goes on being shown as one that cannot be read.
 *Why:* one that is left out without a word looks like one that never was.
 
 **REV-16** What older programs kept goes on counting. Reviews that lie in a worktree are read there, and are brought to the one place at the

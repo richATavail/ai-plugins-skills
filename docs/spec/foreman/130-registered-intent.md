@@ -39,7 +39,7 @@ test fails. Somebody then looks for a reason, or repairs what was right.
 | **end**: to end a program that one did not start | which process | names whose it is, if it knows | its process is gone |
 | **join**: to merge into the line of finished work, or to publish | what, and into what; to publish, by which yes of the person's | begins no step on that piece and no other joining into that line | the commits are there |
 | **quiet**: a measurement that the work of others would falsify, and that is no job of foreman's | for how long, at most 30 minutes | puts it into the line as an order that is to be alone (LIN-3). It waits for its turn like any other, and says when it has come | whoever registered it says so, or the time has passed |
-| **outside**: a change to files that do not belong to the piece | which ones | puts the reason beside question 6 of [the coordinator](040-the-coordinator.md) | the piece has landed or was dropped, or the files are as before |
+| **outside**: a change to files that do not belong to the piece | which ones | puts the reason beside question 6 of [Deciding on events](040-deciding-on-events.md) | the piece has landed or was dropped, or the files are as before |
 
 ## Rules
 
@@ -72,8 +72,8 @@ foreman would have done meanwhile does not happen then, and nothing is shown as 
 
 ### Until it is over
 
-**INT-6** It is over when foreman sees what the last column of the table says, whoever did it. Whoever registered it, the lead, the
-coordinator and the person can also say that it is over, or that it was not done after all. foreman then looks at what it can see of it, and
+**INT-6** It is over when foreman sees what the last column of the table says, whoever did it. Whoever registered it, whoever coordinates
+the piece and the person can also say that it is over, or that it was not done after all. foreman then looks at what it can see of it, and
 if that says otherwise, it names what it sees and the registration stays open; but for a program that runs on or a folder that somebody else
 uses, it is enough that they say so. What foreman cannot see is shown as *said*, and not as *seen*. For a fault CNT-15 holds.
 *Why:* "done" is easily said. But something that was broken off must not hold up everybody else, since what was announced never came.
@@ -92,7 +92,7 @@ anybody having said so.
 ### What nobody registered
 
 **INT-9** foreman looks for what can be found of each kind, on the pieces and lines that it knows, and shows it as a warning until the lead
-or the person has said what it was:
+or the person has said what it was; where the lead did it, the person:
 
 | Found | By this |
 | --- | --- |
@@ -100,7 +100,7 @@ or the person has said what it was:
 | **delete** | a folder or a branch of an open piece is gone |
 | **runs on** | a program was left running (END-15) |
 | **other folder** | somebody changed a file in the folder of a piece that they are not on (FLD-4) |
-| **join** | the line of finished work or the main branch has commits of a piece that nobody joined through foreman or registered; or, as far as the folder knows it, a branch or a tag of the place where others fetch from has moved without that |
+| **join** | the line of finished work or the main branch has commits of a piece that nobody joined through foreman or registered; or something was published by a push from this computer, as the folder itself keeps a list of, without that. What others publish is not meant |
 | **outside** | the piece changed a file that is not among those named for it |
 | **fault**, **end**, **quiet** | nothing: these cannot be found, and the READMEs say so |
 

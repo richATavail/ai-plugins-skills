@@ -29,7 +29,7 @@ Whether it still *counts* is another question, and is asked anew each time someb
 | **Wanted** | What the project wants done for a piece or a wave: its steps, and of a step each part, each system and each command that the settings name. Each of these is a thing by itself. |
 | **Check** | A command that says of the code whether it is good. |
 | **Maker** | A step that makes the code and does not judge it, as in [Folders and steps](120-folders-and-steps.md). Its success stays when the code changes (STP-3), and nothing below speaks of it. |
-| **Held good** | The person, or the lead where the work is not its own (CAP-4), said of a result, with a reason, that it is good all the same (STP-6). |
+| **Held good** | The person, or somebody who may (`result.hold`) and whose own work it is not (CAP-4), said of a result, with a reason, that it is good all the same (STP-6). |
 | **Tried fault** | A fault that is put into the code on purpose, to see whether a check finds it. It is registered with foreman before (CNT-14). |
 
 ## What each result speaks of
@@ -105,22 +105,28 @@ else is wanted of each piece. The workflow of a piece passes over a step that is
 ready without it.
 *Why:* to see all together is what a wave is for. A piece that waited for it could never be merged into it.
 
-**CNT-20** The code of the line of finished work is code by itself, and speaks for no piece. After each joining the quick checks are wanted
-of it, and before something is published from it, the full checks and the runs on other systems, of the state that is published. Were they
-done for just that code already, they count (CNT-7). Does one fail, that is an event for the lead, and until it passes, nothing else is
-joined but what mends it. What is open of it is said at a landing (CNT-10).
+**CNT-20** The code of the line of finished work is code by itself, and speaks for no piece. After each joining foreman begins the quick
+checks of it, in the folder of the line or in a copy, as it does the steps of a piece. Until they have passed, nothing else is joined; a
+project can have several ready pieces joined together before, and checked once. Does one fail, that goes to the lead, with the pieces that
+were joined since it last passed, and nothing is joined but what mends it. Before something is published from the line, the full checks and
+the runs on other systems are wanted, of the state that is published. What was done for just that code already counts (CNT-7).
 *Why:* two pieces that are good by themselves and go together without a conflict can still break each other, and no check of either has seen
 that.
+
+**CNT-21** A piece or a wave has landed once it is joined into the line of finished work. That the line is then published is another fact:
+for it is said whether the main branch is the code that the full checks saw, as in CNT-10, and which pieces were in it. In a project that
+has no line of its own, both are one.
+*Why:* the work on a piece is over when it is joined. Whether others can have it already is another question, and may be weeks later.
 
 **CNT-9** A review that counts though something was taken in since says so wherever it is shown. Whoever coordinates can ask for another.
 *Why:* a review is what costs most, and it looks at the change. Whether something else goes badly with it now is for the checks to find, and
 these are done again.
 
 **CNT-10** At a landing four things are said, and none holds it up. What of each piece and of the wave was open right before it was merged,
-and whether a fault is still registered for one of them (CNT-17). Whether the main branch right after it is the code that the full checks
-saw, or else with which files it differs; a file that was never committed is named as such. And in which files lines were written only while
-merging, to settle a conflict, since these are of no piece's own change and no reviewer saw them; that is said also where a piece is merged
-into its wave. And what its reviewers did not check, and which findings were put off, with who did that (REV-6, REV-8).
+and whether a fault is still registered for one of them (CNT-17). Whether the line of finished work right after it is the code that was
+checked, or else with which files it differs; a file that was never committed is named as such. And in which files lines were written only
+while merging, to settle a conflict, since these are of no piece's own change and no reviewer saw them; that is said also where a piece is
+merged into its wave. And what its reviewers did not check, and which findings were put off, with who did that (REV-6, REV-8).
 *Why:* two changes that are good by themselves can be at odds, and the main branch is what everybody builds on next. And everybody forgets a
 new file once: the check passed because it was there.
 
@@ -136,7 +142,7 @@ one found. One review never does for both steps.
 
 **CNT-12** An agent or a worker that does a step has passed it only if its word says so, and failed it if that says so; where it said
 several, the last of them stands, as in [Folders and steps](120-folders-and-steps.md). Without such a word it is no result: the report goes
-to whoever coordinates, and the lead can hold the step good.
+to whoever coordinates, and somebody who may can hold the step good (STP-6).
 *Why:* "three tests fail" is a report too.
 
 ### By somebody's word

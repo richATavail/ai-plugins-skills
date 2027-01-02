@@ -1,10 +1,10 @@
-# The coordinator, and when it hands something up
+# Deciding on events, and when something goes up
 
 Draft. This is a part of [foreman's specification](README.md). It says what must hold, not how the program does it.
 
-It covers what the coordinator decides, how it begins and ends, and the seven questions by which something goes to the lead or to the
-person. What the two roles are is in [Roles, places and shifts](020-roles-and-places.md), and what they may do in
-[Capabilities](030-capabilities.md).
+It covers who decides how a piece of work goes on, by what, and when that is handed up. *The coordinator* and *the lead* are short words
+here for whoever takes events and whoever is given what goes up, whatever their roles are called ([020](020-roles-and-places.md)). What they
+may do besides is in [Capabilities](030-capabilities.md).
 
 ## The idea
 
@@ -12,14 +12,15 @@ Most of what happens to a piece of work needs no judgment: foreman does it by it
 time. For that a small, cheap agent is enough, if it has the rule in front of it and knows when to stop.
 
 1. **foreman does what is certain.** A step passed, so the next one begins. Nobody is asked.
-2. **The coordinator does what a written rule says.** It is a fresh agent for each decision. It reads one page, decides, writes down by
-   which rule, acts, and is gone.
+2. **The coordinator decides what happens then.** In the way that comes along it is a fresh agent for each decision: it reads one page,
+   decides by a written rule, writes down which, acts, and is gone.
 3. **The lead does what no rule says**, and where it will come up again, writes one.
-4. **The person does what is theirs alone.**
+4. **The person does what is theirs alone**, and whatever nobody else may do.
 
-What goes up is not for the coordinator to feel. Seven questions say it, and foreman answers six of them from the record.
+What goes up is not for the coordinator to feel. Questions say it, and foreman answers nearly all of them from the record.
 
-This is the coordinator that comes along. A project can have another one, by ESC-4.
+**What comes along and what is fixed.** The seven questions, the rules and the fresh agent in this part are a way that comes along and works
+at once. A project can decide on its events in another way. What holds for each of them is said in ESC-4.
 
 ## Words
 
@@ -28,14 +29,14 @@ This is the coordinator that comes along. A project can have another one, by ESC
 | **Event** | A fact after which somebody has to decide how a piece goes on. It is **about the work**, as that a piece is ready or a review found something, or **about its running**, as that a worker is silent or a job waits. |
 | **Written rule** | A rule with a name that says what is done after which event. |
 | **Handed up** | Given to the lead or to the person, with the question that said yes. |
-| **The lead's list** | The files and folders whose change the lead wants to see: the specification, the architecture, stored data, settings, public interfaces. The project names them. Always on it are the files in which the project's settings for foreman, its written rules and this list itself stand. |
+| **The lead's list** | The files and folders whose change the lead wants to see: the specification, the architecture, stored data, settings, public interfaces. The project names them. |
 | **Bounds** of a piece | The files it may change, and what it may cost. |
 | **The line of finished work** | The branch into which finished pieces are joined, before the person publishes anything. |
 
 ## The seven questions
 
-They are asked in this order, and the first yes decides. For an event that is about the work all seven are asked; for one that is about its
-running only 1, 4 and 7, since nothing of the work is decided by it.
+They are asked in this order, and the first yes decides. For an event that is about the work all seven are asked. For one that is about its
+running these are: 1, 4, 7, and of 6 the cost, since nothing of the work itself is decided by it.
 
 ```mermaid
 flowchart TD
@@ -62,7 +63,7 @@ flowchart TD
 | **1** | what comes next is the person's alone (ARC-12, CAP), such as to publish, or a step at which the project wants them asked |
 | **2** | the piece's own change touches something on the lead's list |
 | **3** | a finding of its review is open that is high, or that the reviewer reserved (REV-17) |
-| **4** | a step of the piece failed for the second time, as STP-2 counts it: since it last passed, or since the lead last decided on it |
+| **4** | a step of the piece failed or broke off for the second time, as STP-2 counts it: since it last passed, or since the lead last decided on it |
 | **5** | whoever built or mended has recorded that they hold a finding or the brief to be wrong (`says`, REV-8); or two reviews of the same state came to different conclusions; or one says of a finding that it is gone, and another that it is still there |
 | **6** | the piece changed a file that is not among those named for it, or has cost more than was set for it |
 | **7** | – the coordinator says so: it can name no written rule that fits, two of them say different things, or it does not understand what it reads |
@@ -74,14 +75,14 @@ flowchart TD
 | **About the work** | | |
 | a piece is ready, or a wave is | `join` | joins it (ESC-10) |
 | a review left findings in what the piece itself changed | `mend` | has all of these mended together, by the step that mends |
-| a review left a low finding that is no condition and lies outside what the piece changed | `later` | puts it off into a ticket |
+| a review left low findings that are no condition, and they lie outside what the piece changed, or findings of the piece were mended already after an earlier review | `later` | puts them off into a ticket, in place of `mend` |
 | jobs are over that were handed over for a piece with no workflow | – | hands up, unless the project has a rule |
 | **About its running** | | |
-| a step ended by something outside the code: a lost connection, a restart, a program that broke | `again` | has the step done again |
+| a step ended by something outside the code: a lost connection, a restart, a program that broke | `again` | has the step done again; the second time question 4 says yes |
 | an agent or worker on the piece is silent | `look` | reads the end of its log. If it waits for something that is at work, leaves it; else hands up. It ends nobody (END-9) |
 | a job runs three times as long as usual | `let-run` | leaves it to its own limit, and notes it |
 | a job waits for memory, and the last run of the same command that passed took less than it asks for | `ask-less` | has it ask for what that took, and a quarter more |
-| something was left running, is idle, and holds up a step | `end-left` | ends it, if this piece's agent or worker started it |
+| something was left running, is idle, and holds up a step | `end-left` | ends it, if an agent or a worker of this piece started it, and if it was neither registered to run on nor said by the person to stay |
 
 Several rules can apply to one event, as where a review left findings of both kinds; each then does its part.
 
@@ -89,6 +90,9 @@ What is about a session itself, as its context, its limits or its reminders, goe
 new piece of the plan is the lead's, unless an instruction or a rule of the project names which, and its brief is there.
 
 ## Rules
+
+ESC-1, 2, 5 and 6, with the seven questions and the rules in the table above, are the way that comes along, and hold as far as a project
+sets nothing else by ESC-4. All others hold for every way.
 
 ### Who decides
 
@@ -107,24 +111,24 @@ same disagreement, the cost up to the bound that the lead set anew. Something ne
 with the piece, and the next coordinator is given it.
 *Why:* a piece that once touched the lead's list would else wake the lead for every small thing until it lands.
 
-**ESC-4** What the coordinator of a project is, is for the project to set, within what the person allows (CAP-9):
+**ESC-4** How events are decided on is for the project to set, within what the person allows (CAP-9):
 
 | A project can set | What comes along |
 | --- | --- |
-| what the coordinator may do | the list in [Capabilities](030-capabilities.md) |
-| which events it gets; or that several roles share them, each with its own | all that this part names, for one role |
-| which of the questions are asked, to whom each yes goes, and further ones of its own | all seven, in this order, to the person and the lead |
+| who takes which events: one role, several, each with its own, or nobody, and then the person | one role, all that this part names |
+| what that role may do | the list in [Capabilities](030-capabilities.md) |
+| which questions are asked, to whom each yes goes, and further ones of its own | the seven, in this order, to the person and the lead |
 | the lead's list, and the bounds of a piece for which none were named | none (ESC-2) |
-| the written rules; or that it may also decide without one, by what it is told to go by | the rules above, and never without one |
+| the written rules; or that there may be a decision without one, by a text that says what to go by | the rules above, and never without one |
 | a fresh one for each decision, or one that stays | a fresh one |
-| its model, its effort, the time *deciding*, how many at once, and the sample | as said in this part |
+| the host, the model, the effort, the time *deciding*, and how large the sample is | as said in this part |
 
-Fixed for every project are three of the questions: that the person's alone goes to the person (1), that a reserved finding goes where
-REV-17 says (out of 3), and that what is unclear is asked (7). Fixed too is that each decision is kept with its reason (ESC-8). Where a
-project asks less than what comes along, or lets it decide without a rule, this is shown with the role and on the state page. All of it is
-read as it stands in the line of finished work, and never from the folder of a piece.
-*Why:* a project with one person and one with six leads need another coordinator. But whoever reads "decided by the coordinator" must be
-able to see what that means here. And a piece that changes a rule must not be judged by its own change.
+Fixed for every project, and not to be switched off, is this: what is the person's alone goes to the person; a reserved finding is decided
+as REV-17 says; a piece that changes the written rules, or the project's settings for foreman, goes up; what is unclear to the one who
+decides is asked; and each decision is kept with its reason. Where a project asks less than what comes along, or has decisions without a
+rule, this is shown with the role and on the state page.
+*Why:* a project with one person and one with six leads need another way. But whoever reads "decided by the coordinator" must be able to see
+what that means here. And nobody may change by their own piece the rules that it is judged by.
 
 **ESC-5** The coordinator decides only by an instruction in force or by a written rule, and names it. An instruction goes before a rule. If
 it can name neither, if two instructions or two rules want different things of the same, or if something is unclear to it, it hands up. That
@@ -136,8 +140,8 @@ is never a failure of its own.
 **ESC-6** For each event one coordinator is started, and it ends with its decision. It is given the page of the piece, the event, the
 written rules, the instructions in force for that piece, its area and the project, and the last decisions on the piece with their rules. It
 is given nothing of other pieces; what concerns several goes to the lead. Several events of the same piece that are due at the same time are
-given to one. It works for the piece and not in its folder: it holds none (FLD-1 does not keep it out), but for the folder of the line while
-it joins.
+given to one. It works for the piece and not in its folder: it holds none (FLD-1 does not keep it out), but for the folder that it joins a
+piece into, while it does that.
 *Why:* it has nothing to forget, and can be replaced at any time. Its context stays small, and so does its cost. And it is needed just when
 somebody else holds the folder.
 
@@ -147,25 +151,35 @@ nothing is done, and the event is worked out anew.
 *Why:* two that join pieces at the same moment, or one that acts on what was true five minutes ago, do damage that nobody notices.
 
 **ESC-8** What it decides, by which rule, and why that one fits, is written down with the piece before it is done, and that it was done,
-after. It has the time *deciding* for it, 10 minutes unless the person sets another; then foreman ends it. Is it over, in whatever way, and
-the decision is missing or not carried out, another one is started, once, and is given what the first had written. After that it goes to the
-lead. That a coordinator is silent, or waits for a permission, is told to nobody: the time sees to it.
+after. It has the time *deciding* for it, 10 minutes unless the person sets another, and in which it waits for the person is not counted;
+then foreman ends it. Is it over, in whatever way, and the decision is missing or not carried out, another one is started, once, and is
+given what the first had written. After that it goes to the lead. That it waits for a permission is told to the person as with any worker
+(number 22 in the table of messages). That it is silent is told to nobody: the time sees to it.
 *Why:* if it breaks in the middle, the next one sees what had been decided. And one that hangs must not hold up all pieces of the project.
 
 ### Handing up
 
 **ESC-9** What is handed up is a request to the lead (MSG-13), or a decision for the person, which is then with the place of the lead
-(LED-4). It says which of the seven said yes, what is known, which instructions are in force for it, and what waits for it. The coordinator
-can add what it would do, marked as its own view. Only what rests on the answer waits. The other steps and the other pieces go on.
+(LED-4). It says which question said yes, what is known, which instructions are in force for it, and what waits for it. The coordinator can
+add what it would do, marked as its own view. Only what rests on the answer waits. The other steps and the other pieces go on.
 *Why:* whoever gets it should be able to decide without looking everything up. And one open question must not stop a project.
 
-**ESC-10** A piece is joined into what it is built on: a piece of a wave into its wave, a piece of its own and a finished wave into the line
-of finished work. For a wave the seven questions are asked of all its pieces together, and of what changed in it since. The coordinator
-joins if all of this is so: none of the seven says yes; it is ready (STP-8); git can join it without a conflict; the folder of the line is
-free (FLD-1) and holds nothing that is not committed; and both are still as they were when this was looked at. Otherwise the lead does it.
-foreman says whether all of it is so, and the agent does it. Each commit stays as it was written, with its author, its words and its
-signature. Nothing is pushed.
-*Why:* a conflict is settled by somebody, and no reviewer has seen what came of it. That wants someone who knows the design.
+**ESC-10** A piece is joined into what it is built on: a piece of a wave into its wave; one that stands on the branch of another piece into
+the line of finished work, once that other one is joined there, and not before; any other piece, and a finished wave, into the line. For a
+wave the questions are asked of all its pieces together, and of what changed in it since. Whoever takes the events joins if all of this is
+so:
+
+- none of the questions says yes, and no reserved finding is open;
+- it is ready (STP-8), and both are still as they were when this was looked at;
+- git can join it without a conflict;
+- the folder of what it is joined into is free (FLD-1) and holds nothing that is not committed;
+- the checks of the line are not under way, and the last ones passed (CNT-20).
+
+If it is only the folder or the checks, it waits until they are free or over. Otherwise the lead does it, or settles first what stands
+against it. foreman says whether all of it is so, and refuses to join while a reserved finding is open, whoever asks. Each commit stays as
+it was written, with its author, its words and its signature. Nothing is pushed.
+*Why:* a conflict is settled by somebody, and no reviewer has seen what came of it. That wants someone who knows the design. And who stands
+on an unfinished piece brings all of that along.
 
 **ESC-11** Which branch is the line of finished work is for the project to set. If that is one that others fetch from without any further
 step of the person's, it holds only where the person's own file names it. What is wanted of the joined code is said in CNT-20.

@@ -24,7 +24,7 @@ it is now. So nothing has to be taken back where a file is changed by hand or a 
 | **The code as it is** | All files of the folder with their content, committed or not, also new ones that git does not know yet; without what git is told to ignore and what the person's settings leave out. See [When a result counts](210-what-counts.md). |
 | **Given free** | The person or whoever coordinates said of somebody, or of something left running, that it holds the folder no longer. |
 | **Let go of** | A job that a doer started and did not wait for. |
-| **Whoever coordinates** | The one who decides how the piece goes on: the coordinator or the lead, by the seven questions of [The coordinator](040-the-coordinator.md). Where no coordinator can be started, it is the lead. Is the place of the lead empty, or its holder unheard, what is due waits there, and the person hears of it. What each of them may do of what is said here stands in [Capabilities](030-capabilities.md). |
+| **Whoever coordinates** | The one who decides how the piece goes on: whoever takes its events, or whoever is given what goes up, by [Deciding on events](040-deciding-on-events.md); these are called *the coordinator* and *the lead* for short, whatever their roles are called. Is nobody there, what is due waits at that place, and the person hears of it. Has nobody such a role, it is the person. What somebody may do of what is said here, their capabilities say ([030](030-capabilities.md)). |
 
 ## Who holds a folder
 
@@ -34,7 +34,7 @@ it is now. So nothing has to be taken back where a file is changed by hand or a 
 | The doer of a step | as long as its step is at work, or until it is given free |
 | What one of these left running | until it is over or given free. What the person said may stay holds nothing |
 | Any other job, whoever started it | never: its result counts for the code it saw |
-| A coordinator | never that of the piece that it decides on; that of the line of finished work, while it joins (ESC-6) |
+| Whoever decides on an event | never that of the piece for that; but the folder of what a piece is joined into, while they join it (ESC-6, ESC-10) |
 | The session itself, and the person | never: foreman does not see what they do. Whoever works by hand in the folder of a piece that goes by itself stops its workflow first |
 
 ## When a step is over, and how
@@ -100,12 +100,12 @@ hear of it, and no more.
 *Why:* whoever stopped something, or took it into their own hands, must not find that it went on.
 
 **STP-2** It is the turn of the first step, in their order, that has no success on the code as it is now. Did that step fail in its last
-try, and nobody mended it since, its mender comes first, with what was found. Is the step that failed a review, foreman first asks the
-questions of [The coordinator](040-the-coordinator.md), and the mender comes once it was decided there. After the mender the first sentence
-holds again, so that what stands before the step that failed is done first where it is no longer true. The workflow stops where a step that
-failed names no mender, where its mender ended as failed or not known, and where a step fails for the second time since it last passed; of
-reviews only those count for this that ended with a condition. Has somebody the workflow go on after that, what failed before no longer
-counts, and it goes on with the step they name, or else by the first sentence.
+try, and nobody mended it since, its mender comes first, with what was found. Is the step that failed a review, what comes next is first
+decided by [Deciding on events](040-deciding-on-events.md), and the mender comes if that says so. After the mender the first sentence holds
+again, so that what stands before the step that failed is done first where it is no longer true. The workflow stops where a step that failed
+names no mender, where its mender ended as failed or not known, and where a step failed or ended as not known for the second time since it
+last passed; of reviews only those count for this that ended with a condition or as *not yet*. Has somebody the workflow go on after that,
+what failed before no longer counts, and it goes on with the step they name, or else by the first sentence.
 *Why:* what passed before the last change says nothing of the code there is now. And what was mended in vain once needs somebody who judges;
 once they did, the count begins anew.
 
@@ -121,10 +121,10 @@ mends, the workflow stops and says so.
 **STP-5** What a doer says of its step makes the result worse, and never better than what is recorded.
 *Why:* `passed` at the end of a review only says that somebody has reviewed.
 
-**STP-6** A step is left out, or a result is held good, only by the person, or by the lead where the work is not its own (CAP-4), with a
-reason; a review with an open reserved finding as REV-17 says. That is kept beside the result, which stays as it was. What was held good
-counts as a success for the code that was there when it was said, or for a review the own change (CNT-13); what is left out, for the whole
-piece.
+**STP-6** A step is left out, or a result is held good, only by the person, or by somebody who may (`result.hold`) and whose own work it is
+not (CAP-4), with a reason; a review with an open reserved finding as REV-17 says. That is kept beside the result, which stays as it was.
+What was held good counts as a success for the code that was there when it was said, or for a review the own change (CNT-13); what is left
+out, for the whole piece.
 *Why:* later it has to be seen what a check found, and who decided that it does not matter.
 
 **STP-7** Is a doer woken, told to go on, or found at work again, before the next step has begun, its try goes on with that stretch. Once

@@ -57,7 +57,8 @@ without thinking.
 role and its places. Who did something belongs to the one who did it ([020](020-roles-and-places.md)).
 *Why:* the agent behind a role changes several times a day. An instruction that was given to the agent would be lost with it.
 
-**ARC-10** What a role may do is a list of capabilities, and what is not on the list is refused ([030](030-capabilities.md)).
+**ARC-10** A role is a composition of capabilities, and nothing else: what is not in it is refused ([030](030-capabilities.md)). Anybody can
+make roles of their own; those that come along are an example. No rule and no program goes by the name of a role.
 *Why:* a text that asks an agent not to do something is overlooked one day, most of all by a small model.
 
 **ARC-11** Whoever did the work never releases it from what a check or a reviewer asked: they neither put a finding off nor call it not
@@ -85,10 +86,10 @@ default, and it works without any settings. Each part says which of its rules a 
 
 | Fixed | A project's to set |
 | --- | --- |
-| whose words are the person's, and what only they may do | which roles there are, in which areas, and how many places each has, up to what the person's own settings allow |
+| whose words are the person's, and what only they may do | which roles there are, what each may do, in which areas, and how many places each has, as far as the person allows it |
 | that a place has one holder, and that foreman sees itself when something is over | what a role may do, up to what the person's own settings allow |
-| that nothing is hidden, and that what is not known is called so | what a chat does when it clocks in |
-| that whoever did the work does not release it | what its coordinator is, what it decides, and when it hands up |
+| that nothing is hidden, and that what is not known is called so | what a chat takes and does when it clocks in |
+| that whoever did the work does not release it | who decides on what happens, by what, and when that goes up |
 | that who decided something, and why, is kept | the steps of the work, and what has to be registered besides |
 
 *Why:* the way in which one person works is an example and no rule. But a list of warnings that can be switched off, or a place with two
@@ -98,11 +99,17 @@ holders, is of no use to anybody.
 the code of the program it belongs to, and the others read it by that program's own way of reading.
 *Why:* people install one of them. And a record that two programs write by rules of their own goes wrong in a way that neither sees.
 
+**ARC-17** What can be done in the three programs is one list, with one name for each action, whoever does it and by whatever way. That list
+is the public API, documented and with a version of its own ([060](060-the-public-api.md)). What is special to the program in which agents
+live, as Claude Code, stands behind one boundary ([050](050-hosts.md)).
+*Why:* then an agent of another maker can take part with a role like any other, and nothing has to be built a second time for it.
+
 ### What a rule is worth
 
 **ARC-15** Of each rule it is said how it is held: **refused**, where foreman can prevent the action; **seen**, where it can only find out
-afterwards and shows it; or **told**, where it can only ask for it. The READMEs say it too. Where a part has no table for that, its rules
-are on what the programs do themselves, and they hold to them. Nothing that is only told is shown as if it were certain.
+afterwards and shows it; or **told**, where it can only ask for it. The READMEs say it too. Where a part has no table for that, this holds:
+what it demands of a program, the program keeps to; what it demands of an agent or a session is told, as far as no capability is named with
+it. Nothing that is only told is shown as if it were certain.
 *Why:* an agent with a free shell can go around nearly everything. Whoever believes in a lock that is none stops looking.
 
 **ARC-16** The rule comes first. Where the code does otherwise, the code is changed; where the rule turns out to be wrong, the rule is

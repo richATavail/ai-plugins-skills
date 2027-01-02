@@ -85,7 +85,8 @@ something, as `/foreman take` or `/ledger off`. A command that a program gives i
 
 A decision that is open, that was dropped, that ran out of time or that a program answered is good for neither. Did work wait for one that
 was dropped, whoever coordinates is told, and the lead can have it go on in its own name; but not where it waited for what is the person's
-alone (ARC-12), or for a step at which the project wants them asked. There the question is put again, or the piece is given up.
+alone (ARC-12), or for a step at which the project wants them asked. Such a step needs their own words, as what binds does, and not what
+somebody told of them. Was its question dropped, it is put again, or the piece is given up.
 *Why:* to go on can mostly be taken back tomorrow. What binds is read as the person's will by every session that comes after, and what was
 published stays so.
 
@@ -129,8 +130,8 @@ wherever a decision is shown, their words stand first and what was made of them 
 
 **WRD-11** A session settles a decision only by what the person said, and its name stands with it. Did they say nothing, or nothing that
 decides it, as a question back, it can only drop it once it is no longer needed, with a reason. Only a chat of the project itself can
-settle, drop or tie, and none of its agents and workers, so also no coordinator: what one of these put, the lead settles. One of another
-project can only where the person answered in it.
+settle, drop or tie, and none of its agents and workers, also where these take events. What an agent of a chat put, that chat settles; what
+somebody put whom foreman started, the lead. One of another project can only where the person answered in it.
 *Why:* it was asked because it was theirs to decide. Silence is no answer.
 
 **WRD-12** Each reply of theirs, by the ID or in a pane or view, to a decision that is settled or dropped opens it again, whatever it says.
@@ -146,8 +147,8 @@ reply does not answer it. They are told so, and it is shown with the words that 
 
 **WRD-14** Only the person, by a door that is theirs, can: open a settled decision again, close a question of theirs, end an approval, open
 a closed list, clock a chat in or out, give a place or work to another session, end an instruction of theirs, and delete a project's record.
-No tool that a session has does any of it, or changes their settings. What the lead or the coordinator may do in their place, as to hold a
-result good or to leave a step out, is done in its own name, and is never shown as the person's.
+No tool that a session has does any of it, or changes their settings. What somebody with a role may do in their place, as to hold a result
+good or to leave a step out, is done in its own name, and is never shown as the person's.
 *Why:* a session decides much, and that is meant so. But it has to be seen who decided.
 
 **WRD-15** Is the ledger turned off, doors are still told apart by the same judge, and commands of the person's go on. Work that waits for a

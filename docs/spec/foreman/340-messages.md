@@ -85,15 +85,21 @@ written to both, and the earlier one stays in force for what the later one does 
 them; if it is not clear, they ask the later writer.
 *Why:* somebody who gives a new order means it. But they may have forgotten the old one, and would want to hear of it.
 
-**MSG-8** An instruction does not get around the seven questions ([040](040-the-coordinator.md)). If what it orders is caught by one of
-them, it goes up like everything else, together with the instruction, and its writer sees that it did. If it is the person who wants the
-matter decided in this way, they can say so there; what is theirs alone they approve there (WRD-7).
+**MSG-8** An instruction does not get around the questions that are asked in this project ([040](040-deciding-on-events.md)). If what it
+orders is caught by one of them, it goes up like everything else, together with the instruction, and its writer sees that it did. If it is
+the person who wants the matter decided in this way, they can say so there; what is theirs alone they approve there (WRD-7).
 *Why:* the person may not know that the piece changed the stored data. Then they should hear it before, and not afterwards.
 
-**MSG-9** An instruction that nobody has taken up within a minute, since the place is empty or nobody can be started, is a warning (TLD-18),
-until somebody has written its reading or it is ended. One that is standing is shown again to its writer after 14 days: whether it still
+**MSG-9** An instruction is a warning (TLD-18) when it waits at a place where nobody is there for it (ROL-7), and also when somebody was
+given it and ended a turn, or was over, without a reading or a question back. In the second case it is given once more first. It is one
+until somebody has written its reading, or it is ended. One that is standing is shown again to its writer after 14 days: whether it still
 holds. It is never ended by its age.
 *Why:* whoever gave an order believes that it is carried out. And "merge nothing today" that is still in force in March is no longer meant.
+
+**MSG-15** What is written to a role with several places alike goes to one of them: the first whose holder takes it, by writing an answer or
+a reading. Is it about a piece that one of them is on, it goes to that one. An instruction is given to all, and each goes by the first
+reading.
+*Why:* three coders who each answer the same question cost three times as much, and may say three things.
 
 ### The order in which they are taken up
 
