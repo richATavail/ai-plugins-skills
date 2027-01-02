@@ -118,6 +118,19 @@ test('after a compaction the size of before is told to nobody, and the next one 
   expect(watch.knows('b')).toBe(false)
 })
 
+test('whoever asks now is given every size that is known, and the looks go on as before', () => {
+  const watch = new Watch()
+  for (const id of ['a', 'b', 'c']) watch.began(id, 0)
+  watch.look([sized('a', 20_000), sized('b', 20_000)], 1)
+  watch.compacted('b', 21_000)
+  // The one is as it was told, the next of before its compaction, of one the window is not known, and one is not followed.
+  const now = [sized('a', 20_000), sized('b', 21_000), listed('c', 5_000), sized('d', 5_000)]
+  expect(watch.sizes(now)).toEqual([{ id: 'a', tokens: 20_000, window: 1_000_000 }])
+  expect(watch.sizes([sized('a', 24_999)])).toEqual([{ id: 'a', tokens: 24_999, window: 1_000_000 }])
+  // That was no look, so the next step counts from what a look told.
+  expect(watch.look([sized('a', 25_000)], 2)).toEqual([{ what: 'sizes', sizes: [{ id: 'a', tokens: 25_000, window: 1_000_000 }] }])
+})
+
 test('an agent of before the plugin was loaded is not guessed at', () => {
   expect(new Watch().look([listed('a', 10, 'killed')], 1)).toEqual([])
 })

@@ -61,6 +61,13 @@ impl Project {
 		said["text"].as_str().expect("it is text").to_owned()
 	}
 
+	/// The state page for a session whose plugin gives these sizes with the ask.
+	fn page_with(&self, sizes: &Value) -> String {
+		let call = json!({"tool": "state", "input": {}, "sizes": sizes});
+		let said = self.ask("one", "tool", &call);
+		said["text"].as_str().expect("it is text").to_owned()
+	}
+
 	/// What a session is told at a look, but for the one question on what landed.
 	fn news(&self, session: &str) -> String {
 		let all = self.ask(session, "tick", &json!({}))["news"].take();
@@ -1068,13 +1075,11 @@ fn the_ledgers_box_has_a_tab_for_each_kind() {
 fn how_full_an_agent_is_is_shown_where_it_helps() {
 	let project = Project::at_work();
 	let size = |tokens: u64| {
-		let sizes =
-			json!([{"id": "a2", "tokens": tokens, "window": 1_000_000}]);
-		let told = json!({"told": [{"what": "sizes", "sizes": sizes}]});
+		let size = json!({"id": "a2", "tokens": tokens, "window": 1_000_000});
+		let told = json!({"told": [{"what": "sizes", "sizes": [size]}]});
 		project.ask("one", "agents", &told);
-		project.ask("one", "tool", &json!({"tool": "state", "input": {}}))
-			["text"]
-			.to_string()
+		let first = json!({"id": "a1", "tokens": 144_000, "window": 200_000});
+		project.page_with(&json!([first, size]))
 	};
 	let tick = || project.news("one");
 	let page = size(690_000);
@@ -1104,6 +1109,75 @@ fn how_full_an_agent_is_is_shown_where_it_helps() {
 	shown.press("e");
 	shown.see("Write it: completed, 700k of 1M, compacted 1×");
 	shown.quit();
+}
+
+/// The record has a size with no time, so a page that says as of when it is gives
+/// none that did not come with the ask for it.
+#[test]
+fn a_page_gives_no_size_of_before() {
+	let told = json!([{"id": "a2", "tokens": 690_000, "window": 1_000_000}]);
+	let is_right = |page: &str, case: &str| {
+		assert!(
+			page.contains("context 690k of 1M (69%) (a2)"),
+			"{case}: {page}"
+		);
+		assert!(page.contains("context not known (a1)"), "{case}: {page}");
+		assert!(!page.contains("144k"), "{case}: {page}");
+		assert!(!page.contains("55k"), "{case}: {page}");
+	};
+	let project = Project::at_work();
+	// One that waits for long would say how much it has to load again, and one
+	// on no piece stands apart.
+	let more = json!({"told": [
+		{"what": "waits", "id": "a1"},
+		{"what": "began", "id": "a3", "title": "Look", "task": ""},
+		{"what": "sizes", "sizes": [
+			{"id": "a3", "tokens": 55_000, "window": 200_000}]}]});
+	project.ask("one", "agents", &more);
+	let mut store = project.ground.store();
+	let write = store.write().expect("it writes");
+	write
+		.execute("UPDATE agents SET waits_since = 1 WHERE id = 'a1'", [])
+		.expect("it is set back");
+	write.commit().expect("it is kept");
+	is_right(&project.page_with(&told), "state");
+	let more = json!({"trigger": "auto", "sizes": told});
+	let page = project.ask("one", "compacted", &more)["text"].to_string();
+	is_right(&page, "after a compaction");
+	// The list of agents failed, and so there is none at all.
+	let page = project.tool("state", json!({}));
+	assert_eq!(page.matches("context not known").count(), 3, "{page}");
+	// None of it went into the record, which the view shows.
+	let mut shown = Shown::new(&project, (90, 40));
+	let text = shown.see("72% full");
+	assert!(!text.contains("69% full"), "{text}");
+	shown.quit();
+
+	// Those of the session before are still on the page of the next one.
+	let more = json!({"which": "one yes", "sizes": told});
+	let page = project.ask("two", "take", &more)["prompt"].to_string();
+	is_right(&page, "taken over");
+}
+
+/// The same where the person gave the work in the view: the page comes with the
+/// next look then.
+#[test]
+fn a_page_with_work_that_was_given_has_no_size_of_before() {
+	let project = Project::at_work();
+	project.ask("two", "turn", &json!({"is_on": true}));
+	let mut store = project.ground.store();
+	let write = store.write().expect("it writes");
+	let whose = project.ground.project();
+	let now = foreman::text::Moment::now();
+	foreman::session::give(&write, &whose, ("one", "two"), now)
+		.expect("it is given");
+	write.commit().expect("it is kept");
+	let sizes = json!([{"id": "a2", "tokens": 690_000, "window": 1_000_000}]);
+	let news = project.ask("two", "tick", &json!({"sizes": sizes}));
+	let news = news["news"].to_string();
+	assert!(news.contains("context 690k of 1M (69%) (a2)"), "{news}");
+	assert!(news.contains("context not known (a1)"), "{news}");
+	assert!(!news.contains("144k"), "{news}");
 }
 
 /// Once, and only the session that started it: that an agent forgets for the
@@ -2133,10 +2207,13 @@ fn an_agent_is_as_full_as_its_own_limit_says() {
 			{"id": "b2", "tokens": 75_000, "window": 1_000_000},
 			{"id": "b3", "tokens": 75_000, "window": 1_000_000}]},
 	]));
-	let page = || project.tool("state", json!({})).to_string();
-	assert!(page().contains("context 90k, compacts at 120k (75%) (b1)"));
-	assert!(page().contains("context 75k, compacts at 150k (50%) (b2)"));
-	assert!(page().contains("context 75k of 1M (7%) (b3)"));
+	let page = project.page_with(&json!([
+		{"id": "b1", "tokens": 90_000, "window": 1_000_000},
+		{"id": "b2", "tokens": 75_000, "window": 1_000_000},
+		{"id": "b3", "tokens": 75_000, "window": 1_000_000}]));
+	assert!(page.contains("context 90k, compacts at 120k (75%) (b1)"));
+	assert!(page.contains("context 75k, compacts at 150k (50%) (b2)"));
+	assert!(page.contains("context 75k of 1M (7%) (b3)"));
 	let tree = worktree(&project, 5);
 	fs::write(tree.join("own.txt"), "1").expect("it is written");
 	common::git(&tree, &["add", "-A"]);
@@ -2172,13 +2249,10 @@ fn an_agent_is_as_full_as_its_own_limit_says() {
 	// What the person set for all counts for each, unless its own is less.
 	let mut all = began("b4", "general-purpose");
 	all["window"] = json!(200_000);
-	agents(json!([all, {"what": "sizes", "sizes": [
-		{"id": "b4", "tokens": 50_000, "window": 1_000_000}]}]));
-	assert!(
-		page().contains("50k, compacts at 167k (29%) (b4)"),
-		"{}",
-		page()
-	);
+	agents(json!([all]));
+	let page = project.page_with(&json!([
+		{"id": "b4", "tokens": 50_000, "window": 1_000_000}]));
+	assert!(page.contains("50k, compacts at 167k (29%) (b4)"), "{page}");
 	// A limit that nothing told of is known once it was met. One that is met
 	// where it was expected stays.
 	agents(json!([
@@ -2188,7 +2262,9 @@ fn an_agent_is_as_full_as_its_own_limit_says() {
 			{"id": "b1", "tokens": 30_000, "window": 1_000_000},
 			{"id": "b3", "tokens": 30_000, "window": 1_000_000}]},
 	]));
-	let now = page();
+	let now = project.page_with(&json!([
+		{"id": "b1", "tokens": 30_000, "window": 1_000_000},
+		{"id": "b3", "tokens": 30_000, "window": 1_000_000}]));
 	assert!(
 		now.contains("30k, compacts at 167k (17%), compacted 1×"),
 		"{now}"
@@ -2210,11 +2286,17 @@ fn an_agents_summary_is_told_what_to_keep() {
 	assert!(keeps().contains("the task it was given"));
 	assert!(keeps().contains("piece W-04, Refund window: branch refund"));
 	assert!(!keeps().contains("above all"));
-	let words = json!({"agent": "a1", "keep": "The lock-order rule."});
+	let mut words = json!({"agent": "a1", "keep": "The lock-order rule."});
+	// The size that the record has of it may be an old one.
+	let said = project.ask("one", "compacting", &words);
+	let text = said["text"].as_str().expect("it says");
+	assert!(text.contains("kept for \"Fix 3 findings\": its"), "{text}");
+	words["sizes"] = json!([{"id": "a1", "tokens": 145_000,
+		"window": 200_000}]);
 	let said = project.ask("one", "compacting", &words);
 	assert_eq!(said["is_for_agent"], true);
 	let text = said["text"].as_str().expect("it says");
-	assert!(text.contains("144k of 200k as of "), "{text}");
+	assert!(text.contains("145k of 200k as of "), "{text}");
 	assert!(keeps().contains("above all:\nThe lock-order rule."));
 	// Only for an agent of its own that is there; and nothing is said of one
 	// that nobody knows.

@@ -198,18 +198,20 @@ const fn unseen_words(unseen: Unseen) -> &'static str {
 	}
 }
 
-/// An agent at work: `opus 22 min (a1b2c3)`; with how full its context
-/// is, and how often it was compacted.
+/// An agent at work: `opus 22 min, context 88k of 200k (44%) (a1b2c3)`; with how
+/// often it was compacted. Where nobody could say how full it is now, it says so.
 fn agent_words(agent: &Agent, state: &State) -> String {
 	let model = agent.model.as_deref().unwrap_or("agent");
 	let time = lasting(state.now.seconds_since(agent.began_at));
 	let size = agent.size().zip(agent.percent());
-	let size = size.map(|(it, part)| format!(", context {it} ({part}%)"));
+	let size = size.map_or_else(
+		|| ", context not known".to_owned(),
+		|(it, part)| format!(", context {it} ({part}%)"),
+	);
 	let compacted = agent.compacted().map(|it| format!(", {it}"));
 	let cost = agent.cost.map(|it| format!(", cost {it}"));
-	let full = size.unwrap_or_default()
-		+ &compacted.unwrap_or_default()
-		+ &cost.unwrap_or_default();
+	let full =
+		size + &compacted.unwrap_or_default() + &cost.unwrap_or_default();
 	let waits = agent
 		.waits_words(state.now)
 		.map_or_else(String::new, |it| format!(", {it}"));
